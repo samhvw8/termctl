@@ -170,10 +170,14 @@ func TestReadImageAndSqueeze(t *testing.T) {
 		t.Fatalf("--px 14: %d %q (a second render gets its own file)", code, out)
 	}
 	for _, bad := range [][]string{{"read", "target", "--image", "--px", "9"}, {"read", "target", "--px", "12"},
-		{"read", "target", "--image", "--squeeze"}, {"which", "target", "--image"}} {
+		{"read", "target", "--gray"}, {"read", "target", "--image", "--squeeze"},
+		{"which", "target", "--image"}, {"which", "target", "--gray"}} {
 		if code, _, _ := e.run(bad...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", bad, code)
 		}
+	}
+	if code, out, stderr := e.run("read", "target", "--image", "--gray"); code != 0 || !strings.HasSuffix(strings.TrimSpace(out), ".png") {
+		t.Fatalf("--image --gray: %d %q %s", code, out, stderr)
 	}
 	if code, out, _ := e.run("read", "target", "--squeeze"); code != 0 || !strings.Contains(out, "some earlier output") {
 		t.Fatal(code, out)

@@ -6,6 +6,8 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+
+	"github.com/samhvw8/termctl/internal/term"
 )
 
 func lines(n, cols int) []string {
@@ -120,5 +122,57 @@ func TestSqueeze(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("line %d: %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestRenderStyledColorsAndAttributes(t *testing.T) {
+	styled := term.ParseANSI("\x1b[31mR\x1b[0m \x1b[7mI\x1b[0m \x1b[2mF\x1b[0m \x1b[1mB\x1b[0m")
+	data, l, err := RenderStyled(styled, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds().Dx() != l.Width || img.Bounds().Dy() != l.Height {
+		t.Fatalf("bounds %v != layout %+v", img.Bounds(), l)
+	}
+	cell := func(col int) image.Rectangle {
+		return image.Rect(pad+col*6, pad, pad+(col+1)*6, pad+12)
+	}
+	// Cell 0 ('R' in red): must have red pixels (R significantly above G and B).
+	redPixels := 0
+	for y := cell(0).Min.Y; y < cell(0).Max.Y; y++ {
+		for x := cell(0).Min.X; x < cell(0).Max.X; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if r > g+0x3000 && r > b+0x3000 {
+				redPixels++
+			}
+		}
+	}
+	if redPixels == 0 {
+		t.Fatal("red cell has no red pixels")
+	}
+	// Cell 2 ('I' inverse): background is dark, so most pixels in the cell are dark.
+	if invDark := ink(img, cell(2)); invDark < 30 {
+		t.Errorf("inverse cell has too few dark pixels: %d", invDark)
+	}
+	// Cell 4 ('F' faint): its darkest pixel must be lighter than normal black text (cell 6 'B').
+	minLuma := func(rect image.Rectangle) uint32 {
+		best := uint32(0xffff)
+		for y := rect.Min.Y; y < rect.Max.Y; y++ {
+			for x := rect.Min.X; x < rect.Max.X; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				luma := (r + g + b) / 3
+				if luma < best {
+					best = luma
+				}
+			}
+		}
+		return best
+	}
+	if minLuma(cell(4)) <= minLuma(cell(6)) {
+		t.Errorf("faint cell darkest luma %d not lighter than bold cell %d", minLuma(cell(4)), minLuma(cell(6)))
 	}
 }
