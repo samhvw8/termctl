@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/samhvw8/termctl/internal/term"
 )
 
 // hcRig is a private herdr-core: its own HC_SESSION and XDG paths, so it can never see or
@@ -410,5 +414,91 @@ func TestHcMsgShowsHerdrTag(t *testing.T) {
 	t.Logf("received: %s", line)
 	if !strings.HasPrefix(line, `<hc from="hc/`+owner+`">[agent-ops from `) || !strings.HasSuffix(line, "are you there</hc>") {
 		t.Fatal(line)
+	}
+}
+
+// TestHcStatusStream: on a private core, an OSC 7501 blocked report reaches StreamStatus within 2 s, a
+// clear follows, and stopping the core ends the stream with a reason.
+func TestHcStatusStream(t *testing.T) {
+	r := newHcRig(t)
+	for _, kv := range r.env {
+		if k, v, _ := strings.Cut(kv, "="); k == "HC_SESSION" || strings.HasPrefix(k, "XDG_") {
+			t.Setenv(k, v)
+		}
+	}
+	for _, k := range []string{"HC_SOCKET", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	r.startCore()
+	go1, go2 := filepath.Join(r.tmp, "go1"), filepath.Join(r.tmp, "go2")
+	script := "until [ -e " + go1 + " ]; do sleep 0.02; done; printf '\\033]7501;state=blocked:kind=permission:msg=UnVuIHg/\\007'; " +
+		"until [ -e " + go2 + " ]; do sleep 0.02; done; printf '\\033]7501;state=clear\\007'; sleep 600"
+	var run struct {
+		Address string `json:"address"`
+	}
+	json.Unmarshal([]byte(r.mustHc("run", "--bg", "--json", "--name", "probe", "--", "/bin/sh", "-c", script)), &run)
+	if run.Address == "" {
+		t.Fatal("no terminal")
+	}
+	pane := "hc:" + run.Address
+
+	b := term.NewHc(r.socket)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, err := b.StreamStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := func(what string, until time.Time, match func(term.StatusEvent) bool) term.StatusEvent {
+		t.Helper()
+		for {
+			select {
+			case ev, ok := <-events:
+				if !ok {
+					t.Fatalf("%s: the stream closed", what)
+				}
+				if match(ev) {
+					return ev
+				}
+			case <-time.After(time.Until(until)):
+				t.Fatalf("%s: not on the stream in time", what)
+			}
+		}
+	}
+	opened := time.Now()
+	snap := next("the snapshot", opened.Add(2*time.Second), func(ev term.StatusEvent) bool { return ev.PaneID == pane })
+	if snap.Status != (term.ProgramStatus{}) || snap.Err != nil {
+		t.Fatalf("snapshot %+v", snap)
+	}
+	snapAt := time.Since(opened)
+
+	start := time.Now()
+	os.WriteFile(go1, nil, 0o600)
+	ev := next("blocked", start.Add(2*time.Second), func(ev term.StatusEvent) bool { return ev.PaneID == pane && ev.Status.State != "" })
+	streamed := time.Since(start)
+	if ev.Status != (term.ProgramStatus{State: "blocked", Kind: "permission", Msg: "Run x?"}) {
+		t.Fatalf("status %+v", ev.Status)
+	}
+	readStart := time.Now()
+	st, err := b.ProgramStatuses([]*term.Pane{{ID: pane, Native: run.Address}})
+	read := time.Since(readStart)
+	if err != nil || st[pane] != ev.Status {
+		t.Fatalf("a read disagrees with the stream: %+v %v", st, err)
+	}
+
+	start = time.Now()
+	os.WriteFile(go2, nil, 0o600)
+	next("clear", start.Add(2*time.Second), func(ev term.StatusEvent) bool { return ev.PaneID == pane && ev.Status.State == "" })
+	cleared := time.Since(start)
+
+	r.mustHc("server", "stop", "--json")
+	end := next("the end", time.Now().Add(5*time.Second), func(ev term.StatusEvent) bool { return ev.Err != nil })
+	t.Logf("snapshot after open %v; blocked on the stream in %v, cleared in %v; one ProgramStatuses read %v; end: %v", snapAt, streamed, cleared, read, end.Err)
+	if _, ok := <-events; ok {
+		t.Fatal("the stream stayed open after its end")
+	}
+	if _, err := b.StreamStatus(context.Background()); err == nil {
+		t.Fatal("StreamStatus opened with the core stopped")
 	}
 }
