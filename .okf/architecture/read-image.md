@@ -1,9 +1,9 @@
 ---
 type: Architecture
 title: read --image and --squeeze
-description: harness-ops read renders the captured screen text as a grayscale PNG (2-3x fewer tokens than the text for a look), or squeezes long runs in the text; the text stays the only exact source.
+description: harness-ops read renders the captured screen as a PNG (color on tmux, iTerm2 and Rex; grayscale on hc or with --gray; 2-3x fewer tokens than the text for a look), or squeezes long runs in the text; the text stays the only exact source.
 tags: [architecture, harness, read, tokens]
-generated: { by: claude-code/opus-5.5, at: '2026-11-28T17:00:00Z' }
+generated: { by: claude-code/opus-5.5, at: '2026-11-29T00:20:00Z' }
 ---
 
 # Why
@@ -20,9 +20,10 @@ So an image is 2-3x cheaper for a look, and the text stays the only exact source
 
 # How
 
-`harness-ops read TARGET --image [--px N] [-n LINES]` captures the same lines as `read` (`Backend.Capture`), so it works on every backend: it draws text, it takes no window screenshot. Code: `internal/look` (`Plan`, `Render`, `Squeeze`), `lookCmd` in `internal/cli/harness.go`, `Ops.WriteScreenImage` and `Journal.WriteData`.
+`harness-ops read TARGET --image [--gray] [--px N] [-n LINES]` captures the same lines as `read`, so it works on every backend: it draws text, it takes no window screenshot. Code: `internal/term/styled.go` (`StyledCapturer`, `ParseANSI`, `TrimStyledScreen`), `internal/look` (`Plan`, `Render`, `PlanStyled`, `RenderStyled`, `Squeeze`), `lookCmd` in `internal/cli/harness.go`, `Ops.WriteScreenImage` and `Journal.WriteData`.
 
-- **Font:** Go Mono (`golang.org/x/image/font/gofont/gomono`), embedded, black on white, 8-bit grayscale PNG. One cell is 6 x 12 px at 10 px. `--px` defaults to 10 and is refused below 10 (exit 2).
+- **Color vs grayscale:** backends that implement `term.StyledCapturer` render in color by default (`tmux` via `capture-pane -p -e`, `Rex` via `block call format {"format":"vt","trim":true}`, both parsed by the shared ANSI SGR parser; `iTerm2` via `GetBufferRequest` with `include_styles=true` and `LineContents.style` `CellStyle`). `hc` (0.1.22) returns plain text only and renders in grayscale, as does any backend when `--gray` is passed.
+- **Font and palette:** Go Mono (`golang.org/x/image/font/gofont/gomono`) and Go Mono Bold (`gomonobold`), embedded, dark text on a white background by default. One cell is 6 x 12 px at 10 px. `--px` defaults to 10 and is refused below 10 (exit 2). Styled renders use a standard xterm 256-color palette (plus 24-bit RGB), swap fg/bg on inverse, and blend fg toward bg on faint. Grayscale renders are 8-bit grayscale PNGs.
 - **Missing glyphs:** Go Mono has the square box-drawing lines and blocks, Latin-1 and Latin Extended-A, but no rounded corners, no `✓ ✗ ❯ ⏺ ⎿ ✻`, no combining marks, no CJK, and none of the Vietnamese letters with a horn, a hook above or a dot below. A rune it lacks is drawn as the nearest glyph it has (`╭` as `┌`, `❯` as `>`, `⏺` as `●`), or, for a letter, as the same letter with the most of its marks the font has (`ộ` as `ô`, `ơ` as `o`, through `golang.org/x/text/unicode/norm`); anything else is a hollow box. Rendering never fails on text.
 - **Width:** a rune takes 1 cell, 2 for East Asian wide and emoji ranges, 0 for a combining mark (a small table, not the full Unicode width rules).
 - **Size rule:** trailing spaces and blank trailing lines are dropped. When a side would pass 1568 px, the left columns and the bottom lines are kept (a terminal does not wrap, and the newest output is at the bottom), and a marker line on top says what was cut: `[40 columns cut on the right, 71 lines cut above]`. At 10 px that is 260 columns and 129 lines plus the marker.
@@ -34,4 +35,6 @@ So an image is 2-3x cheaper for a look, and the text stays the only exact source
 
 A real render on 2026-11-28 (this session's own Claude Code pane on iTerm2, 145 cols x 50 lines): an 878 x 608 PNG of 40.7 KB. Counted with `claude -p --model haiku` reading each file, against a run that read a 3-byte file: the PNG cost about 760 tokens (`878 * 608 / 750` = 712, plus framing), the text about 2550, the squeezed text about 2320 (9% less; this screen had few rule lines). So the image was about 3.4x cheaper than the text.
 
-Tests: `TestCellAt10PxIs6By12`, `TestPlanSizeMath`, `TestRenderDrawsTextWhereItIs`, `TestGlyphFallbacks`, `TestSqueeze` (`internal/look`), `TestReadImageAndSqueeze` (CLI on the fake backend).
+A color vs grayscale check on 2026-11-29 (30-line colored screen on a private tmux pane, 10 px) with `claude -p --model haiku`: the color PNG (332 x 368 px, 17 KB, `width*height/750` = 163) cost 502 `cache_creation_input_tokens` (including 112 turn-1 thinking tokens -> 390 non-thinking tokens), and the same screen with `--gray` (326 x 368 px, 6.7 KB, `width*height/750` = 160) cost 533 `cache_creation_input_tokens` (141 thinking tokens -> 392 non-thinking tokens): color adds no extra token cost.
+
+Tests: `TestParseANSISGR`, `TestParseANSIMalformedNeverPanics`, `TestTrimStyledScreenMatchesTrimScreen`, `TestITerm2CaptureStyledMapsCellStyle` (`internal/term`), `TestCellAt10PxIs6By12`, `TestPlanSizeMath`, `TestRenderDrawsTextWhereItIs`, `TestRenderStyledColorsAndAttributes`, `TestGlyphFallbacks`, `TestSqueeze` (`internal/look`), `TestReadImageAndSqueeze` (`internal/cli`), `TestReadImageColorOnTmux` and `TestRexReadImageColor` (`e2e`).
