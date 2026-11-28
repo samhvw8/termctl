@@ -128,15 +128,30 @@ func (j *Journal) WriteFile(project, kind, who, body string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", term.BackendErr("journal: %v", err)
 	}
+	content := []byte(Header(project, t) + "\n\n" + strings.TrimRight(body, " \n\t") + "\n")
+	return j.writeNew(dir, t, kind, who, ".md", content)
+}
+
+// WriteData writes data as is under projects/<slug>/<unix>-<kind>-<who><ext> (an image has no
+// header line), with WriteFile's rules for the name.
+func (j *Journal) WriteData(project, kind, who, ext string, data []byte) (string, error) {
+	t := j.now()
+	dir := filepath.Join(j.Root, projectsDir, ProjectSlug(project))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", term.BackendErr("journal: %v", err)
+	}
+	return j.writeNew(dir, t, kind, who, ext, data)
+}
+
+func (j *Journal) writeNew(dir string, t time.Time, kind, who, ext string, content []byte) (string, error) {
 	base := fmt.Sprintf("%d-%s", t.Unix(), kind)
 	if who = unsafeName.ReplaceAllString(who, "_"); who != "" {
 		base += "-" + who
 	}
-	content := []byte(Header(project, t) + "\n\n" + strings.TrimRight(body, " \n\t") + "\n")
 	for n := 1; n < 100; n++ {
-		name := base + ".md"
+		name := base + ext
 		if n > 1 {
-			name = fmt.Sprintf("%s-%d.md", base, n)
+			name = fmt.Sprintf("%s-%d%s", base, n, ext)
 		}
 		path := filepath.Join(dir, name)
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)

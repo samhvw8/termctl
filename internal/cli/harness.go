@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/samhvw8/termctl/internal/harness"
+	"github.com/samhvw8/termctl/internal/look"
 	"github.com/samhvw8/termctl/internal/term"
 )
 
@@ -22,7 +23,12 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   ls [--json] [--all] [--mine]                panes with harness, label, folder, status; --mine: only the ones you started,
                                               with STATUS "dialog <fp>" where a dialog waits (JSON: "dialog")
   which TARGET                                resolve a target; never sends
-  read TARGET [-n LINES]                      print a pane's screen (alias: capture)
+  read TARGET [-n LINES] [--squeeze]          print a pane's screen (alias: capture); --squeeze writes each run of 4+
+                                              of one non-space character as c×N (lossy: for a look, never parse it)
+  read TARGET --image [--px N] [-n LINES]     render the same lines as a grayscale PNG (Go Mono, N px, default and
+                                              least 10) in the journal's project folder, and print its path. About 2-3x
+                                              fewer tokens than the text for a look; text stays exact. A side over 1568 px
+                                              keeps the left columns and the bottom lines, and a top line says what was cut
   msg [--force] [--clear-first] [--again] [--defer [--wait-ack [S]]] [--timeout S] TARGET TEXT...   tagged message (alias: send).
                                               The same text to the same pane within 10 min is refused (exit 6) unless --again.
                                               --defer: prints a message ID; the receiver acks once (harness-ops ack ID) and
@@ -977,7 +983,7 @@ func (a *App) selfCmd(cmd string, rest []string, o *Options) error {
 }
 
 func (a *App) lookCmd(cmd string, rest []string, o *Options) error {
-	p, err := parseArgs(rest, nil, []string{"-n"}, -1)
+	p, err := parseArgs(rest, []string{"--image", "--squeeze"}, []string{"-n", "--px"}, -1)
 	if err != nil {
 		return err
 	}
@@ -986,6 +992,11 @@ func (a *App) lookCmd(cmd string, rest []string, o *Options) error {
 	}
 	if len(p.pos) != 1 {
 		return term.UsageErr("usage: %s <target>", cmd)
+	}
+	image, squeeze := p.bools["--image"], p.bools["--squeeze"]
+	_, hasPx := p.vals["--px"]
+	if cmd == "which" && (image || squeeze || hasPx) {
+		return term.UsageErr("which takes no --image, --px or --squeeze")
 	}
 	b, err := a.OpenBackend(o, p.pos[0])
 	if err != nil {
@@ -1004,6 +1015,19 @@ func (a *App) lookCmd(cmd string, rest []string, o *Options) error {
 		a.printTable([]*term.Pane{pane})
 		return nil
 	}
+	if hasPx && !image {
+		return term.UsageErr("--px goes with --image")
+	}
+	if image && squeeze {
+		return term.UsageErr("--squeeze is for text; an image is already compact")
+	}
+	px, err := p.int("--px", look.MinPx)
+	if err != nil {
+		return err
+	}
+	if px < look.MinPx {
+		return term.UsageErr("--px %d: at least %d (smaller text comes back unreadable)", px, look.MinPx)
+	}
 	n, err := p.int("-n", 40)
 	if err != nil {
 		return err
@@ -1011,6 +1035,25 @@ func (a *App) lookCmd(cmd string, rest []string, o *Options) error {
 	lines, err := b.Capture(pane, n)
 	if err != nil {
 		return err
+	}
+	if image {
+		data, _, err := look.Render(lines, px)
+		if err != nil {
+			return term.BackendErr("read --image: %v", err)
+		}
+		sender, err := a.OpenSender(o, b)
+		if err != nil {
+			return err
+		}
+		path, err := a.newOps(b, sender).WriteScreenImage(pane, data)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(a.Out, path)
+		return nil
+	}
+	if squeeze {
+		lines = look.Squeeze(lines)
 	}
 	fmt.Fprintf(a.Out, "--- %s %s %s %s ---\n%s\n", term.Cut(pane.Address(), 8), harness.HarnessName(pane), pane.Title, pane.Folder, strings.Join(lines, "\n"))
 	return nil

@@ -154,6 +154,32 @@ func TestLsJSONFields(t *testing.T) {
 	}
 }
 
+func TestReadImageAndSqueeze(t *testing.T) {
+	e := newEnv(t)
+	code, out, stderr := e.run("read", "target", "--image", "-n", "5")
+	path := strings.TrimSpace(out)
+	if code != 0 || strings.Contains(path, "\n") || !regexp.MustCompile(`/projects/[^/]+/\d+-screen-fake_1\.png$`).MatchString(path) ||
+		!strings.HasPrefix(path, os.Getenv("TERMCTL_STATE_DIR")) {
+		t.Fatalf("read --image: %d %q %s", code, out, stderr)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !bytes.HasPrefix(data, []byte("\x89PNG")) {
+		t.Fatalf("not a PNG: %v", err)
+	}
+	if code, out, _ := e.run("read", "target", "--image", "--px", "14"); code != 0 || strings.TrimSpace(out) == path {
+		t.Fatalf("--px 14: %d %q (a second render gets its own file)", code, out)
+	}
+	for _, bad := range [][]string{{"read", "target", "--image", "--px", "9"}, {"read", "target", "--px", "12"},
+		{"read", "target", "--image", "--squeeze"}, {"which", "target", "--image"}} {
+		if code, _, _ := e.run(bad...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", bad, code)
+		}
+	}
+	if code, out, _ := e.run("read", "target", "--squeeze"); code != 0 || !strings.Contains(out, "some earlier output") {
+		t.Fatal(code, out)
+	}
+}
+
 func TestWhichReadNameWaitIdle(t *testing.T) {
 	e := newEnv(t)
 	if code, out, _ := e.run("which", "target"); code != 0 || !strings.Contains(out, "target") {
