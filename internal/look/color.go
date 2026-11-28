@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"strings"
 	"sync"
 
@@ -87,11 +88,44 @@ func resolveColor(c term.Color, fallback color.RGBA) color.RGBA {
 	}
 }
 
+const minContrastRatio = 3.0
+
+var (
+	pureBlack = color.RGBA{R: 0, G: 0, B: 0, A: 255}
+	pureWhite = color.RGBA{R: 255, G: 255, B: 255, A: 255}
+)
+
+func relativeLuminance(c color.RGBA) float64 {
+	lin := func(v uint8) float64 {
+		s := float64(v) / 255.0
+		if s <= 0.04045 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
+}
+
+func contrastRatio(a, b color.RGBA) float64 {
+	la, lb := relativeLuminance(a), relativeLuminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
 func resolveCellColors(c term.Cell) (fg, bg color.RGBA) {
 	fg = resolveColor(c.FG, defaultFG)
 	bg = resolveColor(c.BG, defaultBG)
 	if c.Inverse {
 		fg, bg = bg, fg
+	}
+	if contrastRatio(fg, bg) < minContrastRatio {
+		if contrastRatio(pureWhite, bg) >= contrastRatio(pureBlack, bg) {
+			fg = pureWhite
+		} else {
+			fg = pureBlack
+		}
 	}
 	if c.Faint {
 		fg = color.RGBA{

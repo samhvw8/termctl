@@ -176,3 +176,37 @@ func TestRenderStyledColorsAndAttributes(t *testing.T) {
 		t.Errorf("faint cell darkest luma %d not lighter than bold cell %d", minLuma(cell(4)), minLuma(cell(6)))
 	}
 }
+
+func TestRenderStyledContrastFallbackOnDarkBG(t *testing.T) {
+	// Default fg on a dark navy explicit bg (RGB 15, 23, 42) has WCAG contrast ~1.03 (< 3:1),
+	// so the glyph must fall back to white (light pixels).
+	styled := term.ParseANSI("\x1b[48;2;15;23;42mA\x1b[0m \x1b[38;2;240;240;240mB\x1b[0m")
+	data, _, err := RenderStyled(styled, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cell := func(col int) image.Rectangle {
+		return image.Rect(pad+col*6, pad, pad+(col+1)*6, pad+12)
+	}
+	// Cell 0 ('A' on dark navy): must have light pixels for the glyph.
+	lightPixels := 0
+	for y := cell(0).Min.Y; y < cell(0).Max.Y; y++ {
+		for x := cell(0).Min.X; x < cell(0).Max.X; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if (r+g+b)/3 > 0xb000 {
+				lightPixels++
+			}
+		}
+	}
+	if lightPixels == 0 {
+		t.Fatal("default fg on dark explicit bg rendered no light pixels")
+	}
+	// Cell 2 ('B' near-white fg on default white bg): must fall back to black (dark pixels).
+	if dark := ink(img, cell(2)); dark == 0 {
+		t.Fatal("low-contrast light fg on white bg rendered no dark pixels")
+	}
+}
