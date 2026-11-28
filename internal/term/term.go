@@ -3,6 +3,7 @@
 package term
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -121,6 +122,24 @@ func ListLive(b Backend) ([]*Pane, error) {
 // none: tmux does not answer OSC 7501, so agents do not send it there.
 type StatusReader interface {
 	ProgramStatuses(panes []*Pane) (map[string]ProgramStatus, error)
+}
+
+// StatusStreamer is an optional backend interface: the terminal pushes program status as it changes,
+// instead of being asked for it. StreamStatus starts the stream; it runs until ctx ends or the terminal
+// server goes away, and then the channel closes. Events carry Pane.ID; a zero Status means the pane
+// reports none now (the program cleared it). The last event before the close may carry Err: why the
+// stream ended. An event with an empty PaneID carries nothing (fakes use one to wait for a reader).
+// The stream knows only what was reported after it opened: a caller reads the status of the panes it
+// cares about once (StatusReader) to learn what was reported before. Rex has one (rex events).
+type StatusStreamer interface {
+	StreamStatus(ctx context.Context) (<-chan StatusEvent, error)
+}
+
+// StatusEvent is one change pushed by a StatusStreamer.
+type StatusEvent struct {
+	PaneID string
+	Status ProgramStatus
+	Err    error
 }
 
 // FreeStatus marks a StatusReader whose read starts no process: iTerm2 asks over its open websocket.

@@ -47,13 +47,7 @@ func NewRex() *RexBackend {
 			return "", 0, "", errors.New("rex not found")
 		}
 		cmd, finish := cliCommand(bin, args...)
-		// Every call names its blocks, windows and sessions by ID. With REX_SESSION set, the CLI can
-		// look IDs up in that session only, and miss a block of another (a new session's, for one).
-		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, "REX_SESSION=") && !strings.HasPrefix(kv, "REX_BLOCK=") && !strings.HasPrefix(kv, "REX_CLIENT=") {
-				cmd.Env = append(cmd.Env, kv)
-			}
-		}
+		cmd.Env = rexCallEnv()
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -65,6 +59,19 @@ func NewRex() *RexBackend {
 		return string(out), 0, stderr.String(), err
 	}
 	return b
+}
+
+// rexCallEnv is the environment of every CLI call: this one without REX_SESSION, REX_BLOCK and REX_CLIENT.
+// Every call names its blocks, windows and sessions by ID. With REX_SESSION set, the CLI can look IDs
+// up in that session only, and miss a block of another (a new session's, for one).
+func rexCallEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "REX_SESSION=") && !strings.HasPrefix(kv, "REX_BLOCK=") && !strings.HasPrefix(kv, "REX_CLIENT=") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 func isSocket(path string) bool {
