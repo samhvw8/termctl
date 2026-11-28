@@ -334,6 +334,8 @@ func TestHcProcessMapsAgents(t *testing.T) {
 		{&hcForeground{Name: "bun", Argv: []string{"/x/bun", "/y/omp"}}, "zsh", "omp"},
 		{&hcForeground{Name: "node", Argv: []string{"/x/node", "/y/server.js"}}, "zsh", "node"},
 		{nil, "sleep", "sleep"},
+		{&hcForeground{Name: "ccp", Argv: []string{"ccp", "run", "--profile-rule", "--", "/m/installs/claude/latest/claude", "--model", "haiku"}}, "ccp", "claude"},
+		{&hcForeground{Name: "ccp", Argv: []string{"ccp", "run", "--", "/x/node", "/y/server.js"}}, "ccp", "ccp"},
 	}
 	for _, c := range cases {
 		if got := hcProcess(c.fg, c.agent); got != c.want {

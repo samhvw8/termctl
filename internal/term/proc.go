@@ -115,3 +115,53 @@ func cwdOf(pids []int) map[int]string {
 	}
 	return res
 }
+
+// agentsBelow finds, for each pid, a known agent (MainProcesses) among its descendants, with one ps
+// call. A wrapper that runs the agent as a child (ccp run -- claude, 2026-11-28) is then named after
+// the agent. Pids with no agent below them are left out.
+func agentsBelow(pids []int) map[int]string {
+	out := map[int]string{}
+	if len(pids) == 0 {
+		return out
+	}
+	cmd, finish := cliCommand("ps", "-axo", "pid=,ppid=,comm=")
+	raw, err := cmd.Output()
+	if finish(err) != nil {
+		return out
+	}
+	kids := map[int][]proc{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		idx := strings.Index(line, f[1]) + len(f[1]) // comm is everything after the ppid, and a path may hold spaces
+		kids[ppid] = append(kids[ppid], proc{pid, filepath.Base(strings.TrimSpace(line[idx:]))})
+	}
+	for _, root := range pids {
+		seen := map[int]bool{root: true}
+		queue := []int{root}
+	walk:
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			for _, c := range kids[p] {
+				if seen[c.pid] {
+					continue
+				}
+				seen[c.pid] = true
+				if hasMain(c.name) {
+					out[root] = c.name
+					break walk
+				}
+				queue = append(queue, c.pid)
+			}
+		}
+	}
+	return out
+}
