@@ -198,3 +198,33 @@ func TestNoTrustRootsLeaveThePromptToTheUser(t *testing.T) {
 		t.Fatal(err, keysOn(r, pane.ID))
 	}
 }
+
+func TestTrustHintNamesTheNextStep(t *testing.T) {
+	roots, err := ParseTrustRoots("/u/.config/termctl/trust-roots", "~/workspace\n", "/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stuck := term.Errf(term.CodeTimeout, "X waits on a prompt at startup (trust this folder) and cannot get idle by itself.")
+	under := TrustHint(stuck, "claude", "/u/workspace/apps/a", roots, roots.File)
+	if !strings.Contains(under.Error(), "under your trust root") || !strings.Contains(under.Error(), "--accept-trust") || errCode(under) != term.CodeTimeout {
+		t.Fatalf("under a root: %v", under)
+	}
+	outside := TrustHint(stuck, "claude", "/u/.dotfiles", roots, roots.File)
+	if !strings.Contains(outside.Error(), "outside the trust roots") || strings.Contains(outside.Error(), "start it again") {
+		t.Fatalf("outside the roots: %v", outside)
+	}
+	for name, c := range map[string]struct {
+		err     error
+		harness string
+		roots   *TrustRoots
+	}{
+		"another error":         {term.Errf(term.CodeTimeout, "still not idle after 120s"), "claude", roots},
+		"another code":          {term.Errf(term.CodeGuard, "trust roots refused"), "claude", roots},
+		"no trust reader (agy)": {stuck, "agy", roots},
+		"no roots file":         {stuck, "claude", nil},
+	} {
+		if got := TrustHint(c.err, c.harness, "/u/workspace/apps/a", c.roots, "f"); got != c.err {
+			t.Errorf("%s: changed the error: %v", name, got)
+		}
+	}
+}

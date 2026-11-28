@@ -264,3 +264,21 @@ func (o *Ops) paneFolder(p *term.Pane) string {
 	}
 	return ""
 }
+
+// TrustHint adds the next step to a start that stopped on a folder-trust prompt without --accept-trust
+// (2026-11-28: 21 of 24 failed starts in 10 days of the journal were trust prompts, some in folders under
+// the user's roots). Under a root: start again with --accept-trust. Outside: only the user can trust it.
+// Any other error, a harness that has no trust reader, or no roots file returns err as it is.
+func TrustHint(err error, harnessName, cwd string, roots *TrustRoots, file string) error {
+	var te *term.Error
+	if err == nil || !errors.As(err, &te) || te.Code != term.CodeTimeout || !strings.Contains(strings.ToLower(te.Msg), "trust") {
+		return err
+	}
+	if prof := ForProcess(harnessName); prof == nil || prof.ReadTrust == nil || roots == nil || len(roots.Roots) == 0 {
+		return err
+	}
+	if root := roots.Allows(cwd); root != "" {
+		return term.Errf(te.Code, "%s\nThe folder is under your trust root %s: close this pane (task close --force <id>, or close <pane>) and start it again with --accept-trust.", te.Msg, root)
+	}
+	return term.Errf(te.Code, "%s\nThe folder is outside the trust roots in %s: only the user can trust it.", te.Msg, file)
+}
