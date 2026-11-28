@@ -1,0 +1,124 @@
+package look
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"strings"
+	"testing"
+)
+
+func lines(n, cols int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = strings.Repeat("x", cols) + "   "
+	}
+	return out
+}
+
+func TestCellAt10PxIs6By12(t *testing.T) {
+	w, h, err := Cell(10)
+	if err != nil || w != 6 || h != 12 {
+		t.Fatalf("Cell(10) = %d x %d, %v", w, h, err)
+	}
+}
+
+func TestPlanSizeMath(t *testing.T) {
+	cases := []struct {
+		name                   string
+		in                     []string
+		cols, rows, cutC, cutR int
+		width, height          int
+		marker                 string
+	}{
+		{"Claude TUI 145 x 50", lines(50, 145), 145, 50, 0, 0, 145*6 + 8, 50*12 + 8, ""},
+		{"trailing spaces and blank lines are dropped", append(lines(3, 10), "   ", ""), 10, 3, 0, 0, 68, 44, ""},
+		{"300 columns keep the left 260", lines(50, 300), 260, 51, 40, 0, 1568, 51*12 + 8, "[40 columns cut on the right]"},
+		{"200 rows keep the bottom 129", lines(200, 20), 20, 130, 0, 71, 20*6 + 8, 1568, "[71 lines cut above]"},
+		{"both", lines(200, 300), 260, 130, 40, 71, 1568, 1568, "[40 columns cut on the right, 71 lines cut above]"},
+	}
+	for _, c := range cases {
+		l := Plan(c.in, 6, 12)
+		if l.Cols != c.cols || l.Rows != c.rows || l.CutCols != c.cutC || l.CutRows != c.cutR || l.Width != c.width || l.Height != c.height || l.Marker != c.marker {
+			t.Errorf("%s: got %+v", c.name, l)
+		}
+		if l.Width > MaxSide || l.Height > MaxSide {
+			t.Errorf("%s: %d x %d is over %d", c.name, l.Width, l.Height, MaxSide)
+		}
+	}
+	if l := Plan([]string{"日本"}, 6, 12); l.Cols != 4 {
+		t.Errorf("wide runes take two cells: %+v", l)
+	}
+}
+
+// ink counts the dark pixels in a rectangle.
+func ink(img image.Image, r image.Rectangle) int {
+	n := 0
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if g, _, _, _ := img.At(x, y).RGBA(); g < 0x8000 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestRenderDrawsTextWhereItIs(t *testing.T) {
+	data, l, err := Render([]string{"A  日 ─", "", "   end"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, gray := img.(*image.Gray); !gray || img.Bounds().Dx() != l.Width || img.Bounds().Dy() != l.Height {
+		t.Fatalf("image %T %v, layout %+v", img, img.Bounds(), l)
+	}
+	cell := func(col, row, w int) image.Rectangle {
+		return image.Rect(pad+col*6, pad+row*12, pad+(col+w)*6, pad+(row+1)*12)
+	}
+	checks := []struct {
+		name string
+		r    image.Rectangle
+		dark bool
+	}{
+		{"A", cell(0, 0, 1), true},
+		{"the spaces after it", cell(1, 0, 2), false},
+		{"日 (no glyph) as a box over two cells", cell(3, 0, 2), true},
+		{"─", cell(6, 0, 1), true},
+		{"the blank line", cell(0, 1, 7), false},
+		{"the indent of end", cell(0, 2, 3), false},
+		{"end", cell(3, 2, 3), true},
+	}
+	for _, c := range checks {
+		if got := ink(img, c.r) > 0; got != c.dark {
+			t.Errorf("%s: ink %d", c.name, ink(img, c.r))
+		}
+	}
+	if _, _, err := Render([]string{"x"}, 9); err == nil {
+		t.Fatal("9 px rendered")
+	}
+}
+
+func TestGlyphFallbacks(t *testing.T) {
+	for in, want := range map[rune]rune{'a': 'a', '╭': '┌', '❯': '>', 'ộ': 'ô', 'ơ': 'o', 'ấ': 'â', 'ạ': 'a', 'Ư': 'U', 'ế': 'ê'} {
+		if got, ok := glyph(in); !ok || got != want {
+			t.Errorf("glyph(%c) = %c %v, want %c", in, got, ok, want)
+		}
+	}
+	if _, ok := glyph('日'); ok {
+		t.Error("日 has no glyph in Go Mono: it must draw as a box")
+	}
+}
+
+func TestSqueeze(t *testing.T) {
+	got := Squeeze([]string{"╭" + strings.Repeat("─", 80) + "╮", "aaa bbbb    c", "same"})
+	want := []string{"╭─×80╮", "aaa b×4    c", "same"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d: %q, want %q", i, got[i], want[i])
+		}
+	}
+}
