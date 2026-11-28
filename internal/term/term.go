@@ -130,7 +130,7 @@ type StatusReader interface {
 // reports none now (the program cleared it). The last event before the close may carry Err: why the
 // stream ended. An event with an empty PaneID carries nothing (fakes use one to wait for a reader).
 // The stream knows only what was reported after it opened: a caller reads the status of the panes it
-// cares about once (StatusReader) to learn what was reported before. Rex has one (rex events).
+// cares about once (StatusReader) to learn what was reported before. Rex (rex events) and hc (hc events) have one.
 type StatusStreamer interface {
 	StreamStatus(ctx context.Context) (<-chan StatusEvent, error)
 }
