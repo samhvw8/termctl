@@ -465,12 +465,38 @@ const maxTrailingLines = 100000
 // program sees nothing and the view does not scroll (PTYSession handleGetBufferRequest). How far back
 // the scrollback goes is the profile's Scrollback Lines.
 func (b *ITerm2Backend) Capture(p *Pane, lines int) ([]string, error) {
+	r, err := b.getBuffer(p, lines, false)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(r.GetContents()))
+	for i, c := range r.GetContents() {
+		out[i] = c.GetText()
+	}
+	return TrimScreen(out, lines), nil
+}
+
+// CaptureStyled reads the screen (or scrollback) with iTerm2 CellStyle metadata and maps each line
+// into styled cells.
+func (b *ITerm2Backend) CaptureStyled(p *Pane, lines int) ([]StyledLine, error) {
+	r, err := b.getBuffer(p, lines, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]StyledLine, len(r.GetContents()))
+	for i, c := range r.GetContents() {
+		out[i] = iterm2StyledLine(c)
+	}
+	return TrimStyledScreen(out, lines), nil
+}
+
+func (b *ITerm2Backend) getBuffer(p *Pane, lines int, includeStyles bool) (*api.GetBufferResponse, error) {
 	rng := &api.LineRange{ScreenContentsOnly: proto.Bool(true)}
 	if p.Rows > 0 && lines > p.Rows {
 		rng = &api.LineRange{TrailingLines: proto.Int32(int32(min(lines, maxTrailingLines)))}
 	}
 	resp, err := b.call(&api.ClientOriginatedMessage{GetBufferRequest: &api.GetBufferRequest{
-		Session: proto.String(p.Native), LineRange: rng, IncludeStyles: proto.Bool(false),
+		Session: proto.String(p.Native), LineRange: rng, IncludeStyles: proto.Bool(includeStyles),
 	}})
 	if err != nil {
 		return nil, err
@@ -479,11 +505,122 @@ func (b *ITerm2Backend) Capture(p *Pane, lines int) ([]string, error) {
 	if r.GetStatus() != api.GetBufferResponse_OK {
 		return nil, BackendErr("iTerm2 read of %s: %s", p.Native, r.GetStatus())
 	}
-	out := make([]string, len(r.GetContents()))
-	for i, c := range r.GetContents() {
-		out[i] = c.GetText()
+	return r, nil
+}
+
+func iterm2StyledLine(lc *api.LineContents) StyledLine {
+	runes := []rune(lc.GetText())
+	// Expand run-length encoded CellStyle into one style per cell.
+	var styles []*api.CellStyle
+	for _, s := range lc.GetStyle() {
+		reps := int(s.GetRepeats())
+		if reps < 1 {
+			reps = 1
+		}
+		for range reps {
+			styles = append(styles, s)
+		}
 	}
-	return TrimScreen(out, lines), nil
+	styleAt := func(cellIdx int) *api.CellStyle {
+		if cellIdx >= 0 && cellIdx < len(styles) {
+			return styles[cellIdx]
+		}
+		return nil
+	}
+	makeCell := func(r rune, s *api.CellStyle) Cell {
+		if r == 0 {
+			r = ' '
+		}
+		c := Cell{Rune: r}
+		if s == nil {
+			return c
+		}
+		c.Bold = s.GetBold()
+		c.Faint = s.GetFaint()
+		c.Inverse = s.GetInverse()
+		switch fg := s.FgColor.(type) {
+		case *api.CellStyle_FgStandard:
+			if fg.FgStandard <= 255 {
+				c.FG = IndexColor(uint8(fg.FgStandard))
+			}
+		case *api.CellStyle_FgRgb:
+			if fg.FgRgb != nil {
+				c.FG = RGBColor(uint8(fg.FgRgb.GetRed()), uint8(fg.FgRgb.GetGreen()), uint8(fg.FgRgb.GetBlue()))
+			}
+		case *api.CellStyle_FgAlternate:
+			if fg.FgAlternate == api.AlternateColor_REVERSED_DEFAULT {
+				c.Inverse = true
+			}
+		}
+		switch bg := s.BgColor.(type) {
+		case *api.CellStyle_BgStandard:
+			if bg.BgStandard <= 255 {
+				c.BG = IndexColor(uint8(bg.BgStandard))
+			}
+		case *api.CellStyle_BgRgb:
+			if bg.BgRgb != nil {
+				c.BG = RGBColor(uint8(bg.BgRgb.GetRed()), uint8(bg.BgRgb.GetGreen()), uint8(bg.BgRgb.GetBlue()))
+			}
+		}
+		return c
+	}
+
+	cpcs := lc.GetCodePointsPerCell()
+	if len(cpcs) == 0 {
+		out := make(StyledLine, len(runes))
+		for i, r := range runes {
+			out[i] = makeCell(r, styleAt(i))
+		}
+		return out
+	}
+
+	var out StyledLine
+	ri, ci := 0, 0
+	prevWide := false
+	for _, cpc := range cpcs {
+		reps := int(cpc.GetRepeats())
+		if reps < 1 {
+			reps = 1
+		}
+		ncp := int(cpc.GetNumCodePoints())
+		for range reps {
+			s := styleAt(ci)
+			ci++
+			if ncp == 0 {
+				if prevWide {
+					// Trailing half of a double-width rune: already accounted for by the wide rune.
+					prevWide = false
+					continue
+				}
+				out = append(out, makeCell(' ', s))
+				continue
+			}
+			prevWide = false
+			for k := 0; k < ncp && ri < len(runes); k++ {
+				r := runes[ri]
+				ri++
+				if k == 0 && isWideRune(r) {
+					prevWide = true
+				}
+				out = append(out, makeCell(r, s))
+			}
+		}
+	}
+	for ; ri < len(runes); ri++ {
+		out = append(out, makeCell(runes[ri], styleAt(ci)))
+		ci++
+	}
+	return out
+}
+
+func isWideRune(r rune) bool {
+	switch {
+	case r >= 0x1100 && r <= 0x115f, r >= 0x2e80 && r <= 0xa4cf && r != 0x303f, r >= 0xac00 && r <= 0xd7a3,
+		r >= 0xf900 && r <= 0xfaff, r >= 0xfe30 && r <= 0xfe4f, r >= 0xff00 && r <= 0xff60, r >= 0xffe0 && r <= 0xffe6,
+		r >= 0x1f300 && r <= 0x1f64f, r >= 0x1f900 && r <= 0x1f9ff, r >= 0x20000 && r <= 0x3fffd:
+		return true
+	}
+	return false
 }
 
 // HistoryIsSafe: a history read is the same GetBufferRequest as a screen read (see Capture).

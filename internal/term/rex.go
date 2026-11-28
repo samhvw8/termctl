@@ -529,6 +529,25 @@ func (b *RexBackend) Capture(p *Pane, lines int) ([]string, error) {
 	return TrimScreen(strings.Split(out, "\n"), lines), nil
 }
 
+// CaptureStyled calls the block's format method with VT escapes and parses them into styled cells.
+func (b *RexBackend) CaptureStyled(p *Pane, lines int) ([]StyledLine, error) {
+	sid, err := b.session(p.Native)
+	if err != nil {
+		return nil, err
+	}
+	out, err := b.call("block", "call", "-s", sid, "-b", p.Native, "format", `{"format":"vt","trim":true}`)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return nil, BackendErr("rex format: bad JSON: %v", err)
+	}
+	return TrimStyledScreen(ParseANSI(res.Content), lines), nil
+}
+
 // HistoryIsSafe: rex capture reads the server's copy of the block (see Capture).
 func (b *RexBackend) HistoryIsSafe(*Pane) bool { return true }
 

@@ -238,10 +238,45 @@ message LineRange {
 
 message LineContents {
   optional string text = 1;
+  repeated CodePointsPerCell code_points_per_cell = 2;
   enum Continuation {
     CONTINUATION_HARD_EOL = 1;
     CONTINUATION_SOFT_EOL = 2;
   }
+  repeated CellStyle style = 4;
+}
+
+message CodePointsPerCell {
+  optional int32 num_code_points = 1 [default = 1];
+  optional int32 repeats = 2;
+}
+
+enum AlternateColor {
+  DEFAULT = 0;
+  REVERSED_DEFAULT = 3;
+}
+
+message RGBColor {
+  optional uint32 red = 1;
+  optional uint32 green = 2;
+  optional uint32 blue = 3;
+}
+
+message CellStyle {
+  oneof fgColor {
+    uint32 fgStandard = 1;
+    AlternateColor fgAlternate = 2;
+    RGBColor fgRgb = 3;
+  }
+  oneof bgColor {
+    uint32 bgStandard = 5;
+    AlternateColor bgAlternate = 6;
+    RGBColor bgRgb = 7;
+  }
+  optional bool bold = 9;
+  optional bool faint = 10;
+  optional bool inverse = 16;
+  optional uint32 repeats = 22;
 }
 
 message SplitTreeNode {

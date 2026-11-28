@@ -79,3 +79,75 @@ func TestITerm2PanesKnowTheirRows(t *testing.T) {
 		t.Fatalf("rows %v, want %v", rows, want)
 	}
 }
+
+func TestITerm2CaptureStyledMapsCellStyle(t *testing.T) {
+	var sawIncludeStyles bool
+	conn := &fakeConn{handle: func(r *api.ClientOriginatedMessage) *api.ServerOriginatedMessage {
+		req := r.GetGetBufferRequest()
+		sawIncludeStyles = req.GetIncludeStyles()
+		line1 := &api.LineContents{
+			Text: proto.String("RED RGB INV"),
+			Style: []*api.CellStyle{
+				{FgColor: &api.CellStyle_FgStandard{FgStandard: 1}, Bold: proto.Bool(true), Repeats: proto.Uint32(3)},
+				{FgColor: &api.CellStyle_FgAlternate{FgAlternate: api.AlternateColor_DEFAULT}, Repeats: proto.Uint32(1)},
+				{
+					FgColor: &api.CellStyle_FgRgb{FgRgb: &api.RGBColor{Red: proto.Uint32(10), Green: proto.Uint32(200), Blue: proto.Uint32(30)}},
+					BgColor: &api.CellStyle_BgStandard{BgStandard: 4},
+					Faint:   proto.Bool(true),
+					Repeats: proto.Uint32(3),
+				},
+				{Repeats: proto.Uint32(1)},
+				{Inverse: proto.Bool(true), Repeats: proto.Uint32(3)},
+			},
+		}
+		// Line with code_points_per_cell: wide rune + trailing 0-cp cell, then uninitialized 0-cp cell, then 'Z'.
+		line2 := &api.LineContents{
+			Text: proto.String("日Z"),
+			CodePointsPerCell: []*api.CodePointsPerCell{
+				{NumCodePoints: proto.Int32(1), Repeats: proto.Int32(1)},
+				{NumCodePoints: proto.Int32(0), Repeats: proto.Int32(2)},
+				{NumCodePoints: proto.Int32(1), Repeats: proto.Int32(1)},
+			},
+			Style: []*api.CellStyle{
+				{FgColor: &api.CellStyle_FgStandard{FgStandard: 2}, Repeats: proto.Uint32(2)},
+				{BgColor: &api.CellStyle_BgRgb{BgRgb: &api.RGBColor{Red: proto.Uint32(255), Green: proto.Uint32(0), Blue: proto.Uint32(0)}}, Repeats: proto.Uint32(1)},
+				{FgColor: &api.CellStyle_FgAlternate{FgAlternate: api.AlternateColor_REVERSED_DEFAULT}, Repeats: proto.Uint32(1)},
+			},
+		}
+		return &api.ServerOriginatedMessage{GetBufferResponse: &api.GetBufferResponse{Contents: []*api.LineContents{line1, line2, {Text: proto.String("   ")}}}}
+	}}
+	b := &ITerm2Backend{connect: func(context.Context) (itermConn, error) { return conn, nil }}
+	p := &Pane{ID: "iterm2:S", Backend: "iterm2", Native: "S", Rows: 10}
+	got, err := b.CaptureStyled(p, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sawIncludeStyles {
+		t.Fatal("CaptureStyled did not set include_styles=true")
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d lines, want 2: %+v", len(got), got)
+	}
+	if got[0].Plain() != "RED RGB INV" {
+		t.Fatalf("line 0 plain = %q", got[0].Plain())
+	}
+	if got[0][0].FG != IndexColor(1) || !got[0][0].Bold {
+		t.Errorf("RED cell: %+v", got[0][0])
+	}
+	if got[0][4].FG != RGBColor(10, 200, 30) || got[0][4].BG != IndexColor(4) || !got[0][4].Faint {
+		t.Errorf("RGB cell: %+v", got[0][4])
+	}
+	if !got[0][8].Inverse {
+		t.Errorf("INV cell: %+v", got[0][8])
+	}
+	// Line 2: '日' (fg index 2), uninitialized space (bg RGB red), 'Z' (reversed default -> Inverse).
+	if len(got[1]) != 3 || got[1][0].Rune != '日' || got[1][0].FG != IndexColor(2) {
+		t.Errorf("line 1 cell 0: %+v", got[1])
+	}
+	if got[1][1].Rune != ' ' || got[1][1].BG != RGBColor(255, 0, 0) {
+		t.Errorf("line 1 cell 1: %+v", got[1][1])
+	}
+	if got[1][2].Rune != 'Z' || !got[1][2].Inverse {
+		t.Errorf("line 1 cell 2: %+v", got[1][2])
+	}
+}

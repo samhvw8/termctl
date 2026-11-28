@@ -291,6 +291,15 @@ func (b *TmuxBackend) Capture(p *Pane, lines int) ([]string, error) {
 	return TrimScreen(strings.Split(out, "\n"), lines), nil
 }
 
+// CaptureStyled captures the pane with ANSI SGR escapes (-e) and parses them into styled cells.
+func (b *TmuxBackend) CaptureStyled(p *Pane, lines int) ([]StyledLine, error) {
+	out, err := b.run("capture-pane", "-p", "-e", "-t", p.Native, "-S", fmt.Sprintf("-%d", lines))
+	if err != nil {
+		return nil, err
+	}
+	return TrimStyledScreen(ParseANSI(out), lines), nil
+}
+
 // HistoryIsSafe: capture-pane -S reads the pane's history buffer; the program sees nothing.
 func (b *TmuxBackend) HistoryIsSafe(*Pane) bool { return true }
 
