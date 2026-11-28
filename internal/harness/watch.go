@@ -782,7 +782,9 @@ func (t *Tasks) Watch(o WatchOpts) error {
 	if note := uncalibratedLead(owner); note != "" {
 		say(note)
 	}
-	w := &watchState{t: t, say: say, seen: map[string]term.ProgramStatus{}, wake: o.Wake}
+	w := &watchState{t: t, say: say, seen: map[string]term.ProgramStatus{}, wake: o.Wake,
+		streams: map[string]*statusStream{}, kick: make(chan struct{}, 1)}
+	defer w.closeStreams()
 	for round := 1; ; round++ {
 		start := t.clock().Now()
 		if o.Restart != nil && o.Restart() {
@@ -825,7 +827,8 @@ func (t *Tasks) Watch(o WatchOpts) error {
 		atWork := false
 		if !idle {
 			w.ws = append(t.workers(running), panes...)
-			status := programStatuses(w.ws, w.statusErr)
+			w.tendStreams(w.ws)
+			status := w.statuses(w.ws)
 			w.remember(status)
 			sigs := t.read(w.ws, status)
 			for _, l := range gone {
@@ -971,31 +974,50 @@ type watchState struct {
 	worked    bool // a pane of the owner's was seen at work since the watcher started
 	ownerGone bool // said once: the owner pane is gone, the watcher stays for deferred tasks
 	wake      <-chan struct{}
+	streams   map[string]*statusStream // by streamKey: pushed status, kept across rounds
+	kick      chan struct{}            // a stream reported a blocked pane
 }
+
+// napEnd says why a wait ended.
+type napEnd int
+
+const (
+	napTime napEnd = iota // the time passed
+	napWake               // a wake (WatchOpts.Wake): start a round now
+	napKick               // a status stream reported a blocked pane
+)
 
 // nap sleeps s seconds, and reports false when a wake (WatchOpts.Wake) cut it short. Only the real clock
 // can be cut short; with another clock a wake already sent ends the wait before it starts.
-func (w *watchState) nap(s float64) bool {
-	if w.wake == nil {
-		w.t.clock().Sleep(s)
-		return true
+func (w *watchState) nap(s float64) bool { return w.wait(s, nil) != napWake }
+
+// wait sleeps s seconds, cut short by a wake or by a send on kick (nil: none). Only the real clock
+// can be cut short while it waits; with another clock a wake or kick already sent ends the wait
+// before it starts, and a kick is taken before a wake.
+func (w *watchState) wait(s float64, kick <-chan struct{}) napEnd {
+	select {
+	case <-kick:
+		return napKick
+	default:
 	}
 	select {
 	case <-w.wake:
-		return false
+		return napWake
 	default:
 	}
-	if _, real := w.t.clock().(RealClock); !real {
+	if _, real := w.t.clock().(RealClock); !real || (w.wake == nil && kick == nil) {
 		w.t.clock().Sleep(s)
-		return true
+		return napTime
 	}
 	timer := time.NewTimer(time.Duration(s * float64(time.Second)))
 	defer timer.Stop()
 	select {
 	case <-w.wake:
-		return false
+		return napWake
+	case <-kick:
+		return napKick
 	case <-timer.C:
-		return true
+		return napTime
 	}
 }
 
@@ -1036,19 +1058,35 @@ func (w *watchState) handle(d *Data, sigs []Signal) {
 }
 
 // between waits out the interval. Workers on a backend whose status read is free (term.FreeStatus) are
-// asked for their status every statusEvery; one that turned blocked (or blocked with a new message) has its screen read at once.
+// asked for their status every statusEvery; workers whose status a stream pushes (term.StatusStreamer)
+// are looked at when it reports a blocked pane, at once, whatever statusEvery says. A worker that turned
+// blocked (or blocked with a new message) has its screen read at once: the status is a hint, the
+// screen decides.
 func (w *watchState) between(interval, statusEvery float64) {
 	clock := w.t.clock()
+	pushed := w.pushed(w.ws)
 	var polled []worker
 	for _, x := range w.ws {
+		if slicesHas(pushed, x) {
+			continue
+		}
 		_, reads := x.b.(term.StatusReader)
 		if f, ok := x.b.(term.FreeStatus); reads && ok && f.StatusIsFree() {
 			polled = append(polled, x)
 		}
 	}
-	if statusEvery < 0 || len(polled) == 0 || statusEvery >= interval {
+	poll := statusEvery > 0 && len(polled) > 0 && statusEvery < interval
+	if !poll && len(pushed) == 0 {
 		w.nap(interval)
 		return
+	}
+	var kick <-chan struct{}
+	if len(pushed) > 0 {
+		kick = w.kick
+	}
+	step := interval
+	if poll {
+		step = statusEvery
 	}
 	end := clock.Now() + interval // a deadline: time spent reading and announcing between polls counts too
 	for {
@@ -1056,28 +1094,47 @@ func (w *watchState) between(interval, statusEvery float64) {
 		if left <= 0 {
 			return
 		}
-		if !w.nap(min(statusEvery, left)) {
+		switch w.wait(min(step, left), kick) {
+		case napWake:
 			return
+		case napKick:
+			w.lookTurned(pushed, w.streamed(pushed))
+			continue
 		}
 		if clock.Now() >= end {
 			return
 		}
-		status := programStatuses(polled, w.statusErr)
-		var turned []worker
-		for _, x := range polled {
-			now, before := status[x.p.ID], w.seen[x.p.ID]
-			if now.Blocked() && (!before.Blocked() || now.Msg != before.Msg) {
-				turned = append(turned, x)
-			}
-			w.seen[x.p.ID] = now
+		if poll {
+			w.lookTurned(polled, programStatuses(polled, w.statusErr))
 		}
-		if len(turned) == 0 {
-			continue
-		}
-		d, err := w.t.Reg.Read()
-		if err != nil {
-			continue
-		}
-		w.handle(d, w.t.read(turned, status))
 	}
+}
+
+func slicesHas(ws []worker, x worker) bool {
+	for _, y := range ws {
+		if y.p == x.p && y.b == x.b {
+			return true
+		}
+	}
+	return false
+}
+
+// lookTurned reads the screens of the workers whose status turned blocked since it was last seen.
+func (w *watchState) lookTurned(ws []worker, status map[string]term.ProgramStatus) {
+	var turned []worker
+	for _, x := range ws {
+		now, before := status[x.p.ID], w.seen[x.p.ID]
+		if now.Blocked() && (!before.Blocked() || now.Msg != before.Msg) {
+			turned = append(turned, x)
+		}
+		w.seen[x.p.ID] = now
+	}
+	if len(turned) == 0 {
+		return
+	}
+	d, err := w.t.Reg.Read()
+	if err != nil {
+		return
+	}
+	w.handle(d, w.t.read(turned, status))
 }

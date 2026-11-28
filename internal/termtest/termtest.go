@@ -2,6 +2,7 @@
 package termtest
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -470,3 +471,70 @@ func (f *Fake) Arrange(tab, layout string, main *term.Pane) error {
 // Basic hides every optional interface of a backend (Mover, Swapper, Anchored, ...), as a backend
 // that implements only term.Backend.
 type Basic struct{ term.Backend }
+
+// Stream is a fake term.StatusStreamer, to embed beside a Fake: Push sends a status, End ends the
+// stream as a Rex server that goes away. Both return only after the reader has taken in what they
+// sent: each is followed by an empty event on an unbuffered channel, which the reader can only
+// receive once it has handled the one before. Opens counts StreamStatus calls; Fail makes them fail.
+type Stream struct {
+	mu    sync.Mutex
+	Opens int
+	Fail  error
+	ch    chan term.StatusEvent
+}
+
+func (s *Stream) StreamStatus(ctx context.Context) (<-chan term.StatusEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Opens++
+	if s.Fail != nil {
+		return nil, s.Fail
+	}
+	ch := make(chan term.StatusEvent)
+	s.ch = ch
+	go func() {
+		<-ctx.Done()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.ch == ch {
+			close(ch)
+			s.ch = nil
+		}
+	}()
+	return ch, nil
+}
+
+func (s *Stream) send(ev term.StatusEvent) {
+	s.ch <- ev
+	s.ch <- term.StatusEvent{} // taken only once ev is handled
+}
+
+// Push reports a pane's status on the open stream (a zero status: none). No stream open: nothing.
+func (s *Stream) Push(pane string, st term.ProgramStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ch != nil {
+		s.send(term.StatusEvent{PaneID: pane, Status: st})
+	}
+}
+
+// End ends the open stream, with err as its last event when given.
+func (s *Stream) End(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ch == nil {
+		return
+	}
+	if err != nil {
+		s.send(term.StatusEvent{Err: err})
+	}
+	close(s.ch)
+	s.ch = nil
+}
+
+// Up says a stream is open.
+func (s *Stream) Up() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ch != nil
+}

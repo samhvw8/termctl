@@ -3,7 +3,7 @@ type: Architecture
 title: Backends
 description: The Backend interface and the state of each terminal backend.
 tags: [architecture, backends]
-generated: { by: claude-code/opus-5.5, at: '2026-11-18T10:30:00Z' }
+generated: { by: claude-code/opus-5.5, at: '2026-11-28T15:50:00Z' }
 sources:
   - id: iterm2-status
     resource: https://github.com/gnachman/iTerm2/blob/master/sources/Language/BuiltInFunctions/SetStatusBuiltInFunction.swift
@@ -38,7 +38,7 @@ sources:
 
 `Mover`, `Breaker`, `Swapper` and `Arranger` are optional too: see [moving and arranging](#moving-and-arranging).
 
-`StatusReader` is optional: `ProgramStatuses(panes)` gives many panes' program status in one call; its cost per backend is in the table below, and `FreeStatus` marks the backends whose read starts no process. See [program status](#program-status).
+`StatusReader` is optional: `ProgramStatuses(panes)` gives many panes' program status in one call; its cost per backend is in the table below, and `FreeStatus` marks the backends whose read starts no process. `StatusStreamer` is optional too: `StreamStatus(ctx)` pushes status changes as `StatusEvent{PaneID, Status, Err}` until the server goes away. See [program status](#program-status).
 
 `Titler` is optional: `SetTitle(p, title)` renames a running pane. `term.SetTitle(b, p, title)` calls it when `b` implements `Titler` and skips backends without it silently (returning `nil`). See [pane titles](#pane-titles).
 
@@ -61,7 +61,7 @@ Agents report what they do with OSC 7501 (`ESC ] 7501 ; state=blocked:kind=permi
 | Backend | Source | Cost | Kind, Msg |
 |---|---|---|---|
 | iTerm2 | built-in `iterm2.get_session_status(session_id:)` in the app context, over the open websocket (`InvokeFunctionRequest`)[^iterm2-status] | one function call per pane, no subprocess | Msg is the `detail` (the decoded msg); no kind |
-| Rex | block method `program_status` for every wanted block in one `rex do` Lua script; each session attached once | one CLI call per read | State, Kind and Msg from the newest record (`updated_at`); urgency (blocked, error, working, done, idle) breaks a tie. Until 2026-11-18 the most urgent record of any id won, so a `blocked` under an id the program stopped updating stuck (review A11) |
+| Rex | pushed: `rex events --all --json` (`StreamStatus`); read: block method `program_status` for every wanted block in one `rex do` Lua script, each session attached once | the stream: one long-running process per watcher; a read: one CLI call | State, Kind and Msg from the newest record (`updated_at`); urgency (blocked, error, working, done, idle) breaks a tie. Until 2026-11-18 the most urgent record of any id won, so a `blocked` under an id the program stopped updating stuck (review A11) |
 | hc | `hc ls --json` (the word for every terminal), then `hc get` for a blocked one | one CLI call, plus one per blocked terminal | from `get`'s `status` |
 | tmux | none | | tmux does not answer the check, so agents send nothing there; screen only |
 | Ghostty | none | | unsupported, see the table below |
@@ -69,6 +69,12 @@ Agents report what they do with OSC 7501 (`ESC ] 7501 ; state=blocked:kind=permi
 `NativeStatus` on iTerm2 now calls the same function over the websocket and returns what `it2 session get-status` printed (`status` or `status: detail`), compared on live panes on 2026-11-17. It used to start the `it2` Python CLI per call (0.44 s, about 21 MB). Its callers (`ls` status column, `WaitIdle`, `busy`) are unchanged; iTerm2's `waiting` is still not counted as busy there, as before.
 
 Captured on 2026-11-17: Rex 0.1.0-preview.19 `program_status` answers `{records: [{state, kind, msg, owner, updated_at}]}` per block, and hc 0.1.19 `get` answers `status: {state, kind, msg}` (fixtures in `internal/term/testdata`). Seen live in `mise run test:dialogs`: agy on iTerm2 reported `Approve Bash: touch …`, which reached the lead's notice (6 of 9 agy notices in the 6-worker run). Claude Code 2.1.326 on iTerm2 reported no blocked status during its permission dialog (0 of 9), so its dialogs are found by the 3 s screen round.[^alerts-report]
+
+## Pushed status
+
+A backend that is a `term.StatusStreamer` (Rex only, since 2026-11-28) pushes each pane's status as it changes, so the watcher does not ask for it. While the stream is up the watcher keeps a cache fed by it. It calls `ProgramStatuses` once per pane only, to seed the cache with what was reported before the stream opened; a pane the stream already reported on is not seeded. A pushed `blocked` ends the wait between rounds at once and the pane's screen is read: the screen still decides a dialog. A stream that ends, or does not open, is logged once (`status: the rex status stream ended (...); polling until it reopens, in 5s`); rounds then read status as before, and the stream is opened again 5 s later, then every 30 s until one stays up 30 s. A new stream seeds again. hc has an event API (`events.subscribe` in herdr-core) but no stream yet. Code: `internal/term/rex_events.go`, `internal/harness/statusstream.go`; tests: `TestRexStatusStreamParsesEvents`, `TestPushedBlockedStatusReadsTheScreenAtOnce`, `TestPushedBlockedStatusWakesTheWatcher`, `TestStatusStreamEndFallsBackToPollingAndReopens`, `TestStatusStreamThatCannotOpenPolls`, e2e `TestRexStatusStream`.
+
+Measured on a private Rex 0.1.0-preview.19 server (`mise run test:rex`, 2026-11-28, 4 runs): an OSC 7501 `blocked` printed in a block reached the stream 4 to 12 ms after the block was let go (this includes up to 20 ms of polling in the block's script). One `ProgramStatuses` read of that block took 22 to 48 ms there; the 180 ms per CLI call above was measured on the app's server, with more sessions. Before, a Rex dialog waited for the next 3 s round when the screen round had not caught it.
 
 Pane IDs are `backend:id`. A target with a backend prefix selects that backend, which is how `RE:` replies route across terminals.
 
@@ -180,7 +186,8 @@ Measured on Rex 0.1.0-preview.19,[^rex-cli] and the reason the code is the way i
 - **Spawn.** `split` splits the anchor on its long side, then evens the window; `tab` is `window new` in the caller's session, moved right after the caller's window; `window` is `rex new`, a new session. Commands run as `$SHELL -lic`.
 - **Screen and scrollback.** `rex capture -b <id> --trim` prints the block's scrollback (about 64 MiB) and then its screen, from the server's copy; `Capture` keeps the last lines asked for, so a read past `Pane.Rows` reaches into the scrollback. A probe in raw mode logging its input saw nothing during repeated reads, on the main and the alternate screen (2026-11-18), so Rex is a `term.SafeHistory`. Every read moves the whole scrollback over the CLI, whatever lines are asked for. `--trim` drops blank rows at the bottom, so a screen read of a screen with blank rows below its text starts a few lines into the scrollback.
 - **Sessions are walls.** Moves and swaps work only inside one session ("blocks are in different sessions"); a cross-session move is refused before anything changes.
-- **Not checked:** real pane sizes (a headless server reports 80x24 for every block) and choosing between several live servers (unit test only). Program status is read through `ProgramStatuses` (one Lua call); `NativeStatus` still returns nothing on Rex, so `WaitIdle` does not use it there.
+- **Status events.** `rex events --all --json` prints one JSON object per line, flushed, for every session. A block's status comes as `block_event` `program_status_changed` (`payload: {id, record: {state, kind, msg, updated_at, owner}, reason: "report"}`) and, on an OSC 7501 `state=clear`, as `program_status_removed` (`payload: {ids: ["", "two"], reason: "clear"}`: every id the block used). `process_changed` and other events carry no status and are skipped. A block keeps a record per id, so the stream reader keeps the records it saw per block and picks one with the `ProgramStatuses` rule; it does not know records reported before it opened (the watcher seeds those once). When the server goes away the command prints `Error: server went away: ...` and exits 4; the stream ends with that reason. Checked on a private server, 2026-11-28 (lines in `internal/term/rex_events_test.go`).
+- **Not checked:** real pane sizes (a headless server reports 80x24 for every block) and choosing between several live servers (unit test only). Program status is pushed by `rex events` and read through `ProgramStatuses` (one Lua call) to seed; `NativeStatus` still returns nothing on Rex, so `WaitIdle` does not use it there. Not checked: a restart of the Rex app's own server while a watcher runs (the unit tests cover the fallback; e2e checks that the stream ends when the server stops).
 
 # hc
 

@@ -25,6 +25,7 @@ type probe struct {
 	polls          int
 	onPoll         func(n int)
 	onList         func(n int)
+	onCapture      func(pane *term.Pane) // after the capture: change the world once a screen was read
 	clock          *termtest.Clock
 	sentAt         map[string][]float64
 }
@@ -49,7 +50,11 @@ func (p *probe) Capture(pane *term.Pane, n int) ([]string, error) {
 		time.Sleep(p.delay) // the workers' screens are slow; the owner's (notice delivery) is not
 	}
 	defer func() { p.mu.Lock(); p.inFlight--; p.mu.Unlock() }()
-	return p.Fake.Capture(pane, n)
+	lines, err := p.Fake.Capture(pane, n)
+	if p.onCapture != nil {
+		p.onCapture(pane)
+	}
+	return lines, err
 }
 
 func (p *probe) ProgramStatuses(panes []*term.Pane) (map[string]term.ProgramStatus, error) {
