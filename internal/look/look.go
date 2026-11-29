@@ -114,6 +114,8 @@ func trim(lines []string) []string {
 // RuneWidth is the cells a rune takes on a terminal: term.RuneWidth, the one width rule.
 func RuneWidth(r rune) int { return term.RuneWidth(r) }
 
+func isVariationSelector(r rune) bool { return r >= 0xfe00 && r <= 0xfe0f }
+
 // Width is the cells a line takes: term.StringWidth (a flag's two regional indicators take 2).
 func Width(s string) int { return term.StringWidth(s) }
 
@@ -240,7 +242,7 @@ func Render(lines []string, px int) ([]byte, Layout, error) {
 				if g, ok := glyph(r); ok {
 					d.Dot = fixed.P(x, y+ascent)
 					d.DrawString(string(g))
-				} else if w > 0 {
+				} else if w > 0 && !isVariationSelector(r) { // VS16 widens the emoji before it
 					box(img, x+1, y+2, x+max(w, 1)*cw-2, y+ch-3)
 				}
 			}

@@ -262,7 +262,7 @@ func RenderStyled(lines []term.StyledLine, px int) ([]byte, Layout, error) {
 					d.Src = image.NewUniform(fg)
 					d.Dot = fixed.P(x, y+ascent)
 					d.DrawString(string(g))
-				} else if w > 0 {
+				} else if w > 0 && !isVariationSelector(c.Rune) { // VS16 widens the emoji before it
 					boxRGBA(img, x+1, y+2, x+max(w, 1)*cw-2, y+ch-3, fg)
 				}
 			}

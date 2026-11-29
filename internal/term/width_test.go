@@ -30,13 +30,18 @@ func TestRuneWidth(t *testing.T) {
 func TestStringWidth(t *testing.T) {
 	jamo := string([]rune{0x1112, 0x1161, 0x11ab}) // 한 as leading, medial and final jamo
 	accent := string([]rune{'e', 0x301})
-	heart := string([]rune{0x2764, 0xfe0f})
+	heart := string([]rune{0x2764, 0xfe0f})                             // ❤️: VS16 asks for emoji presentation
+	family := string([]rune{0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467}) // 👨‍👩‍👧
+	rainbow := string([]rune{0x1f3f3, 0xfe0f, 0x200d, 0x1f308})         // 🏳️‍🌈
+	star := string([]rune{0x2b50, 0xfe0f})                              // ⭐️: already wide
 	cases := []struct {
 		s string
 		w int
 	}{
 		{"👍🏽", 2}, {"👍🏽x", 3}, {"🇻🇳", 2}, {"🇻🇳🇺🇸", 4}, {"🇻", 2}, {"🇻🇳🇺", 4}, {"a🇻🇳b", 4},
-		{jamo, 2}, {"한", 2}, {accent, 1}, {heart, 1},
+		{jamo, 2}, {"한", 2}, {accent, 1}, {"❤", 1}, {heart, 2}, {star, 2},
+		// round 2 of the review: a rune after a zero-width joiner joins the emoji before it
+		{family, 2}, {family + "x", 3}, {rainbow, 2}, {"a" + rainbow + "b", 4},
 	}
 	for _, c := range cases {
 		if got := StringWidth(c.s); got != c.w {

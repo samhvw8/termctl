@@ -262,10 +262,12 @@ func TestDefaultSwappedColors(t *testing.T) {
 	}
 }
 
-// The renderer measures runs as terminals draw them (council review O9): a skin-tone emoji and a flag
-// take 2 cells, in plain and styled lines.
+// The renderer measures runs as terminals draw them (council review O9): a skin-tone emoji, a flag
+// and a ZWJ sequence take 2 cells, in plain and styled lines.
 func TestSkinToneAndFlagTakeTwoCells(t *testing.T) {
-	for _, s := range []string{"👍🏽 ok", "🇻🇳 vn"} {
+	family := string([]rune{0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467})
+	rainbow := string([]rune{0x1f3f3, 0xfe0f, 0x200d, 0x1f308})
+	for _, s := range []string{"👍🏽 ok", "🇻🇳 vn", family + " ok", rainbow + " ok"} {
 		if w := Width(s); w != 5 {
 			t.Errorf("%q: width %d, want 5", s, w)
 		}

@@ -606,14 +606,14 @@ func iterm2StyledLine(lc *api.LineContents, width int) StyledLine {
 				continue
 			}
 			prevWide = false
+			cellW := 0 // the cells the runes of this one cell take: 2 for a wide one, whose trailing half follows
 			for k := 0; k < ncp && ri < len(runes); k++ {
 				r := runes[ri]
 				ri++
-				if w := wd.Next(r); k == 0 && w == 2 {
-					prevWide = true
-				}
+				cellW += wd.Next(r)
 				out = append(out, makeCell(r, s))
 			}
+			prevWide = cellW >= 2
 		}
 	}
 	for ; ri < len(runes); ri++ {
