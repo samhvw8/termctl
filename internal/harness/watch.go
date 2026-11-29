@@ -993,8 +993,7 @@ func (w *watchState) nap(s float64) bool { return w.wait(s, nil) != napWake }
 
 // wait sleeps s seconds, cut short by a wake or by a send on kick (nil: none). Only the real clock
 // can be cut short while it waits; with another clock a wake or kick already sent ends the wait
-// before it starts, the sleep runs in full otherwise, and a kick or wake sent during it is what
-// ended it. A kick is taken before a wake.
+// before it starts, and a kick is taken before a wake.
 func (w *watchState) wait(s float64, kick <-chan struct{}) napEnd {
 	select {
 	case <-kick:
@@ -1008,16 +1007,6 @@ func (w *watchState) wait(s float64, kick <-chan struct{}) napEnd {
 	}
 	if _, real := w.t.clock().(RealClock); !real || (w.wake == nil && kick == nil) {
 		w.t.clock().Sleep(s)
-		select {
-		case <-kick:
-			return napKick
-		default:
-		}
-		select {
-		case <-w.wake:
-			return napWake
-		default:
-		}
 		return napTime
 	}
 	timer := time.NewTimer(time.Duration(s * float64(time.Second)))

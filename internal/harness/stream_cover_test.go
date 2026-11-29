@@ -2,6 +2,7 @@ package harness
 
 import (
 	"testing"
+	"time"
 
 	"github.com/samhvw8/termctl/internal/term"
 	"github.com/samhvw8/termctl/internal/termtest"
@@ -105,25 +106,10 @@ func TestStreamForgetsPanesNoLongerWatched(t *testing.T) {
 	}
 }
 
-// kickClock is a fake clock under a stream that kicks the watcher during every sleep, as a stream that
-// sends blocked events often does.
-type kickClock struct {
-	T    float64
-	kick chan struct{}
-}
-
-func (c *kickClock) Now() float64 { return c.T }
-func (c *kickClock) Sleep(s float64) {
-	c.T += s
-	select {
-	case c.kick <- struct{}{}:
-	default:
-	}
-}
-
 // Polled workers (a free status read, iTerm2) keep their statusEvery polls while a stream kicks the
 // watcher all the time (council review O6: every kick restarted the wait, and the polls waited for the
-// round to end).
+// round to end). Real clock: only it lets a kick cut a wait short. A kick every 100 ms, statusEvery 1 s,
+// a 3 s wait: the polls at 1 s and 2 s must happen.
 func TestFrequentKicksDoNotHoldOffPolls(t *testing.T) {
 	pr := termtest.MakePane(1, "", "pushed", "/w", "claude")
 	fr := termtest.New([]*term.Pane{pr}, nil)
@@ -133,11 +119,29 @@ func TestFrequentKicksDoNotHoldOffPolls(t *testing.T) {
 	pi := termtest.MakePane(2, "", "polled", "/w", "claude")
 	fi := termtest.New([]*term.Pane{pi}, nil)
 	fi.BackendName = "iterm"
-	w.t = &Tasks{Clock: &kickClock{kick: w.kick}}
+	w.t = &Tasks{Clock: RealClock{}}
 	w.seen = map[string]term.ProgramStatus{}
 	w.ws = []worker{{b: b, p: pr}, {b: fi, p: pi}}
-	w.between(10, 1)
-	if fi.StatusCalls < 9 {
-		t.Fatalf("%d polls in a 10 s wait with statusEvery 1 s, want 9", fi.StatusCalls)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				select {
+				case w.kick <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	w.between(3, 1)
+	n := fi.StatusCalls // the polls ran in between, on this goroutine
+	if n < 2 {
+		t.Fatalf("%d polls in a 3 s wait with statusEvery 1 s under a kick every 100 ms, want at least 2", n)
 	}
 }
