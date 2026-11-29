@@ -235,3 +235,12 @@ func TestHugeCellsAreAnErrorNotAPanic(t *testing.T) {
 		t.Fatalf("Render at MaxPx: %v", err)
 	}
 }
+
+// A cell after a wide emoji sits two cells on (council review F8).
+func TestEmojiTakeTwoCells(t *testing.T) {
+	for _, s := range []string{"✅ ok", "❌ no", "🚀 go", "⏳ ..", "✨ hi"} {
+		if w := Width(s); w != 5 {
+			t.Errorf("%q: width %d, want 5", s, w)
+		}
+	}
+}
