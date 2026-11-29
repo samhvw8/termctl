@@ -715,21 +715,28 @@ func TestWakeWatcherInterruptsSlowIdleSleep(t *testing.T) {
 	go func() {
 		done <- realTasks.Watch(WatchOpts{Rounds: 2, Wake: wake})
 	}()
-	// Wait until watcher holds lock with "wake", then wake it from 30s sleep and verify it exits quickly.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if realTasks.WakeWatcher(r.owner.ID) {
-			break
+	// Wake it until Watch returns (council review O10). One wake was flaky under -race: the watcher can
+	// take seconds to hold its lock, and a wake taken during round 1 is spent before the 30 s slow-idle
+	// sleep. A wake is cheap, and Watch returning well before 30 s shows the sleep was cut short.
+	woke := false
+	limit := time.After(15 * time.Second)
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Watch returned err=%v", err)
+			}
+			if !woke {
+				t.Fatal("Watch ended before any wake reached it")
+			}
+			return
+		case <-tick.C:
+			woke = realTasks.WakeWatcher(r.owner.ID) || woke
+		case <-limit:
+			t.Fatal("WakeWatcher did not interrupt the 30s slow-idle sleep")
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("Watch returned err=%v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("WakeWatcher did not interrupt 30s slow-idle sleep")
 	}
 }
 
