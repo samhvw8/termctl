@@ -2,13 +2,11 @@ package look
 
 import (
 	"bytes"
-	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"math"
-	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
@@ -167,42 +165,20 @@ func styledLineWidth(ln term.StyledLine) int {
 }
 
 // PlanStyled computes the layout of styled lines using the same size and truncation rules as Plan.
-func PlanStyled(lines []term.StyledLine, cellW, cellH int) Layout {
+func PlanStyled(lines []term.StyledLine, cellW, cellH int) (Layout, error) {
 	lines = trimStyled(lines)
 	cols := 0
 	for _, ln := range lines {
 		cols = max(cols, styledLineWidth(ln))
 	}
-	l := Layout{CellW: cellW, CellH: cellH, Cols: cols, Rows: len(lines)}
-	maxCols, maxRows := (MaxSide-2*pad)/cellW, (MaxSide-2*pad)/cellH
-	if l.Cols > maxCols {
-		l.CutCols, l.Cols = l.Cols-maxCols, maxCols
-	}
-	if l.CutCols > 0 && l.Rows+1 > maxRows || l.Rows > maxRows {
-		l.CutRows = l.Rows - (maxRows - 1)
-		l.Rows = maxRows - 1
-	}
-	if l.CutCols > 0 || l.CutRows > 0 {
-		var parts []string
-		if l.CutCols > 0 {
-			parts = append(parts, fmt.Sprintf("%d columns cut on the right", l.CutCols))
-		}
-		if l.CutRows > 0 {
-			parts = append(parts, fmt.Sprintf("%d lines cut above", l.CutRows))
-		}
-		l.Marker = "[" + strings.Join(parts, ", ") + "]"
-		l.Rows++
-		l.Cols = min(max(l.Cols, Width(l.Marker)), maxCols)
-	}
-	l.Width, l.Height = l.Cols*cellW+2*pad, l.Rows*cellH+2*pad
-	return l
+	return plan(cols, len(lines), cellW, cellH)
 }
 
 // RenderStyled draws styled terminal lines in color (dark text on a white background by default)
 // in Go Mono at px (at least MinPx), and encodes the image as a PNG.
 func RenderStyled(lines []term.StyledLine, px int) ([]byte, Layout, error) {
-	if px < MinPx {
-		return nil, Layout{}, fmt.Errorf("--px %d is below %d: smaller text comes back unreadable", px, MinPx)
+	if err := checkPx(px); err != nil {
+		return nil, Layout{}, err
 	}
 	f, err := mono()
 	if err != nil {
@@ -228,7 +204,10 @@ func RenderStyled(lines []term.StyledLine, px int) ([]byte, Layout, error) {
 	if err != nil {
 		return nil, Layout{}, err
 	}
-	l := PlanStyled(lines, cw, ch)
+	l, err := PlanStyled(lines, cw, ch)
+	if err != nil {
+		return nil, Layout{}, err
+	}
 	img := image.NewRGBA(image.Rect(0, 0, l.Width, l.Height))
 	draw.Draw(img, img.Bounds(), image.NewUniform(defaultBG), image.Point{}, draw.Src)
 

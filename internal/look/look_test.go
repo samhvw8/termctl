@@ -40,7 +40,10 @@ func TestPlanSizeMath(t *testing.T) {
 		{"both", lines(200, 300), 260, 130, 40, 71, 1568, 1568, "[40 columns cut on the right, 71 lines cut above]"},
 	}
 	for _, c := range cases {
-		l := Plan(c.in, 6, 12)
+		l, err := Plan(c.in, 6, 12)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
 		if l.Cols != c.cols || l.Rows != c.rows || l.CutCols != c.cutC || l.CutRows != c.cutR || l.Width != c.width || l.Height != c.height || l.Marker != c.marker {
 			t.Errorf("%s: got %+v", c.name, l)
 		}
@@ -48,7 +51,7 @@ func TestPlanSizeMath(t *testing.T) {
 			t.Errorf("%s: %d x %d is over %d", c.name, l.Width, l.Height, MaxSide)
 		}
 	}
-	if l := Plan([]string{"日本"}, 6, 12); l.Cols != 4 {
+	if l, _ := Plan([]string{"日本"}, 6, 12); l.Cols != 4 {
 		t.Errorf("wide runes take two cells: %+v", l)
 	}
 }
@@ -208,5 +211,27 @@ func TestRenderStyledContrastFallbackOnDarkBG(t *testing.T) {
 	// Cell 2 ('B' near-white fg on default white bg): must fall back to black (dark pixels).
 	if dark := ink(img, cell(2)); dark == 0 {
 		t.Fatal("low-contrast light fg on white bg rendered no dark pixels")
+	}
+}
+
+// A font so large that not one row fits is an error, never a panic: --px 2000 cut more rows than the
+// screen had and panicked with slice bounds out of range (council review F3).
+func TestHugeCellsAreAnErrorNotAPanic(t *testing.T) {
+	if _, err := Plan(lines(5, 10), 1200, 2300); err == nil {
+		t.Fatal("Plan: a 2300 px row does not fit")
+	}
+	if _, err := PlanStyled([]term.StyledLine{{{Rune: 'a'}}}, 1200, 2300); err == nil {
+		t.Fatal("PlanStyled: a 2300 px row does not fit")
+	}
+	for _, px := range []int{MaxPx + 1, 2000} {
+		if _, _, err := Render(lines(5, 10), px); err == nil {
+			t.Fatalf("Render at %d px: no error", px)
+		}
+		if _, _, err := RenderStyled([]term.StyledLine{{{Rune: 'a'}}}, px); err == nil {
+			t.Fatalf("RenderStyled at %d px: no error", px)
+		}
+	}
+	if _, _, err := Render(lines(5, 10), MaxPx); err != nil {
+		t.Fatalf("Render at MaxPx: %v", err)
 	}
 }

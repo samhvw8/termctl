@@ -28,7 +28,10 @@ const (
 	MinPx = 10
 	// MaxSide is the longest side of an image: the Claude API scales a longer one down, and the text blurs.
 	MaxSide = 1568
-	pad     = 4 // pixels of margin on every side
+	// MaxPx is the largest font size: one cell must fit an image of MaxSide (a 2000 px font made Plan
+	// cut more rows than it had and panicked, council review F3), and past it a screen is a few words.
+	MaxPx = 200
+	pad   = 4 // pixels of margin on every side
 )
 
 // Layout is the size math of one render: the cells drawn, what was cut, and the image size.
@@ -43,15 +46,35 @@ type Layout struct {
 // Plan is the layout of lines in cells of cellW x cellH pixels. Trailing spaces and blank trailing
 // lines are dropped first. When the long side would pass MaxSide, the left columns and the bottom
 // lines are kept (a terminal does not wrap; the newest output is at the bottom), and a marker line on
-// top says how many were cut.
-func Plan(lines []string, cellW, cellH int) Layout {
+// top says how many were cut. A cell too large for one row and one column of MaxSide is an error.
+func Plan(lines []string, cellW, cellH int) (Layout, error) {
 	lines = trim(lines)
 	cols := 0
 	for _, ln := range lines {
 		cols = max(cols, Width(ln))
 	}
-	l := Layout{CellW: cellW, CellH: cellH, Cols: cols, Rows: len(lines)}
-	maxCols, maxRows := (MaxSide-2*pad)/cellW, (MaxSide-2*pad)/cellH
+	return plan(cols, len(lines), cellW, cellH)
+}
+
+// MaxRows is how many lines fit in one image at cells cellH pixels high, the marker line included:
+// capturing more is work that Plan cuts away.
+func MaxRows(cellH int) int {
+	if cellH < 1 {
+		return 0
+	}
+	return (MaxSide - 2*pad) / cellH
+}
+
+// plan is the size math shared by Plan and PlanStyled, for content of cols x rows cells.
+func plan(cols, rows, cellW, cellH int) (Layout, error) {
+	l := Layout{CellW: cellW, CellH: cellH, Cols: cols, Rows: rows}
+	if cellW < 1 || cellH < 1 {
+		return Layout{}, fmt.Errorf("a cell of %d x %d px is empty", cellW, cellH)
+	}
+	maxCols, maxRows := (MaxSide-2*pad)/cellW, MaxRows(cellH)
+	if maxCols < 1 || maxRows < 1 {
+		return Layout{}, fmt.Errorf("a cell of %d x %d px does not fit an image of %d px", cellW, cellH, MaxSide)
+	}
 	if l.Cols > maxCols {
 		l.CutCols, l.Cols = l.Cols-maxCols, maxCols
 	}
@@ -72,7 +95,7 @@ func Plan(lines []string, cellW, cellH int) Layout {
 		l.Cols = min(max(l.Cols, Width(l.Marker)), maxCols)
 	}
 	l.Width, l.Height = l.Cols*cellW+2*pad, l.Rows*cellH+2*pad
-	return l
+	return l, nil
 }
 
 func trim(lines []string) []string {
@@ -185,8 +208,8 @@ func Has(r rune) bool {
 // the image as a grayscale PNG. A rune the font lacks is drawn as its nearest glyph (see glyph), else as
 // a hollow box; Render never fails on text.
 func Render(lines []string, px int) ([]byte, Layout, error) {
-	if px < MinPx {
-		return nil, Layout{}, fmt.Errorf("--px %d is below %d: smaller text comes back unreadable", px, MinPx)
+	if err := checkPx(px); err != nil {
+		return nil, Layout{}, err
 	}
 	f, err := mono()
 	if err != nil {
@@ -201,7 +224,10 @@ func Render(lines []string, px int) ([]byte, Layout, error) {
 	if err != nil {
 		return nil, Layout{}, err
 	}
-	l := Plan(lines, cw, ch)
+	l, err := Plan(lines, cw, ch)
+	if err != nil {
+		return nil, Layout{}, err
+	}
 	img := image.NewGray(image.Rect(0, 0, l.Width, l.Height))
 	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
 	shown := trim(lines)
@@ -242,6 +268,17 @@ func Render(lines []string, px int) ([]byte, Layout, error) {
 		return nil, Layout{}, err
 	}
 	return out.Bytes(), l, nil
+}
+
+// checkPx is the font size rule of Render and RenderStyled: MinPx to MaxPx.
+func checkPx(px int) error {
+	if px < MinPx {
+		return fmt.Errorf("--px %d is below %d: smaller text comes back unreadable", px, MinPx)
+	}
+	if px > MaxPx {
+		return fmt.Errorf("--px %d is above %d: a screen would not fit one image", px, MaxPx)
+	}
+	return nil
 }
 
 // box draws a hollow rectangle: the placeholder for a glyph the font lacks.

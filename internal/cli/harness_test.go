@@ -184,6 +184,44 @@ func TestReadImageAndSqueeze(t *testing.T) {
 	}
 }
 
+// nRecorder is the fake backend, recording the line count of each capture.
+type nRecorder struct {
+	*termtest.Fake
+	n []int
+}
+
+func (r *nRecorder) Capture(p *term.Pane, lines int) ([]string, error) {
+	r.n = append(r.n, lines)
+	return r.Fake.Capture(p, lines)
+}
+
+// read --image caps --px (2000 px panicked, council review F3) and -n at the rows that fit one image
+// (-n 100000 parsed the whole scrollback, F4), and checks every flag before the backend opens (F13).
+func TestReadImageBounds(t *testing.T) {
+	e := newEnv(t)
+	rec := &nRecorder{Fake: e.b}
+	e.app.OpenBackend = func(*Options, string) (term.Backend, error) { return rec, nil }
+	if code, _, stderr := e.run("read", "target", "--image", "--px", "2000"); code != 2 || !strings.Contains(stderr, "200") {
+		t.Fatalf("--px 2000: exit %d %s", code, stderr)
+	}
+	if code, _, stderr := e.run("read", "target", "--image", "-n", "100000"); code != 0 {
+		t.Fatalf("-n 100000: exit %d %s", code, stderr)
+	}
+	if len(rec.n) != 1 || rec.n[0] != 130 { // (1568 - 8) / 12 at 10 px
+		t.Fatalf("captured %v lines, want 130", rec.n)
+	}
+	if code, _, _ := e.run("read", "target", "-n", "100000"); code != 0 || rec.n[len(rec.n)-1] != 100000 {
+		t.Fatalf("text read keeps -n: %v", rec.n)
+	}
+	e.app.OpenBackend = func(*Options, string) (term.Backend, error) { return nil, term.BackendErr("backend opened") }
+	for _, bad := range [][]string{{"read", "target", "--gray"}, {"read", "target", "--px", "12"},
+		{"read", "target", "--image", "--squeeze"}, {"read", "target", "--image", "--px", "9"}, {"read", "target", "--image", "--px", "x"}} {
+		if code, _, stderr := e.run(bad...); code != 2 || strings.Contains(stderr, "backend opened") {
+			t.Errorf("%v: exit %d %q, want a usage error before the backend opens", bad, code, stderr)
+		}
+	}
+}
+
 func TestWhichReadNameWaitIdle(t *testing.T) {
 	e := newEnv(t)
 	if code, out, _ := e.run("which", "target"); code != 0 || !strings.Contains(out, "target") {

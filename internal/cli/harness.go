@@ -26,7 +26,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   read TARGET [-n LINES] [--squeeze]          print a pane's screen (alias: capture); --squeeze writes each run of 4+
                                               of one non-space character as c×N (lossy: for a look, never parse it)
   read TARGET --image [--gray] [--px N] [-n LINES]
-                                              render the same lines as a PNG (Go Mono, N px, default and least 10) in the
+                                              render the same lines as a PNG (Go Mono, N px from 10 to 200, default 10) in the
                                               journal's project folder, and print its path. Color on tmux, iTerm2 and Rex;
                                               grayscale on hc or with --gray. About 2-3x fewer tokens than the text for a
                                               look; text stays exact. A side over 1568 px keeps the left columns and the
@@ -1014,6 +1014,36 @@ func (a *App) lookCmd(cmd string, rest []string, o *Options) error {
 	if cmd == "which" && (image || gray || squeeze || hasPx) {
 		return term.UsageErr("which takes no --image, --gray, --px or --squeeze")
 	}
+	// Every flag is checked before the backend opens, so a bad one is a usage error (council review F13).
+	if hasPx && !image {
+		return term.UsageErr("--px goes with --image")
+	}
+	if gray && !image {
+		return term.UsageErr("--gray goes with --image")
+	}
+	if image && squeeze {
+		return term.UsageErr("--squeeze is for text; an image is already compact")
+	}
+	px, err := p.int("--px", look.MinPx)
+	if err != nil {
+		return err
+	}
+	if px < look.MinPx || px > look.MaxPx {
+		return term.UsageErr("--px %d: from %d to %d (smaller text comes back unreadable, larger does not fit one image)", px, look.MinPx, look.MaxPx)
+	}
+	n, err := p.int("-n", 40)
+	if err != nil {
+		return err
+	}
+	if image {
+		// Lines past what fits one image are cut by Plan anyway: never capture and parse a whole
+		// scrollback for them (council review F4).
+		_, ch, err := look.Cell(px)
+		if err != nil {
+			return term.BackendErr("read --image: %v", err)
+		}
+		n = min(n, look.MaxRows(ch))
+	}
 	b, err := a.OpenBackend(o, p.pos[0])
 	if err != nil {
 		return err
@@ -1030,26 +1060,6 @@ func (a *App) lookCmd(cmd string, rest []string, o *Options) error {
 		fillStatus(a.newOps(b, nil), []*term.Pane{pane})
 		a.printTable([]*term.Pane{pane})
 		return nil
-	}
-	if hasPx && !image {
-		return term.UsageErr("--px goes with --image")
-	}
-	if gray && !image {
-		return term.UsageErr("--gray goes with --image")
-	}
-	if image && squeeze {
-		return term.UsageErr("--squeeze is for text; an image is already compact")
-	}
-	px, err := p.int("--px", look.MinPx)
-	if err != nil {
-		return err
-	}
-	if px < look.MinPx {
-		return term.UsageErr("--px %d: at least %d (smaller text comes back unreadable)", px, look.MinPx)
-	}
-	n, err := p.int("-n", 40)
-	if err != nil {
-		return err
 	}
 	if image {
 		var data []byte
