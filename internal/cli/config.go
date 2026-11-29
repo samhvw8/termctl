@@ -20,7 +20,7 @@ type setting struct {
 
 var settings = []setting{
 	{key: "spawn-backend", env: "TERMCTL_SPAWN_BACKEND",
-		about: "backend for new panes (spawn, task new, task review) when no --backend is given; default: the terminal you run in",
+		about: "backend for new panes (spawn, task new, task review) when no --backend is given",
 		check: func(v string) error {
 			if !term.IsBackend(v) {
 				return term.UsageErr("spawn-backend: unknown backend '%s'. Known: %s", v, strings.Join(term.BackendNames, ", "))
@@ -140,7 +140,10 @@ func (a *App) configCmd(rest []string) error {
 				return err
 			}
 			if from == "" {
-				v, from = "(unset)", "default"
+				v, from = term.DetectEnv(), "default: the terminal you run in"
+				if v == "" {
+					v = "(none detected)"
+				}
 			}
 			fmt.Fprintf(a.Out, "%s = %s\t# %s; %s\n", s.key, v, from, s.about)
 		}

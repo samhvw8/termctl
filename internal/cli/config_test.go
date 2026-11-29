@@ -114,7 +114,10 @@ func TestConfigSetGetUnsetKeepsOtherLines(t *testing.T) {
 	if data, _ := os.ReadFile(path); string(data) != "# mine\n" {
 		t.Fatalf("after unset: %q", data)
 	}
-	if code, out, _ := e.run("config"); code != 0 || !strings.Contains(out, "(unset)\t# default") {
+	t.Setenv("TMUX", "/tmp/x,1,0")
+	t.Setenv("HC_TERMINAL_ID", "")
+	t.Setenv("REX_SESSION", "")
+	if code, out, _ := e.run("config"); code != 0 || !strings.Contains(out, "spawn-backend = tmux\t# default: the terminal you run in") {
 		t.Fatalf("config list after unset: %q", out)
 	}
 	// termctl has the same command and reads the same file
