@@ -485,7 +485,7 @@ func (b *ITerm2Backend) CaptureStyled(p *Pane, lines int) ([]StyledLine, error) 
 	}
 	out := make([]StyledLine, len(r.GetContents()))
 	for i, c := range r.GetContents() {
-		out[i] = iterm2StyledLine(c)
+		out[i] = iterm2StyledLine(c, p.Width)
 	}
 	return TrimStyledScreen(out, lines), nil
 }
@@ -508,15 +508,23 @@ func (b *ITerm2Backend) getBuffer(p *Pane, lines int, includeStyles bool) (*api.
 	return r, nil
 }
 
-func iterm2StyledLine(lc *api.LineContents) StyledLine {
+// iterm2MaxCells bounds a line's cells when the pane's width is not known.
+const iterm2MaxCells = 4096
+
+// iterm2StyledLine maps one line of a GetBufferResponse to cells. width is the pane's width in cells
+// (0: unknown): the repeats of CellStyle and code_points_per_cell are clamped to it (or to the text
+// when that is longer), so a malformed reply cannot make it allocate without bound (council review F12).
+func iterm2StyledLine(lc *api.LineContents, width int) StyledLine {
 	runes := []rune(lc.GetText())
+	limit := width
+	if limit <= 0 {
+		limit = iterm2MaxCells
+	}
+	limit = max(limit, len(runes))
 	// Expand run-length encoded CellStyle into one style per cell.
 	var styles []*api.CellStyle
 	for _, s := range lc.GetStyle() {
-		reps := int(s.GetRepeats())
-		if reps < 1 {
-			reps = 1
-		}
+		reps := min(max(int(s.GetRepeats()), 1), limit-len(styles))
 		for range reps {
 			styles = append(styles, s)
 		}
@@ -578,10 +586,7 @@ func iterm2StyledLine(lc *api.LineContents) StyledLine {
 	ri, ci := 0, 0
 	prevWide := false
 	for _, cpc := range cpcs {
-		reps := int(cpc.GetRepeats())
-		if reps < 1 {
-			reps = 1
-		}
+		reps := min(max(int(cpc.GetRepeats()), 1), limit-ci)
 		ncp := int(cpc.GetNumCodePoints())
 		for range reps {
 			s := styleAt(ci)

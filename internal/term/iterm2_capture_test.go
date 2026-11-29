@@ -151,3 +151,27 @@ func TestITerm2CaptureStyledMapsCellStyle(t *testing.T) {
 		t.Errorf("line 1 cell 2: %+v", got[1][2])
 	}
 }
+
+// A malformed reply with huge repeats is clamped to the line width, not expanded without bound
+// (council review F12: 4e9 repeats allocated 4e9 cells).
+func TestITerm2StyledLineClampsRepeats(t *testing.T) {
+	huge := uint32(4_000_000_000)
+	lc := &api.LineContents{
+		Text:  proto.String("ab"),
+		Style: []*api.CellStyle{{Bold: proto.Bool(true), Repeats: proto.Uint32(huge)}},
+		CodePointsPerCell: []*api.CodePointsPerCell{
+			{NumCodePoints: proto.Int32(1), Repeats: proto.Int32(2)},
+			{NumCodePoints: proto.Int32(0), Repeats: proto.Int32(2_000_000_000)},
+		},
+	}
+	if got := iterm2StyledLine(lc, 80); len(got) != 80 || !got[0].Bold || got[0].Rune != 'a' || got[79].Rune != ' ' {
+		t.Fatalf("width 80: %d cells", len(got))
+	}
+	if got := iterm2StyledLine(lc, 0); len(got) != iterm2MaxCells {
+		t.Fatalf("unknown width: %d cells, want %d", len(got), iterm2MaxCells)
+	}
+	long := &api.LineContents{Text: proto.String("abcdef"), Style: []*api.CellStyle{{Repeats: proto.Uint32(huge)}}}
+	if got := iterm2StyledLine(long, 3); got.Plain() != "abcdef" {
+		t.Fatalf("text longer than the width is kept: %q", got.Plain())
+	}
+}
