@@ -313,6 +313,9 @@ func hcProcess(fg *hcForeground, agent string) string {
 			return base
 		}
 	}
+	if !isLauncher(fg.Name) && (len(fg.Argv) == 0 || !isLauncher(filepath.Base(fg.Argv[0]))) {
+		return fg.Name // "git log -- pi" is git: only a launcher runs what follows its "--"
+	}
 	for i, arg := range fg.Argv {
 		if arg == "--" {
 			if i+1 < len(fg.Argv) {

@@ -336,6 +336,10 @@ func TestHcProcessMapsAgents(t *testing.T) {
 		{nil, "sleep", "sleep"},
 		{&hcForeground{Name: "ccp", Argv: []string{"ccp", "run", "--profile-rule", "--", "/m/installs/claude/latest/claude", "--model", "haiku"}}, "ccp", "claude"},
 		{&hcForeground{Name: "ccp", Argv: []string{"ccp", "run", "--", "/x/node", "/y/server.js"}}, "ccp", "ccp"},
+		// only a launcher runs what follows its "--" (council review F1)
+		{&hcForeground{Name: "git", Argv: []string{"git", "log", "--", "pi"}}, "zsh", "git"},
+		{&hcForeground{Name: "grep", Argv: []string{"grep", "-r", "--", "claude", "f"}}, "zsh", "grep"},
+		{&hcForeground{Name: "ccp", Argv: []string{"/m/bin/ccp", "run", "--profile-rule", "--", "/m/claude"}}, "zsh", "claude"},
 	}
 	for _, c := range cases {
 		if got := hcProcess(c.fg, c.agent); got != c.want {

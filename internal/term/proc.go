@@ -50,6 +50,41 @@ func cliCommand(name string, args ...string) (cmd *exec.Cmd, finish func(error) 
 // even when it has child shells. Layer 2 profiles must cover every name here.
 var MainProcesses = []string{"claude", "omp", "opencode", "codex", "gemini", "agy", "aider", "pi"}
 
+// Launchers are programs that run an agent as their child and stay its parent (ccp run -- claude).
+// Only a pane whose foreground is a launcher is named after an agent found in its argv after "--"
+// (hc) or below its pid (Rex). Any other foreground keeps its own name: an idle shell with a
+// backgrounded or stopped claude below it is a shell, and harness-ops must never type into it as an
+// agent. env, npx and uv are not here: env execs the agent (the foreground is then the agent
+// itself), and npx and uv run it through node or python, which is not a MainProcesses name.
+var Launchers = []string{"ccp"}
+
+func isLauncher(name string) bool {
+	for _, n := range Launchers {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// psFields splits a ps line of "a= b= comm=" by position: the first two fields, then the rest as
+// comm (a path may hold spaces). Searching for the second field's text instead finds it inside the
+// first ("10023 100 claude").
+func psFields(line string) (a, b, comm string, ok bool) {
+	s := strings.TrimLeft(line, " \t")
+	i := strings.IndexAny(s, " \t")
+	if i < 0 {
+		return "", "", "", false
+	}
+	a, s = s[:i], strings.TrimLeft(s[i:], " \t")
+	i = strings.IndexAny(s, " \t")
+	if i < 0 {
+		return "", "", "", false
+	}
+	b, comm = s[:i], strings.TrimSpace(s[i:])
+	return a, b, comm, comm != ""
+}
+
 type proc struct {
 	pid  int
 	name string
@@ -61,22 +96,23 @@ func processesByTTY() (map[string][]proc, error) {
 	if err = finish(err); err != nil {
 		return nil, BackendErr("ps: %v", err)
 	}
+	return parseByTTY(string(out)), nil
+}
+
+func parseByTTY(out string) map[string][]proc {
 	by := map[string][]proc{}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 3 || f[1] == "??" {
+	for _, line := range strings.Split(out, "\n") {
+		f0, tty, comm, ok := psFields(line)
+		if !ok || tty == "??" {
 			continue
 		}
-		pid, err := strconv.Atoi(f[0])
+		pid, err := strconv.Atoi(f0)
 		if err != nil {
 			continue
 		}
-		// comm is everything after the tty, and a path may hold spaces.
-		idx := strings.Index(line, f[1]) + len(f[1])
-		comm := strings.TrimSpace(line[idx:])
-		by[f[1]] = append(by[f[1]], proc{pid, filepath.Base(comm)})
+		by[tty] = append(by[tty], proc{pid, filepath.Base(comm)})
 	}
-	return by, nil
+	return by
 }
 
 func mainProcess(procs []proc) proc {
@@ -117,8 +153,8 @@ func cwdOf(pids []int) map[int]string {
 }
 
 // agentsBelow finds, for each pid, a known agent (MainProcesses) among its descendants, with one ps
-// call. A wrapper that runs the agent as a child (ccp run -- claude, 2026-11-28) is then named after
-// the agent. Pids with no agent below them are left out.
+// call. A launcher that runs the agent as a child (ccp run -- claude, 2026-11-28) is then named after
+// the agent. Pids with no agent below them are left out. Callers pass only launcher pids (Launchers).
 func agentsBelow(pids []int) map[int]string {
 	out := map[int]string{}
 	if len(pids) == 0 {
@@ -129,20 +165,7 @@ func agentsBelow(pids []int) map[int]string {
 	if finish(err) != nil {
 		return out
 	}
-	kids := map[int][]proc{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 3 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(f[0])
-		ppid, err2 := strconv.Atoi(f[1])
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		idx := strings.Index(line, f[1]) + len(f[1]) // comm is everything after the ppid, and a path may hold spaces
-		kids[ppid] = append(kids[ppid], proc{pid, filepath.Base(strings.TrimSpace(line[idx:]))})
-	}
+	kids := parseKids(string(raw))
 	for _, root := range pids {
 		seen := map[int]bool{root: true}
 		queue := []int{root}
@@ -164,4 +187,22 @@ func agentsBelow(pids []int) map[int]string {
 		}
 	}
 	return out
+}
+
+// parseKids reads "pid= ppid= comm=" lines into the children of each ppid.
+func parseKids(raw string) map[int][]proc {
+	kids := map[int][]proc{}
+	for _, line := range strings.Split(raw, "\n") {
+		f0, f1, comm, ok := psFields(line)
+		if !ok {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f0)
+		ppid, err2 := strconv.Atoi(f1)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		kids[ppid] = append(kids[ppid], proc{pid, filepath.Base(comm)})
+	}
+	return kids
 }

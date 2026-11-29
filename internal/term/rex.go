@@ -313,12 +313,23 @@ func rexProcess(r rexRow) string {
 	return r.Name
 }
 
-// rexAgent is rexProcess, or the agent found below the foreground pid (agentsBelow).
+// rexLauncher is whether the block's foreground is a launcher (Launchers), by name, path or argv0.
+func rexLauncher(r rexRow) bool {
+	for _, s := range []string{r.Name, filepath.Base(r.Path), filepath.Base(strings.TrimPrefix(r.Argv0, "-"))} {
+		if isLauncher(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// rexAgent is rexProcess, or, when the foreground is a launcher, the agent found below its pid
+// (agentsBelow). A shell with an agent below it (backgrounded or stopped) stays the shell.
 func rexAgent(r rexRow, below map[int]string) string {
 	if p := rexProcess(r); hasMain(p) {
 		return p
 	}
-	if a := below[r.Pid]; a != "" {
+	if a := below[r.Pid]; a != "" && rexLauncher(r) {
 		return a
 	}
 	return rexProcess(r)
@@ -340,11 +351,11 @@ func (b *RexBackend) ListPanes() ([]*Pane, error) {
 	}
 	me := rexID(b.env("REX_BLOCK"))
 	tabs := rexTabs(rows)
-	// Rex gives the foreground's name, path and argv0, not its argv: a wrapper (ccp run -- claude) hides
-	// the agent it runs, so look below its pid, with one ps for all such blocks.
+	// Rex gives the foreground's name, path and argv0, not its argv: a launcher (ccp run -- claude) hides
+	// the agent it runs, so look below its pid, with one ps for all such blocks. No launcher, no ps.
 	var wrapped []int
 	for _, r := range rows {
-		if r.Pid > 0 && !hasMain(rexProcess(r)) {
+		if r.Pid > 0 && !hasMain(rexProcess(r)) && rexLauncher(r) {
 			wrapped = append(wrapped, r.Pid)
 		}
 	}
