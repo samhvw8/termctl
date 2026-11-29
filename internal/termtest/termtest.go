@@ -30,7 +30,9 @@ type Screen struct {
 	Log    []string
 	Dialog *Dialog
 	Trust  *Trust
-	hidden int // captures left before typed text shows (LateInput)
+	// ShellPrompt, when set, ends the screen in place of the "> " input line: a plain shell ("sh-3.2$ ").
+	ShellPrompt string
+	hidden      int // captures left before typed text shows (LateInput)
 }
 
 // Trust is Claude Code's folder-trust prompt, drawn in place of the input box at startup (real screen of
@@ -336,6 +338,9 @@ func (f *Fake) capture(p *term.Pane) []string {
 			screen = append(screen, "  "+ln)
 		}
 		screen = append(screen, rule, "╰─")
+	}
+	if st.ShellPrompt != "" {
+		return append(screen, st.ShellPrompt+input)
 	}
 	return append(screen, "> "+input)
 }

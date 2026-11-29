@@ -231,6 +231,28 @@ func TestWaitIdleTimesOut(t *testing.T) {
 	wantCode(t, r.ops.WaitIdle(r.t, 5, nil), 5)
 }
 
+// A plain shell draws "sh-3.2$", which the generic reader does not take for an input line, and no backend
+// reports its status: it counts as idle once the screen is stable and a shell is the pane's foreground.
+func TestWaitIdleTakesAShellInFrontAsIdle(t *testing.T) {
+	r := newOps(t)
+	r.b.State[r.t.ID].ShellPrompt = "sh-3.2$ "
+	r.t.Process = "python3" // the pane as spawn saw it; ListPanes says what runs now
+	paneByID(r.b, r.t.ID).Process = "sh"
+	start := r.clock.Now()
+	if err := r.ops.WaitIdle(r.t, 30, Profiles["generic"]); err != nil {
+		t.Fatal(err)
+	}
+	if took := r.clock.Now() - start; took > 5 {
+		t.Fatalf("took %gs of the fake clock", took)
+	}
+	// a program in front of the shell (a command it runs) is not idle, however still its screen
+	paneByID(r.b, r.t.ID).Process = "sleep"
+	wantCode(t, r.ops.WaitIdle(r.t, 5, Profiles["generic"]), 5)
+	// and a known harness never takes this rule
+	paneByID(r.b, r.t.ID).Process = "sh"
+	wantCode(t, r.ops.WaitIdle(r.t, 5, Profiles["omp"]), 5)
+}
+
 func TestMsgNeedsSender(t *testing.T) {
 	r := newOps(t)
 	ops := NewOps(r.b, nil, r.clock, t.TempDir())

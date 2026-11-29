@@ -429,6 +429,7 @@ func (o *Ops) waitIdle(p *term.Pane, timeout float64, prof *Profile, starting bo
 	var last []string
 	first, since := true, o.Clock.Now()
 	idleSince, askSince := -1.0, -1.0
+	shell, shellAt := false, -1.0 // generic only: the pane's foreground is a shell (see shellIdle)
 	for {
 		lines, err := o.Backend.Capture(p, screenLines(p))
 		if err != nil {
@@ -438,6 +439,7 @@ func (o *Ops) waitIdle(p *term.Pane, timeout float64, prof *Profile, starting bo
 		view := prof.StableView(lines)
 		if first || !reflect.DeepEqual(view, last) {
 			first, last, since = false, view, now
+			shell = false
 		}
 		native := o.Backend.NativeStatus(p)
 		if !strings.HasPrefix(native, "idle") {
@@ -465,6 +467,10 @@ func (o *Ops) waitIdle(p *term.Pane, timeout float64, prof *Profile, starting bo
 		nativeIdle := !prof.Calibrated && idleSince >= 0 && now-idleSince >= need
 		promptOK := !prof.PromptRequired || prof.ReadInput(lines) != nil || nativeIdle
 		stable := now-since >= need || nativeIdle
+		if !promptOK && stable && prof.Name == "generic" && (shellAt < 0 || now-shellAt >= shellCheck) {
+			shellAt, shell = now, o.shellIdle(p)
+		}
+		promptOK = promptOK || shell
 		if !nativeBusy(native) && promptOK && !prof.IsBusy(lines) && stable {
 			return nil
 		}
@@ -473,6 +479,27 @@ func (o *Ops) waitIdle(p *term.Pane, timeout float64, prof *Profile, starting bo
 		}
 		o.Clock.Sleep(poll)
 	}
+}
+
+// shellCheck is how often a stable generic pane is listed again to see whether a shell is in front.
+const shellCheck = 1.0
+
+// shellIdle reports whether a shell is the pane's foreground program. A shell prompt ($, %, #) is no input
+// line the generic reader knows, and no backend reports a status for a plain shell, so without this a
+// spawned "sh" waited out its whole timeout (seen on 2026-11-29: "sh-3.2$" for 120 s). A shell is in
+// front only while it waits at its prompt: a command it runs is the foreground instead (tmux and iTerm2
+// name a pane from the tty's foreground group, Rex and hc from their foreground process).
+func (o *Ops) shellIdle(p *term.Pane) bool {
+	panes, err := o.Backend.ListPanes()
+	if err != nil {
+		return false
+	}
+	for _, q := range panes {
+		if q.ID == p.ID {
+			return isShell(q.Process)
+		}
+	}
+	return false
 }
 
 // waitStarted waits for a starting harness to get idle. With trust roots, a folder-trust prompt that stops
