@@ -4,14 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strings"
 )
 
 // StreamStatus makes RexBackend a StatusStreamer: it runs "rex events --all --json" on the server the
 // other calls use (-S, --autostart=false, the same environment), and turns each block's
 // program_status_changed and program_status_removed events into a StatusEvent. The command runs
-// until ctx ends or the server goes away (it exits 4 then); its last event carries the reason.
+// until ctx ends or the server goes away (it exits 4 then); its last event carries the reason. It
+// runs under guardedCommand, so a watcher killed with SIGKILL does not leave it running.
 // Checked against Rex 0.1.0-preview.19: a printf of OSC 7501 reaches the stream in milliseconds
 // (e2e TestRexStatusStream), where a ProgramStatuses read costs a rex do process, about 180 ms.
 func (b *RexBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, error) {
@@ -25,7 +25,11 @@ func (b *RexBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, erro
 	}
 	parent := ctx
 	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, bin, "-S", addr, "--autostart=false", "events", "--all", "--json")
+	cmd, err := guardedCommand(ctx, bin, "-S", addr, "--autostart=false", "events", "--all", "--json") // dies with this process
+	if err != nil {
+		cancel()
+		return nil, BackendErr("rex events: %v", err)
+	}
 	cmd.Env = rexCallEnv()
 	cmd.WaitDelay = cliWaitDelay
 	var stderr strings.Builder
