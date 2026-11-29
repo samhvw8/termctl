@@ -131,8 +131,17 @@ type StatusReader interface {
 // stream ended. An event with an empty PaneID carries nothing (fakes use one to wait for a reader).
 // The stream knows only what was reported after it opened: a caller reads the status of the panes it
 // cares about once (StatusReader) to learn what was reported before. Rex (rex events) and hc (hc events) have one.
+// A stream may cover only some panes (StreamCoverage); the others are read as if there were no stream.
 type StatusStreamer interface {
 	StreamStatus(ctx context.Context) (<-chan StatusEvent, error)
+}
+
+// StreamCoverage is an optional StatusStreamer interface: StreamCovers says whether the stream reports
+// p's status. A pane it does not cover must be read (StatusReader) as if there were no stream: a seed
+// read once would stay in the cache forever. A streamer without it covers every pane. hc covers only
+// this core's terminals: hc events says nothing of a remote machine's ("box/t7").
+type StreamCoverage interface {
+	StreamCovers(p *Pane) bool
 }
 
 // StatusEvent is one change pushed by a StatusStreamer.
@@ -144,7 +153,8 @@ type StatusEvent struct {
 
 // FreeStatus marks a StatusReader whose read starts no process: iTerm2 asks over its open websocket.
 // The watcher polls only these between screen rounds. Rex (a rex do process per read) and hc (an hc ls)
-// are read once per round, so a watcher never starts a process every second.
+// push status through their stream (StatusStreamer) while it is up, and are read once per round only
+// while it is down, or for panes it does not cover, so a watcher never starts a process every second.
 type FreeStatus interface {
 	StatusIsFree() bool
 }

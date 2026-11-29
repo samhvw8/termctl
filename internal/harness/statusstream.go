@@ -59,6 +59,12 @@ func streamKey(b term.Backend) string {
 	return s.String()
 }
 
+// covers: the backend's stream reports p (term.StreamCoverage; every pane when it does not say).
+func covers(b term.Backend, p *term.Pane) bool {
+	c, ok := b.(term.StreamCoverage)
+	return !ok || c.StreamCovers(p)
+}
+
 // streamable: a backend the watcher reads status from through a stream. It must also be a
 // StatusReader, to seed the stream and to poll while it is down.
 func streamable(b term.Backend) (term.StatusStreamer, bool) {
@@ -173,6 +179,19 @@ func (s *statusStream) seed(panes []*term.Pane, st map[string]term.ProgramStatus
 	}
 }
 
+// unknown is the part of st about panes the stream has not reported on.
+func (s *statusStream) unknown(st map[string]term.ProgramStatus) map[string]term.ProgramStatus {
+	out := map[string]term.ProgramStatus{}
+	s.conn.mu.Lock()
+	defer s.conn.mu.Unlock()
+	for id, v := range st {
+		if !s.conn.known[id] {
+			out[id] = v
+		}
+	}
+	return out
+}
+
 // group is one backend's workers, in the order the backends first appear.
 type group struct {
 	b     term.Backend
@@ -233,7 +252,7 @@ func (w *watchState) tendStreams(ws []worker) {
 		if s.conn != nil && now-s.openedAt >= streamSteady {
 			s.fails, s.down = 0, false
 		}
-		if s.conn == nil && now >= s.retryAt {
+		if s.conn == nil && now >= s.retryAt && coversAny(g) {
 			if err := s.open(sr, w.kick); err != nil {
 				s.fails++
 				wait := streamRetry[min(s.fails, len(streamRetry))-1]
@@ -249,35 +268,52 @@ func (w *watchState) tendStreams(ws []worker) {
 	}
 }
 
+// coversAny: the group has a pane its stream reports; a stream for none is not opened.
+func coversAny(g *group) bool {
+	for _, p := range g.panes {
+		if covers(g.b, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // statuses is a round's program status of its workers: from the stream of a backend whose stream is
-// up (seeding the panes it does not know yet with one read), and by a read (programStatuses) for the rest.
+// up, for the panes it covers (seeding the panes it does not know yet with one read), and by a read
+// (programStatuses) for the rest.
 func (w *watchState) statuses(ws []worker) map[string]term.ProgramStatus {
 	out := map[string]term.ProgramStatus{}
 	var rest []worker
-	streamed := map[string]bool{}
 	for _, g := range groupByServer(ws) {
 		s := w.streams[g.key]
 		if s == nil || !s.up() {
 			continue
 		}
-		streamed[g.key] = true
-		if need := s.unseeded(g.panes); len(need) > 0 {
+		var mine []*term.Pane
+		for _, p := range g.panes {
+			if covers(g.b, p) {
+				mine = append(mine, p)
+			}
+		}
+		if need := s.unseeded(mine); len(need) > 0 {
 			st, err := g.b.(term.StatusReader).ProgramStatuses(need)
 			if err != nil {
 				w.statusErr(err) // left unseeded: the next round reads them again
+				for id, v := range s.unknown(st) {
+					out[id] = v // this round only, and never over what the stream said
+				}
 			} else {
 				s.seed(need, st)
 			}
-			for id, v := range st {
-				out[id] = v
-			}
 		}
-		for id, v := range s.cached(g.panes) {
+		// after the seed: a pane the stream reported while the seed read ran keeps what the stream
+		// said (council review F7)
+		for id, v := range s.cached(mine) {
 			out[id] = v
 		}
 	}
 	for _, x := range ws {
-		if !streamed[streamKey(x.b)] {
+		if s := w.streams[streamKey(x.b)]; s == nil || !s.up() || !covers(x.b, x.p) {
 			rest = append(rest, x)
 		}
 	}
@@ -287,10 +323,10 @@ func (w *watchState) statuses(ws []worker) map[string]term.ProgramStatus {
 	return out
 }
 
-// pushed are the workers whose status comes from a stream that is up.
+// pushed are the workers whose status comes from a stream that is up and covers them.
 func (w *watchState) pushed(ws []worker) (out []worker) {
 	for _, x := range ws {
-		if s := w.streams[streamKey(x.b)]; s != nil && s.up() {
+		if s := w.streams[streamKey(x.b)]; s != nil && s.up() && covers(x.b, x.p) {
 			out = append(out, x)
 		}
 	}

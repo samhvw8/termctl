@@ -477,11 +477,15 @@ type Basic struct{ term.Backend }
 // sent: each is followed by an empty event on an unbuffered channel, which the reader can only
 // receive once it has handled the one before. Opens counts StreamStatus calls; Fail makes them fail.
 type Stream struct {
-	mu    sync.Mutex
-	Opens int
-	Fail  error
-	ch    chan term.StatusEvent
+	mu     sync.Mutex
+	Opens  int
+	Fail   error
+	Covers func(*term.Pane) bool // the panes the stream reports (term.StreamCoverage); nil: all
+	ch     chan term.StatusEvent
 }
+
+// StreamCovers makes the fake stream a term.StreamCoverage.
+func (s *Stream) StreamCovers(p *term.Pane) bool { return s.Covers == nil || s.Covers(p) }
 
 func (s *Stream) StreamStatus(ctx context.Context) (<-chan term.StatusEvent, error) {
 	s.mu.Lock()

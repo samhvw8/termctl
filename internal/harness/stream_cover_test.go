@@ -1,0 +1,77 @@
+package harness
+
+import (
+	"testing"
+
+	"github.com/samhvw8/termctl/internal/term"
+	"github.com/samhvw8/termctl/internal/termtest"
+)
+
+// coverFake is the fake backend with a fake stream; onRead runs inside each status read.
+type coverFake struct {
+	*termtest.Fake
+	*termtest.Stream
+	onRead func()
+}
+
+func (c *coverFake) ProgramStatuses(panes []*term.Pane) (map[string]term.ProgramStatus, error) {
+	if c.onRead != nil {
+		c.onRead()
+	}
+	return c.Fake.ProgramStatuses(panes)
+}
+
+func openStream(t *testing.T, b *coverFake) *watchState {
+	w := &watchState{say: func(string) {}, streams: map[string]*statusStream{}, kick: make(chan struct{}, 1)}
+	s := &statusStream{name: "fake"}
+	if err := s.open(b, w.kick); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.close)
+	w.streams[streamKey(b)] = s
+	return w
+}
+
+// A pane the stream does not cover (a remote hc terminal, "box/t7") is read every round, not seeded
+// once and then read from a cache the stream never updates (council review F6).
+func TestPaneTheStreamDoesNotCoverIsPolled(t *testing.T) {
+	local := termtest.MakePane(1, "", "local", "/w", "claude")
+	remote := termtest.MakePane(2, "", "remote", "/w", "claude")
+	f := termtest.New([]*term.Pane{local, remote}, nil)
+	f.Statuses = map[string]term.ProgramStatus{remote.ID: {State: "working"}}
+	b := &coverFake{Fake: f, Stream: &termtest.Stream{Covers: func(p *term.Pane) bool { return p.ID != remote.ID }}}
+	w := openStream(t, b)
+	ws := []worker{{b: b, p: local}, {b: b, p: remote}}
+	if got := w.statuses(ws); got[remote.ID].State != "working" {
+		t.Fatalf("round 1: %+v", got)
+	}
+	delete(f.Statuses, remote.ID) // the remote program went idle; no stream event says so
+	f.Statuses[local.ID] = term.ProgramStatus{State: "blocked"} // the local one: only the stream says
+	got := w.statuses(ws)
+	if _, ok := got[remote.ID]; ok {
+		t.Fatalf("round 2: the remote pane kept its first status: %+v", got)
+	}
+	if _, ok := got[local.ID]; ok {
+		t.Fatalf("round 2: a covered, seeded pane is read from the stream, not again: %+v", got)
+	}
+	if f.StatusCalls != 3 {
+		t.Fatalf("%d status reads, want 3 (the seed and the remote pane, then the remote pane)", f.StatusCalls)
+	}
+	if p := w.pushed(ws); len(p) != 1 || p[0].p.ID != local.ID {
+		t.Fatalf("pushed: %+v", p)
+	}
+}
+
+// A pane the stream reports on while the seed read runs keeps what the stream said in that round's
+// result too, not only in the cache (council review F7).
+func TestStreamReportDuringTheSeedWins(t *testing.T) {
+	p := termtest.MakePane(1, "", "w", "/w", "claude")
+	f := termtest.New([]*term.Pane{p}, nil)
+	f.Statuses = map[string]term.ProgramStatus{p.ID: {State: "blocked", Msg: "stale"}}
+	b := &coverFake{Fake: f, Stream: &termtest.Stream{}}
+	b.onRead = func() { b.Push(p.ID, term.ProgramStatus{}) } // cleared while the read runs
+	w := openStream(t, b)
+	if got := w.statuses([]worker{{b: b, p: p}}); got[p.ID].State != "" {
+		t.Fatalf("the stale seed went into the round: %+v", got)
+	}
+}

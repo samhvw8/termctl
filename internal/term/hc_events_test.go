@@ -88,3 +88,11 @@ func TestHcStreamStatusStartsNoCore(t *testing.T) {
 		t.Fatal("StreamStatus ran hc with no core listening")
 	}
 }
+
+// hc events reports this core's terminals only: a remote one ("box/t7") is not covered (council review F6).
+func TestHcStreamCoversLocalTerminalsOnly(t *testing.T) {
+	b := &HcBackend{}
+	if !b.StreamCovers(&Pane{Native: "t7"}) || b.StreamCovers(&Pane{Native: "box/t7"}) {
+		t.Fatal("covers local terminals only")
+	}
+}

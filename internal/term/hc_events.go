@@ -143,6 +143,10 @@ type hcEventLine struct {
 // ("box/t7"), and its status is that machine's business.
 func hcLocal(addr string) bool { return addr != "" && !strings.Contains(addr, "/") }
 
+// StreamCovers makes HcBackend a StreamCoverage: hc events reports this core's terminals only, so a
+// remote one is read each round as before (council review F6).
+func (b *HcBackend) StreamCovers(p *Pane) bool { return hcLocal(p.Native) }
+
 // line reads one line and gives the status changes it carries. A line that is not JSON, a heartbeat,
 // or an event of another type gives nothing. An error means the line could not be applied (a
 // snapshot in a shape this does not know): the stream must end, so that the caller reads again.
