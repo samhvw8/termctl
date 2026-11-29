@@ -5,46 +5,40 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"os/exec"
+	"net"
 	"strings"
+	"time"
 )
 
-// StreamStatus makes HcBackend a StatusStreamer: it runs "hc events --json" on the core the other
-// calls use (hcEnv), and turns its snapshots and status events into StatusEvents. Any hc command
-// starts a core, so it first checks that one listens on the socket, and with none it fails and runs
-// nothing: the watcher polls then, and tries again later. The command runs until ctx ends or the core
-// stops (hc events then exits 0). Checked against hc 0.1.22: a printf of OSC 7501 reaches the stream
-// in milliseconds (e2e TestHcStatusStream), where a ProgramStatuses read costs an hc ls process.
+// StreamStatus makes HcBackend a StatusStreamer: it connects to the core's socket (the one the other
+// calls use) and calls events.subscribe in plain mode, so the connection then carries only the reply
+// (a snapshot of every terminal) and event notifications, one JSON line each. It turns those into
+// StatusEvents. Connecting to a socket never starts a core, so with no core it fails at once, and no
+// hc process runs per stream. The stream runs until ctx ends or the core stops (the socket closes),
+// or nothing arrives for hcStreamQuiet: the core sends a heartbeat every 15 s. Checked against hc
+// 0.1.22: a printf of OSC 7501 reaches the stream in milliseconds (e2e TestHcStatusStream), where a
+// ProgramStatuses read costs an hc ls process.
 func (b *HcBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, error) {
-	if !b.running() {
+	conn, err := net.DialTimeout("unix", b.socket(), hcDialTimeout)
+	if err != nil {
 		return nil, BackendErr("hc events: herdr-core is not running; open Herdr first")
 	}
+	conn.SetWriteDeadline(time.Now().Add(CallTimeout))
+	if _, err := conn.Write([]byte(hcSubscribe + "\n")); err != nil {
+		conn.Close()
+		return nil, BackendErr("hc events: %v", err)
+	}
+	conn.SetWriteDeadline(time.Time{})
 	parent := ctx
 	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, "hc", "events", "--json")
-	cmd.Env = hcEnv(os.Environ(), b.SocketPath)
-	cmd.WaitDelay = cliWaitDelay
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		return nil, BackendErr("hc events: %v", err)
-	}
-	if err := cmd.Start(); err != nil {
-		cancel()
-		if errors.Is(err, exec.ErrNotFound) {
-			return nil, BackendErr("hc is not installed")
-		}
-		return nil, BackendErr("hc events: %v", err)
-	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	ch := make(chan StatusEvent, 64)
 	go func() {
 		defer close(ch)
 		defer cancel()
+		defer stop()
 		s := newHcStatusStream()
-		sc := bufio.NewScanner(out)
+		sc := bufio.NewScanner(quietReader{conn, hcStreamQuiet})
 		sc.Buffer(make([]byte, 0, 64<<10), 32<<20) // a snapshot is one line with every terminal's record
 		var bad error
 	read:
@@ -63,22 +57,20 @@ func (b *HcBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, error
 			}
 		}
 		scanErr := sc.Err()
-		cancel() // a line too long, a read error or a line it cannot apply: stop the command
-		err := cmd.Wait()
+		cancel()
+		conn.Close()
 		if parent.Err() != nil {
 			return // the caller ended the stream: no reason to give
 		}
-		msg := hcErrMessage(stderr.String())
 		var end error
+		var ne net.Error
 		switch {
 		case bad != nil:
 			end = BackendErr("hc events: %v", bad)
+		case errors.As(scanErr, &ne) && ne.Timeout():
+			end = BackendErr("hc events: nothing from the core for %v, not even a heartbeat", hcStreamQuiet)
 		case scanErr != nil:
 			end = BackendErr("hc events: %v", scanErr)
-		case msg != "":
-			end = BackendErr("hc events: %s", msg)
-		case err != nil:
-			end = BackendErr("hc events: %v", err)
 		default:
 			end = BackendErr("hc events: the stream ended (the core stopped)")
 		}
@@ -88,6 +80,25 @@ func (b *HcBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, error
 		}
 	}()
 	return ch, nil
+}
+
+// hcSubscribe asks for every terminal's events in plain mode: no hello first, so the reply carries no
+// channel and the connection carries only notifications after it.
+const hcSubscribe = `{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{}}`
+
+// hcStreamQuiet is how long a subscription may stay silent: the core sends a heartbeat every 15 s,
+// so four missed ones mean the core hangs or the socket is dead.
+var hcStreamQuiet = 60 * time.Second
+
+// quietReader reads from a connection and fails when nothing arrives within d of the read.
+type quietReader struct {
+	c net.Conn
+	d time.Duration
+}
+
+func (q quietReader) Read(p []byte) (int, error) {
+	q.c.SetReadDeadline(time.Now().Add(q.d))
+	return q.c.Read(p)
 }
 
 // hcStatusStream follows the status of each local terminal through hc events: snapshots (the first
@@ -122,9 +133,13 @@ type hcSnapTerminal struct {
 	Status  *hcStatus `json:"status"`
 }
 
-// hcEventLine is one line of hc events --json: the snapshot ({channel, seq, terminals}) or a
-// JSON-RPC notification (event, heartbeat, missed).
+// hcEventLine is one line of an events.subscribe connection: the reply ({id, result: the snapshot})
+// or a JSON-RPC notification (event, heartbeat, missed). hc events --json prints the same lines,
+// with the bare result ({channel, seq, terminals}) first.
 type hcEventLine struct {
+	ID        *int64            `json:"id"`
+	Result    *hcSubscribed     `json:"result"`
+	Error     *hcRPCError       `json:"error"`
 	Method    string            `json:"method"`
 	Seq       *int64            `json:"seq"`
 	Terminals []json.RawMessage `json:"terminals"`
@@ -137,6 +152,20 @@ type hcEventLine struct {
 			Status *hcStatus `json:"status"`
 		} `json:"data"`
 	} `json:"params"`
+}
+
+// hcSubscribed is the reply to events.subscribe: the snapshot.
+type hcSubscribed struct {
+	Seq       *int64            `json:"seq"`
+	Terminals []json.RawMessage `json:"terminals"`
+}
+
+// hcRPCError is a JSON-RPC error reply.
+type hcRPCError struct {
+	Message string `json:"message"`
+	Data    struct {
+		Kind string `json:"kind"`
+	} `json:"data"`
 }
 
 // hcLocal: a terminal of this core. A remote machine's terminal has an address with its host
@@ -156,7 +185,13 @@ func (s *hcStatusStream) line(raw []byte) ([]StatusEvent, error) {
 		return nil, nil
 	}
 	switch {
-	case l.Method == "" && l.Seq != nil: // the first line
+	case l.ID != nil && l.Error != nil: // events.subscribe refused
+		return nil, errors.New("events.subscribe: " + l.Error.Message)
+	case l.ID != nil && l.Result != nil && l.Result.Seq != nil: // the reply to events.subscribe
+		return s.snapshot(*l.Result.Seq, l.Result.Terminals)
+	case l.ID != nil:
+		return nil, errors.New("events.subscribe: a reply this termctl does not read: " + Cut(string(raw), 80))
+	case l.Method == "" && l.Seq != nil: // the first line of hc events --json
 		return s.snapshot(*l.Seq, l.Terminals)
 	case l.Method == "missed": // fell behind: a fresh snapshot replaces what was dropped
 		return s.snapshot(l.Params.Seq, l.Params.Terminals)

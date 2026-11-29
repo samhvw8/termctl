@@ -1,9 +1,13 @@
 package term
 
 import (
+	"bufio"
 	"context"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -22,6 +26,9 @@ const (
 	hcEvHeartbeat = `{"jsonrpc":"2.0","method":"heartbeat","params":{"seq":7}}`
 	hcEvMissed    = `{"jsonrpc":"2.0","method":"missed","params":{"seq":57,"terminals":[{"address":"t1","state":"live","status":{"state":"done"}}]}}`
 	hcEvOld       = `{"jsonrpc":"2.0","method":"event","params":{"data":{"records":{},"reported":true,"status":{"state":"error"}},"seq":50,"terminal":"t1","type":"status"}}`
+	// the reply to events.subscribe on a private core's socket (hc 0.1.22, 2026-11-29), and a refusal
+	hcEvReply     = `{"id":1,"jsonrpc":"2.0","result":{"channel":null,"seq":0,"terminals":[{"address":"t1","state":"live","status":null}]}}`
+	hcEvRefused   = `{"id":1,"jsonrpc":"2.0","error":{"code":-32000,"data":{"kind":"machine_unknown"},"message":"machine_unknown"}}`
 	hcEvMissedIDs = `{"jsonrpc":"2.0","method":"missed","params":{"seq":60,"terminals":["t1","t2"]}}`
 )
 
@@ -62,6 +69,12 @@ func TestHcStatusStreamParsesEvents(t *testing.T) {
 			}
 		}
 	}
+	if evs, err := newHcStatusStream().line([]byte(hcEvReply)); err != nil || len(evs) != 1 || evs[0] != (StatusEvent{PaneID: "hc:t1"}) {
+		t.Fatalf("the subscribe reply is the snapshot: %+v %v", evs, err)
+	}
+	if _, err := newHcStatusStream().line([]byte(hcEvRefused)); err == nil {
+		t.Fatal("a refused subscribe must end the stream")
+	}
 	if _, err := s.line([]byte(hcEvMissedIDs)); err == nil {
 		t.Fatal("a missed that lists only addresses must end the stream, so that the caller reads again")
 	}
@@ -94,5 +107,125 @@ func TestHcStreamCoversLocalTerminalsOnly(t *testing.T) {
 	b := &HcBackend{}
 	if !b.StreamCovers(&Pane{Native: "t7"}) || b.StreamCovers(&Pane{Native: "box/t7"}) {
 		t.Fatal("covers local terminals only")
+	}
+}
+
+// fakeCore listens on a unix socket as herdr-core does, checks the subscribe call, and writes lines.
+func fakeCore(t *testing.T, lines ...string) (sock string, gone <-chan struct{}) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hc") // t.TempDir holds the test name: too long for a socket path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock = filepath.Join(dir, "c.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	closed := make(chan struct{})
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		req, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil || strings.TrimSpace(req) != hcSubscribe {
+			t.Errorf("request %q (%v)", req, err)
+			return
+		}
+		for _, l := range lines {
+			if l == "HOLD" { // keep the connection open until the client closes it
+				io.Copy(io.Discard, c)
+				close(closed)
+				return
+			}
+			c.Write([]byte(l + "\n"))
+		}
+	}()
+	return sock, closed
+}
+
+func drain(t *testing.T, ch <-chan StatusEvent) (evs []StatusEvent, end error) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				return evs, end
+			}
+			if ev.Err != nil {
+				end = ev.Err
+			} else {
+				evs = append(evs, ev)
+			}
+		case <-timeout:
+			t.Fatal("the stream did not end")
+		}
+	}
+}
+
+// The stream is a direct events.subscribe on the core's socket (council review O3): the reply is the
+// snapshot, events follow, and a closed socket ends the stream with a reason.
+func TestHcStreamSubscribesOnTheSocket(t *testing.T) {
+	sock, _ := fakeCore(t, hcEvReply, hcEvWorking)
+	ch, err := NewHc(sock).StreamStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, end := drain(t, ch)
+	want := []StatusEvent{{PaneID: "hc:t1"}, {PaneID: "hc:t1", Status: ProgramStatus{State: "working"}}}
+	if len(evs) != 2 || evs[0] != want[0] || evs[1] != want[1] {
+		t.Fatalf("events %+v", evs)
+	}
+	if end == nil || !strings.Contains(end.Error(), "core stopped") {
+		t.Fatalf("end: %v", end)
+	}
+}
+
+func TestHcStreamEndsOnARefusedSubscribe(t *testing.T) {
+	sock, _ := fakeCore(t, hcEvRefused, "HOLD")
+	ch, err := NewHc(sock).StreamStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, end := drain(t, ch); end == nil || !strings.Contains(end.Error(), "machine_unknown") {
+		t.Fatalf("end: %v", end)
+	}
+}
+
+func TestHcStreamEndsWhenTheCoreFallsSilent(t *testing.T) {
+	defer func(d time.Duration) { hcStreamQuiet = d }(hcStreamQuiet)
+	hcStreamQuiet = 200 * time.Millisecond
+	sock, _ := fakeCore(t, hcEvReply, "HOLD")
+	ch, err := NewHc(sock).StreamStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, end := drain(t, ch); end == nil || !strings.Contains(end.Error(), "heartbeat") {
+		t.Fatalf("end: %v", end)
+	}
+}
+
+// Ending the context closes the connection and the channel, with no reason given.
+func TestHcStreamClosesTheSocketWhenTheCallerEnds(t *testing.T) {
+	sock, gone := fakeCore(t, hcEvReply, "HOLD")
+	ctx, cancel := context.WithCancel(context.Background())
+	ch, err := NewHc(sock).StreamStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ch // the snapshot
+	cancel()
+	if _, end := drain(t, ch); end != nil {
+		t.Fatalf("a caller's end gives no reason: %v", end)
+	}
+	select {
+	case <-gone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the core still holds the connection")
 	}
 }
