@@ -105,10 +105,13 @@ func psFields(line string) (a, b, comm string, ok bool) {
 type proc struct {
 	pid  int
 	name string
+	// fg: the process is in its tty's foreground process group (pgid == tpgid), so it is the one
+	// that reads what is typed. Only parseByTTY sets it.
+	fg bool
 }
 
 func processesByTTY() (map[string][]proc, error) {
-	cmd, finish := cliCommand("ps", "-axo", "pid=,tty=,comm=")
+	cmd, finish := cliCommand("ps", "-axo", "pid=,pgid=,tpgid=,tty=,comm=")
 	out, err := cmd.Output()
 	if err = finish(err); err != nil {
 		return nil, BackendErr("ps: %v", err)
@@ -116,32 +119,67 @@ func processesByTTY() (map[string][]proc, error) {
 	return parseByTTY(string(out)), nil
 }
 
+// parseByTTY reads "pid= pgid= tpgid= tty= comm=" lines into the processes of each tty. tpgid is the
+// tty's foreground process group, so a process with pgid == tpgid is in the foreground.
 func parseByTTY(out string) map[string][]proc {
 	by := map[string][]proc{}
 	for _, line := range strings.Split(out, "\n") {
-		f0, tty, comm, ok := psFields(line)
-		if !ok || tty == "??" {
+		f0, f1, rest, ok := psFields(line)
+		if !ok {
 			continue
 		}
-		pid, err := strconv.Atoi(f0)
-		if err != nil {
+		tpgidS, rest, ok2 := psField(rest)
+		tty, comm, ok3 := psField(rest)
+		if !ok2 || !ok3 || tty == "??" {
 			continue
 		}
-		by[tty] = append(by[tty], proc{pid, filepath.Base(comm)})
+		pid, err1 := strconv.Atoi(f0)
+		pgid, err2 := strconv.Atoi(f1)
+		tpgid, err3 := strconv.Atoi(tpgidS)
+		if err1 != nil || err2 != nil || err3 != nil {
+			continue
+		}
+		by[tty] = append(by[tty], proc{pid: pid, name: filepath.Base(comm), fg: tpgid > 0 && pgid == tpgid})
 	}
 	return by
 }
 
+// psField splits the first field off s; the rest keeps its inner spaces.
+func psField(s string) (field, rest string, ok bool) {
+	s = strings.TrimLeft(s, " \t")
+	i := strings.IndexAny(s, " \t")
+	if i < 0 {
+		return "", "", false
+	}
+	return s[:i], strings.TrimSpace(s[i:]), true
+}
+
+// mainProcess names a tty after its foreground process group, the group that reads what is typed.
+// An agent (MainProcesses) in that group wins: its tool shells and MCP servers run in its group,
+// and a launcher (ccp run -- claude) shares its group with the agent it runs, so both name the
+// agent. Without one the group's last process names it (a pipeline's last command). A stopped
+// (Ctrl-Z) or backgrounded agent is in another group, so the shell in the foreground keeps its
+// name and harness-ops never types into it as an agent. No foreground process at all (ps gave no
+// tpgid) gives the tty's first process, never an agent.
 func mainProcess(procs []proc) proc {
-	for i := len(procs) - 1; i >= 0; i-- {
-		for _, n := range MainProcesses {
-			if procs[i].name == n {
-				return procs[i]
-			}
+	var fg []proc
+	for _, p := range procs {
+		if p.fg {
+			fg = append(fg, p)
 		}
 	}
-	if len(procs) > 0 {
-		return procs[len(procs)-1]
+	for i := len(fg) - 1; i >= 0; i-- {
+		if hasMain(fg[i].name) {
+			return fg[i]
+		}
+	}
+	if len(fg) > 0 {
+		return fg[len(fg)-1]
+	}
+	for _, p := range procs {
+		if !hasMain(p.name) {
+			return p
+		}
 	}
 	return proc{}
 }
@@ -219,7 +257,7 @@ func parseKids(raw string) map[int][]proc {
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		kids[ppid] = append(kids[ppid], proc{pid, filepath.Base(comm)})
+		kids[ppid] = append(kids[ppid], proc{pid: pid, name: filepath.Base(comm)})
 	}
 	return kids
 }
