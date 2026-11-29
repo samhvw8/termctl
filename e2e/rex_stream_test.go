@@ -36,9 +36,15 @@ func TestRexStatusStream(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// rex events may not be subscribed yet when StreamStatus returns, and a report sent before is not
+	// replayed: each report repeats every 0.1 s until the test has seen it (the seen files), so the
+	// first event can never be missed (council review F15). The latency is still that of the first one.
 	go1, go2 := filepath.Join(r.dir, "go1"), filepath.Join(r.dir, "go2")
-	script := "until [ -e " + go1 + " ]; do sleep 0.02; done; printf '\\033]7501;state=blocked:kind=permission:msg=UnVuIHg/\\007'; " +
-		"until [ -e " + go2 + " ]; do sleep 0.02; done; printf '\\033]7501;state=clear\\007'; sleep 600"
+	seen1, seen2 := filepath.Join(r.dir, "seen1"), filepath.Join(r.dir, "seen2")
+	script := "until [ -e " + go1 + " ]; do sleep 0.02; done; " +
+		"until [ -e " + seen1 + " ]; do printf '\\033]7501;state=blocked:kind=permission:msg=UnVuIHg/\\007'; sleep 0.1; done; " +
+		"until [ -e " + go2 + " ]; do sleep 0.02; done; " +
+		"until [ -e " + seen2 + " ]; do printf '\\033]7501;state=clear\\007'; sleep 0.1; done; sleep 600"
 	var win struct {
 		BlockIDs []string `json:"block_ids"`
 	}
@@ -68,6 +74,7 @@ func TestRexStatusStream(t *testing.T) {
 	os.WriteFile(go1, nil, 0o600)
 	ev := next("blocked", start.Add(2*time.Second), func(ev term.StatusEvent) bool { return ev.PaneID == pane && ev.Status.State != "" })
 	streamed := time.Since(start)
+	os.WriteFile(seen1, nil, 0o600)
 	if ev.Status != (term.ProgramStatus{State: "blocked", Kind: "permission", Msg: "Run x?"}) {
 		t.Fatalf("status %+v", ev.Status)
 	}
@@ -96,6 +103,7 @@ func TestRexStatusStream(t *testing.T) {
 	start = time.Now()
 	os.WriteFile(go2, nil, 0o600)
 	next("clear", start.Add(2*time.Second), func(ev term.StatusEvent) bool { return ev.PaneID == pane && ev.Status.State == "" })
+	os.WriteFile(seen2, nil, 0o600)
 
 	r.rex("server", "stop")
 	ev = next("the end", time.Now().Add(5*time.Second), func(ev term.StatusEvent) bool { return ev.Err != nil })

@@ -16,6 +16,7 @@ describes, and run the validator.
 | `internal/term/` | Layer 1: backends (`tmux.go`, `iterm2.go`, `hc.go`, `rex.go`, `ghostty.go`), target resolution, process helpers |
 | `internal/iterm2api/` | iTerm2 client: `api.proto` holds only the messages we use, `client.go` connects and calls |
 | `internal/harness/` | Layer 2: `profiles.go` (screens), `ops.go` (draft, slash, wait-idle, msg, spawn), `tasks.go`, `registry.go` |
+| `internal/look/` | `read --image` and `--squeeze`: lays out and renders a captured screen as a PNG (`Plan`, `Render`, `RenderStyled`) |
 | `internal/cli/` | Both command lines |
 | `internal/termtest/` | Fake backend and the fake harness REPL for tests |
 | `e2e/` | Real binaries against tmux on a private socket, and the opt-in iTerm2 and hc tests |
