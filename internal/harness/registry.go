@@ -157,15 +157,15 @@ type Lease struct {
 // Job is one bounded work assignment: what was asked, its status and its result. Who supervises it, and
 // where, is its Lease.
 type Job struct {
-	ID       string  `json:"id"`    // "t" + 6 hex
-	Lease    string  `json:"lease"` // d.Leases[Lease]
-	Title    string  `json:"title"`
-	Brief    string  `json:"brief"`
-	Status   string  `json:"status"` // running, ready, failed, blocked, done, exited, lost
-	Round    int     `json:"round"`
-	Summary  string  `json:"summary"`
-	Notify   string  `json:"notify"` // none, pending, delivered, seen, expired, owner-gone
-	Closed   bool    `json:"closed"`
+	ID      string `json:"id"`    // "t" + 6 hex
+	Lease   string `json:"lease"` // d.Leases[Lease]
+	Title   string `json:"title"`
+	Brief   string `json:"brief"`
+	Status  string `json:"status"` // running, ready, failed, blocked, done, exited, lost
+	Round   int    `json:"round"`
+	Summary string `json:"summary"`
+	Notify  string `json:"notify"` // none, pending, delivered, seen, expired, owner-gone
+	Closed  bool   `json:"closed"`
 	// Owned is historical output-only provenance ("this job created its pane") for TaskView JSON after
 	// CreatedPane is deleted; safety gates always check d.Created exclusively.
 	Owned    bool    `json:"owned,omitempty"`

@@ -58,8 +58,8 @@ type worker struct {
 	lease *Lease
 	task  string // the running job the lease carries, "" for a pane no running task holds
 	b     term.Backend
-	p    *term.Pane
-	prof *Profile
+	p     *term.Pane
+	prof  *Profile
 }
 
 // screenSource reads the dialog off each worker's screen, in parallel. A blocked program status (from a
@@ -141,7 +141,6 @@ func (t *Tasks) paneWorkers(d *Data, owner string, ref map[string]string) (out [
 	}
 	return out, gone
 }
-
 
 // programStatuses asks each backend with a StatusReader once for the status of its workers' panes (tmux
 // and Ghostty have none). A failed read keeps what was read, and its error goes to warn when given.

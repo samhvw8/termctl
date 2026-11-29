@@ -199,9 +199,13 @@ func newID(prefix string, taken func(string) bool) string {
 	}
 }
 
-func newJobID(d *Data) string   { return newID("t", func(id string) bool { return d.Jobs[id] != nil }) }
-func newLeaseID(d *Data) string { return newID("l", func(id string) bool { return d.Leases[id] != nil }) }
-func newScopeID(d *Data) string { return newID("s", func(id string) bool { return d.Scopes[id] != nil }) }
+func newJobID(d *Data) string { return newID("t", func(id string) bool { return d.Jobs[id] != nil }) }
+func newLeaseID(d *Data) string {
+	return newID("l", func(id string) bool { return d.Leases[id] != nil })
+}
+func newScopeID(d *Data) string {
+	return newID("s", func(id string) bool { return d.Scopes[id] != nil })
+}
 func newNoticeID(d *Data) string {
 	return newID("n", func(id string) bool {
 		for _, n := range d.Notices {
