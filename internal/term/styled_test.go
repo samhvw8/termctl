@@ -136,3 +136,28 @@ func TestTrimStyledScreenMatchesTrimScreen(t *testing.T) {
 		t.Fatalf("colored trailing space dropped: %+v", bgLine)
 	}
 }
+
+// SGR 58 (underline color) takes arguments as 38 does; they are not codes. A private CSI ending in m is
+// not SGR (council review F9).
+func TestParseANSIUnderlineColorAndPrivateCSI(t *testing.T) {
+	cases := []struct {
+		name, in string
+		want     StyledLine
+	}{
+		{"58;5;1 is not bold", "\x1b[58;5;1mA", StyledLine{{Rune: 'A'}}},
+		{"58;2;0;0;0 is not faint and reset", "\x1b[31m\x1b[58;2;0;0;0mA", StyledLine{{Rune: 'A', FG: IndexColor(1)}}},
+		{"58 then a real code", "\x1b[58;5;9;1mA", StyledLine{{Rune: 'A', Bold: true}}},
+		{"58 colon form", "\x1b[58:2::1:2:3;7mA", StyledLine{{Rune: 'A', Inverse: true}}},
+		{"59 changes nothing", "\x1b[1;59mA", StyledLine{{Rune: 'A', Bold: true}}},
+		{"private > is not SGR", "\x1b[1m\x1b[>4;2mA", StyledLine{{Rune: 'A', Bold: true}}},
+		{"private ? is not SGR", "\x1b[1m\x1b[?0mA", StyledLine{{Rune: 'A', Bold: true}}},
+		{"private < and = are not SGR", "\x1b[<2m\x1b[=7mA", StyledLine{{Rune: 'A'}}},
+		{"an intermediate byte is not SGR", "\x1b[1m\x1b[0 mA", StyledLine{{Rune: 'A', Bold: true}}},
+	}
+	for _, c := range cases {
+		got := ParseANSI(c.in)
+		if len(got) != 1 || !reflect.DeepEqual(got[0], c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}

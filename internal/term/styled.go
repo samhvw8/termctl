@@ -22,8 +22,8 @@ type Color struct {
 	R, G, B uint8
 }
 
-func IndexColor(i uint8) Color        { return Color{Kind: ColorIndex, Index: i} }
-func RGBColor(r, g, b uint8) Color    { return Color{Kind: ColorRGB, R: r, G: g, B: b} }
+func IndexColor(i uint8) Color     { return Color{Kind: ColorIndex, Index: i} }
+func RGBColor(r, g, b uint8) Color { return Color{Kind: ColorRGB, R: r, G: g, B: b} }
 
 // Cell is one rune on a terminal line together with its visual attributes.
 type Cell struct {
@@ -150,7 +150,7 @@ func consumeEscape(s string, i int, st *sgrState) int {
 		final := s[i]
 		params := s[start:i]
 		i++
-		if final == 'm' {
+		if final == 'm' && isSGR(params) {
 			applySGR(params, st)
 		}
 		return i
@@ -184,6 +184,20 @@ func consumeEscape(s string, i int, st *sgrState) int {
 	default:
 		return i + 1
 	}
+}
+
+// isSGR: a CSI ending in m is SGR only without a private prefix (< = > ?) and without intermediate
+// bytes. ESC[>4;2m (xterm modifyOtherKeys) is not a style: read as SGR it set faint (council review F9).
+func isSGR(params string) bool {
+	if params != "" && strings.ContainsRune("<=>?", rune(params[0])) {
+		return false
+	}
+	for i := 0; i < len(params); i++ {
+		if params[i] < 0x30 {
+			return false
+		}
+	}
+	return true
 }
 
 func applySGR(params string, st *sgrState) {
@@ -232,6 +246,10 @@ func applySGR(params string, st *sgrState) {
 			i = applyExtendedColor(toks, i, &st.bg)
 		case code == 49:
 			st.bg = Color{}
+		case code == 58: // underline color, not drawn: its arguments are consumed, not read as codes
+			var ul Color
+			i = applyExtendedColor(toks, i, &ul)
+		case code == 59: // default underline color: nothing to undo
 		case code >= 90 && code <= 97:
 			st.fg = IndexColor(uint8(code - 90 + 8))
 		case code >= 100 && code <= 107:
