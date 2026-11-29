@@ -128,7 +128,7 @@ type StatusReader interface {
 // instead of being asked for it. StreamStatus starts the stream; it runs until ctx ends or the terminal
 // server goes away, and then the channel closes. Events carry Pane.ID; a zero Status means the pane
 // reports none now (the program cleared it). The last event before the close may carry Err: why the
-// stream ended. An event with an empty PaneID carries nothing (fakes use one to wait for a reader).
+// stream ended; every other event names a pane.
 // The stream knows only what was reported after it opened: a caller reads the status of the panes it
 // cares about once (StatusReader) to learn what was reported before. Rex (rex events) and hc (hc events) have one.
 // A stream may cover only some panes (StreamCoverage); the others are read as if there were no stream.

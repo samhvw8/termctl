@@ -24,7 +24,7 @@ func (c *coverFake) ProgramStatuses(panes []*term.Pane) (map[string]term.Program
 func openStream(t *testing.T, b *coverFake) *watchState {
 	w := &watchState{say: func(string) {}, streams: map[string]*statusStream{}, kick: make(chan struct{}, 1)}
 	s := &statusStream{name: "fake"}
-	if err := s.open(b, w.kick); err != nil {
+	if err := s.open(b, w.kick, b.Stream.Handled); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.close)

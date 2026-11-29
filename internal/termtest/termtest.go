@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/samhvw8/termctl/internal/term"
 )
@@ -473,19 +474,29 @@ func (f *Fake) Arrange(tab, layout string, main *term.Pane) error {
 type Basic struct{ term.Backend }
 
 // Stream is a fake term.StatusStreamer, to embed beside a Fake: Push sends a status, End ends the
-// stream as a Rex server that goes away. Both return only after the reader has taken in what they
-// sent: each is followed by an empty event on an unbuffered channel, which the reader can only
-// receive once it has handled the one before. Opens counts StreamStatus calls; Fail makes them fail.
+// stream as a Rex server that goes away. Both return only after the reader has handled what they sent:
+// the reader calls Handled after each event (the harness's streamHandled test hook), and Push and End
+// wait for that call. Opens counts StreamStatus calls; Fail makes them fail.
 type Stream struct {
 	mu     sync.Mutex
 	Opens  int
 	Fail   error
 	Covers func(*term.Pane) bool // the panes the stream reports (term.StreamCoverage); nil: all
 	ch     chan term.StatusEvent
+	once   sync.Once
+	ack    chan struct{}
 }
 
 // StreamCovers makes the fake stream a term.StreamCoverage.
 func (s *Stream) StreamCovers(p *term.Pane) bool { return s.Covers == nil || s.Covers(p) }
+
+func (s *Stream) acks() chan struct{} {
+	s.once.Do(func() { s.ack = make(chan struct{}) })
+	return s.ack
+}
+
+// Handled is called by the reader once it has handled an event: Push and End wait for it.
+func (s *Stream) Handled(term.StatusEvent) { s.acks() <- struct{}{} }
 
 func (s *Stream) StreamStatus(ctx context.Context) (<-chan term.StatusEvent, error) {
 	s.mu.Lock()
@@ -508,9 +519,15 @@ func (s *Stream) StreamStatus(ctx context.Context) (<-chan term.StatusEvent, err
 	return ch, nil
 }
 
+// send gives ev to the reader and waits until the reader has handled it. A reader that never calls
+// Handled is a test that forgot to wire it: fail loudly rather than hang.
 func (s *Stream) send(ev term.StatusEvent) {
 	s.ch <- ev
-	s.ch <- term.StatusEvent{} // taken only once ev is handled
+	select {
+	case <-s.acks():
+	case <-time.After(10 * time.Second):
+		panic("termtest.Stream: the reader did not call Handled within 10s; wire Stream.Handled into the reader")
+	}
 }
 
 // Push reports a pane's status on the open stream (a zero status: none). No stream open: nothing.

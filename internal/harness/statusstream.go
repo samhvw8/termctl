@@ -75,7 +75,8 @@ func streamable(b term.Backend) (term.StatusStreamer, bool) {
 
 // open starts the stream and its reader. A blocked event sends on kick (without waiting), so the
 // watcher looks at that pane's screen at once.
-func (s *statusStream) open(sr term.StatusStreamer, kick chan<- struct{}) error {
+// handled, when set (tests: Tasks.streamHandled), is called after each event is handled.
+func (s *statusStream) open(sr term.StatusStreamer, kick chan<- struct{}, handled func(term.StatusEvent)) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	ch, err := sr.StreamStatus(ctx)
 	if err != nil {
@@ -86,28 +87,9 @@ func (s *statusStream) open(sr term.StatusStreamer, kick chan<- struct{}) error 
 	s.conn = c
 	go func() {
 		for ev := range ch {
-			if ev.Err != nil {
-				c.mu.Lock()
-				c.ended, c.err = true, ev.Err
-				c.mu.Unlock()
-				continue
-			}
-			if ev.PaneID == "" {
-				continue
-			}
-			c.mu.Lock()
-			if ev.Status.State == "" {
-				delete(c.cache, ev.PaneID)
-			} else {
-				c.cache[ev.PaneID] = ev.Status
-			}
-			c.known[ev.PaneID] = true // what it reports now is newer than any seed
-			c.mu.Unlock()
-			if ev.Status.Blocked() {
-				select {
-				case kick <- struct{}{}:
-				default:
-				}
+			c.handle(ev, kick)
+			if handled != nil {
+				handled(ev)
 			}
 		}
 		c.mu.Lock()
@@ -115,6 +97,30 @@ func (s *statusStream) open(sr term.StatusStreamer, kick chan<- struct{}) error 
 		c.mu.Unlock()
 	}()
 	return nil
+}
+
+// handle applies one event to the cache; a blocked status kicks the watcher.
+func (c *streamConn) handle(ev term.StatusEvent, kick chan<- struct{}) {
+	if ev.Err != nil {
+		c.mu.Lock()
+		c.ended, c.err = true, ev.Err
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Lock()
+	if ev.Status.State == "" {
+		delete(c.cache, ev.PaneID)
+	} else {
+		c.cache[ev.PaneID] = ev.Status
+	}
+	c.known[ev.PaneID] = true // what it reports now is newer than any seed
+	c.mu.Unlock()
+	if ev.Status.Blocked() {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (s *statusStream) close() {
@@ -253,7 +259,7 @@ func (w *watchState) tendStreams(ws []worker) {
 			s.fails, s.down = 0, false
 		}
 		if s.conn == nil && now >= s.retryAt && coversAny(g) {
-			if err := s.open(sr, w.kick); err != nil {
+			if err := s.open(sr, w.kick, w.t.streamHandled); err != nil {
 				s.fails++
 				wait := streamRetry[min(s.fails, len(streamRetry))-1]
 				s.retryAt = now + wait

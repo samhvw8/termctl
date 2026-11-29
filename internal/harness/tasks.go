@@ -93,7 +93,10 @@ type Tasks struct {
 	downSeen  map[string]bool  // tasks of other owners whose server this process could not reach, warned once
 	spawnHook func(*term.Pane) // tests
 	sleepHook func(int)        // tests
-	sleeps    int
+	// streamHandled (tests) is called by a watcher's stream reader after it handled each event, so a
+	// fake stream (termtest.Stream.Handled) knows its event was taken in.
+	streamHandled func(term.StatusEvent)
+	sleeps        int
 }
 
 func (t *Tasks) clock() Clock {
@@ -1104,7 +1107,7 @@ func (t *Tasks) ClosePane(target string, force bool) (*term.Pane, error) {
 		return nil, err
 	}
 	ref := t.Backend.ServerRef()
-	c := d.Created[p.ID] // an adopted pane was started by hand, not by harness-ops: it has none
+	c := d.Created[p.ID]                        // an adopted pane was started by hand, not by harness-ops: it has none
 	owned := c != nil && sameServer(c.Ref, ref) // a record from before a terminal server restart counts for nothing
 	var task *Job
 	var taskLease *Lease

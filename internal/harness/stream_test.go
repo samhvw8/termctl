@@ -31,6 +31,7 @@ func (s *streamProbe) SendText(pane *term.Pane, text string) error {
 func streamTasks(r *rig, s *streamProbe) *Tasks {
 	ts := r.as(r.owner)
 	ts.Backend = s
+	ts.streamHandled = s.Stream.Handled
 	ts.Factory = func(string, map[string]string) (term.Backend, error) { return s, nil }
 	return ts
 }
