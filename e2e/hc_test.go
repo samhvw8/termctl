@@ -1,9 +1,11 @@
 package e2e
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -501,4 +503,34 @@ func TestHcStatusStream(t *testing.T) {
 	if _, err := b.StreamStatus(context.Background()); err == nil {
 		t.Fatal("StreamStatus opened with the core stopped")
 	}
+}
+
+// TestHcSubscribeSendsHeartbeats: a plain-mode events.subscribe on the core's socket (as StreamStatus
+// does) gets a heartbeat notification about every 15 s, so the stream's 60 s quiet limit never ends a
+// healthy, quiet stream. Measured 2026-11-29 on hc 0.1.22: heartbeats at 15.0, 30.0 and 45.0 s.
+func TestHcSubscribeSendsHeartbeats(t *testing.T) {
+	r := newHcRig(t)
+	r.startCore()
+	c, err := net.DialTimeout("unix", r.socket, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	opened := time.Now()
+	c.SetReadDeadline(opened.Add(25 * time.Second))
+	sc := bufio.NewScanner(c)
+	sc.Buffer(nil, 32<<20)
+	for sc.Scan() {
+		var m struct {
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(sc.Bytes(), &m) == nil && m.Method == "heartbeat" {
+			t.Logf("first heartbeat after %v", time.Since(opened).Round(100*time.Millisecond))
+			return
+		}
+	}
+	t.Fatalf("no heartbeat within 25 s on a plain subscription (%v): the 60 s quiet limit in hc_events.go would end quiet streams", sc.Err())
 }
