@@ -79,7 +79,16 @@ func isSocket(path string) bool {
 	return err == nil && st.Mode()&os.ModeSocket != 0
 }
 
-// rexBin finds the CLI: REX_BIN_DIR, which Rex sets in its terminals, then PATH, then the app bundle.
+// rexBundleCLI is where a Rex app bundle carries its CLI since the 2026-11 betas ("Rex Beta.app" holds
+// Contents/Helpers/Rex Server.rex): found on a new Mac where the app had not run, so the copy under
+// Application Support did not exist yet.
+const rexBundleCLI = "Rex*.app/Contents/Helpers/Rex Server*/Contents/MacOS/rex"
+
+// rexAppDirs are the folders searched for a Rex app bundle; a variable for tests.
+var rexAppDirs = func(home string) []string { return []string{"/Applications", filepath.Join(home, "Applications")} }
+
+// rexBin finds the CLI: REX_BIN_DIR, which Rex sets in its terminals, then PATH, then the copy the app
+// keeps under Application Support, then the CLI inside an app bundle.
 func rexBin(getenv func(string) string) string {
 	if d := getenv("REX_BIN_DIR"); d != "" {
 		if p := filepath.Join(d, "rex"); isFile(p) {
@@ -92,6 +101,14 @@ func rexBin(getenv func(string) string) string {
 	if home := getenv("HOME"); home != "" {
 		if p := filepath.Join(home, rexAppCLI); isFile(p) {
 			return p
+		}
+	}
+	for _, dir := range rexAppDirs(getenv("HOME")) {
+		matches, _ := filepath.Glob(filepath.Join(dir, rexBundleCLI))
+		for _, p := range matches {
+			if isFile(p) {
+				return p
+			}
 		}
 	}
 	return ""
@@ -212,6 +229,7 @@ func (b *RexBackend) call(args ...string) (string, error) {
 type rexRow struct {
 	Session, Window, Block, Label, Title, Name, Path, Argv0, Cwd string
 	Cols, Rows                                                   int
+	Pid                                                          int // the foreground process, 0 when unknown
 }
 
 // rexListLua lists every block of every session, in window order and then layout order, with what
@@ -235,7 +253,7 @@ for _, s in ipairs((rex.call("session.list", {}) or {}).sessions or {}) do
       local fg = term(sid, b.block_id, "process").foreground or {}
       local sz = term(sid, b.block_id, "size")
       row.title = term(sid, b.block_id, "title").title or ""
-      row.name, row.path, row.argv0, row.cwd = fg.name or "", fg.path or "", fg.argv0 or "", fg.cwd or ""
+      row.name, row.path, row.argv0, row.cwd, row.pid = fg.name or "", fg.path or "", fg.argv0 or "", fg.cwd or "", fg.pid or 0
       row.cols, row.rows = sz.columns or 0, sz.rows or 0
     end
     table.insert(out, row)
@@ -295,6 +313,17 @@ func rexProcess(r rexRow) string {
 	return r.Name
 }
 
+// rexAgent is rexProcess, or the agent found below the foreground pid (agentsBelow).
+func rexAgent(r rexRow, below map[int]string) string {
+	if p := rexProcess(r); hasMain(p) {
+		return p
+	}
+	if a := below[r.Pid]; a != "" {
+		return a
+	}
+	return rexProcess(r)
+}
+
 func (b *RexBackend) ListPanes() ([]*Pane, error) {
 	if b.server() == "" {
 		return nil, nil // nothing to list; never start a server to find that out
@@ -311,6 +340,15 @@ func (b *RexBackend) ListPanes() ([]*Pane, error) {
 	}
 	me := rexID(b.env("REX_BLOCK"))
 	tabs := rexTabs(rows)
+	// Rex gives the foreground's name, path and argv0, not its argv: a wrapper (ccp run -- claude) hides
+	// the agent it runs, so look below its pid, with one ps for all such blocks.
+	var wrapped []int
+	for _, r := range rows {
+		if r.Pid > 0 && !hasMain(rexProcess(r)) {
+			wrapped = append(wrapped, r.Pid)
+		}
+	}
+	below := agentsBelow(wrapped)
 	b.blocks = map[string]string{}
 	panes := make([]*Pane, 0, len(rows))
 	for _, r := range rows {
@@ -318,7 +356,7 @@ func (b *RexBackend) ListPanes() ([]*Pane, error) {
 		b.blocks[native] = r.Session
 		panes = append(panes, &Pane{
 			ID: "rex:" + native, Backend: "rex", Native: native, Title: CleanTitle(r.Title), Label: r.Label,
-			Process: rexProcess(r), Folder: Tilde(r.Cwd), IsSelf: me != "" && native == me,
+			Process: rexAgent(r, below), Folder: Tilde(r.Cwd), IsSelf: me != "" && native == me,
 			Rows: r.Rows, Width: r.Cols, Height: r.Rows, Tab: tabs[r.Window],
 		})
 	}

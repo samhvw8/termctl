@@ -236,6 +236,23 @@ func TestRexBinFromRexBinDir(t *testing.T) {
 	}
 }
 
+func TestRexBinFromAppBundle(t *testing.T) {
+	apps := t.TempDir()
+	old := rexAppDirs
+	rexAppDirs = func(string) []string { return []string{apps} }
+	t.Cleanup(func() { rexAppDirs = old })
+	t.Setenv("PATH", t.TempDir())
+	cli := filepath.Join(apps, "Rex Beta.app", "Contents", "Helpers", "Rex Server.rex", "Contents", "MacOS", "rex")
+	if got := rexBin(rexEnv("HOME", t.TempDir())); got != "" {
+		t.Fatalf("no bundle: got %q", got)
+	}
+	os.MkdirAll(filepath.Dir(cli), 0o755)
+	os.WriteFile(cli, []byte("#!/bin/sh\n"), 0o755)
+	if got := rexBin(rexEnv("HOME", t.TempDir())); got != cli {
+		t.Fatalf("got %q, want %q", got, cli)
+	}
+}
+
 func TestRexSendAndKeys(t *testing.T) {
 	s := &rexStub{}
 	b := newRexStub(s)

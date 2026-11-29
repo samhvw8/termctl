@@ -294,7 +294,10 @@ type hcTerminal struct {
 }
 
 // hcProcess names the program on a terminal. The foreground name is what the OS calls it, and a
-// program run by an interpreter shows as node or bun, so argv is checked for a known agent too.
+// program run by an interpreter shows as node or bun, so argv is checked for a known agent too. A
+// wrapper that runs the agent after "--" (ccp run --profile-rule -- …/claude, 2026-11-28: Claude Code
+// started through ccp showed as ccp, so harness-ops used the generic profile) names it right after
+// the first "--".
 func hcProcess(fg *hcForeground, agent string) string {
 	if fg == nil {
 		return agent
@@ -308,6 +311,16 @@ func hcProcess(fg *hcForeground, agent string) string {
 		}
 		if base := filepath.Base(arg); hasMain(base) {
 			return base
+		}
+	}
+	for i, arg := range fg.Argv {
+		if arg == "--" {
+			if i+1 < len(fg.Argv) {
+				if base := filepath.Base(fg.Argv[i+1]); hasMain(base) {
+					return base
+				}
+			}
+			break
 		}
 	}
 	return fg.Name

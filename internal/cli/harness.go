@@ -692,7 +692,7 @@ func (a *App) harness(argv []string) error {
 		}
 		pane, err := tasks.Spawn(p.pos[0], where, cwdOr(p.vals["--cwd"]), harness.SpawnOpts{Prompt: p.vals["--prompt"], PromptFile: p.vals["--prompt-file"], Label: p.vals["--label"], Command: p.vals["--command"], Timeout: timeout, Trust: trust})
 		if err != nil {
-			return err
+			return trustHint(err, trust, p.pos[0], cwdOr(p.vals["--cwd"]))
 		}
 		fmt.Fprintln(a.Out, pane.ID)
 		if strings.TrimSpace(p.vals["--prompt"]) != "" || p.vals["--prompt-file"] != "" {
@@ -812,6 +812,20 @@ func trustRoots(accept bool) (*harness.TrustRoots, error) {
 		return nil, term.Errf(term.CodeGuard, "--accept-trust needs trust roots: the user writes the folders whose trust prompt may be answered, one absolute pattern per line (* matches within one folder name), to %s", file)
 	}
 	return t, nil
+}
+
+// trustHint names the next step when a start without --accept-trust stopped on a folder-trust prompt.
+// It reads the roots file only to word the error; nothing is answered.
+func trustHint(err error, used *harness.TrustRoots, harnessName, cwd string) error {
+	if err == nil || used != nil {
+		return err
+	}
+	file := trustRootsFile()
+	roots, lerr := harness.LoadTrustRoots(file, harness.ExpandHome("~"))
+	if lerr != nil {
+		return err
+	}
+	return harness.TrustHint(err, harnessName, cwd, roots, file)
 }
 
 func cwdOr(cwd string) string {
@@ -1181,7 +1195,7 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 			Cwd: cwdOr(p.vals["--cwd"]), Where: p.vals["--where"], Reuse: p.vals["--reuse"], Command: p.vals["--command"], MaxTasks: maxTasks, Timeout: timeout,
 			Defer: p.bools["--defer"], SubDepth: subDepth, TreeMax: treeMax, Trust: trust})
 		if err != nil {
-			return err
+			return trustHint(err, trust, p.pos[0], cwdOr(p.vals["--cwd"]))
 		}
 		fmt.Fprintln(a.Out, t.ID)
 		a.ensureWatcher(o, tasks)
