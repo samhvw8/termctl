@@ -565,7 +565,6 @@ func (o *Ops) writeFile(kind, body string, to *term.Pane) (string, error) {
 	return o.Journal.WriteFile(o.entry("", nil).Project, kind, me+"-to-"+term.Cut(to.Address(), 8), body)
 }
 
-
 // AssertCleared: leftover text means /clear never ran; typing now would rebuild the joined line.
 func (o *Ops) AssertCleared(p *term.Pane, prof *Profile) error {
 	left, err := o.draft(p, prof)

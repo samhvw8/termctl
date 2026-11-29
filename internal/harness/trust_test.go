@@ -197,6 +197,40 @@ func TestNoTrustRootsLeaveThePromptToTheUser(t *testing.T) {
 	if !strings.Contains(err.Error(), "trust this folder") || len(keysOn(r, pane.ID)) != 0 {
 		t.Fatal(err, keysOn(r, pane.ID))
 	}
+	// TrustHint finds a trust prompt by this error's code and text: the start's real error must still
+	// get the hint (council review F10 guards the string coupling).
+	roots, perr := ParseTrustRoots("f", "~/workspace\n", "/u")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if hinted := TrustHint(err, "claude", "/u/workspace/apps/a", roots, "f"); !strings.Contains(hinted.Error(), "--accept-trust") {
+		t.Fatalf("the start's own trust error got no hint: %v", hinted)
+	}
+}
+
+// A relative --cwd is read from the process's folder before it is matched against the roots
+// (council review F10: it was never under a root).
+func TestTrustRootsAllowARelativeFolder(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(base, "work", "apps", "a"), 0o755)
+	roots, err := ParseTrustRoots("f", base+"/work\n", "/nonexistent-home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(base)
+	if got := roots.Allows("work/apps/a"); got != base+"/work" {
+		t.Fatalf("relative folder under the root: %q", got)
+	}
+	if got := roots.Allows("."); got != "" {
+		t.Fatalf("the folder above the root: %q", got)
+	}
+	stuck := term.Errf(term.CodeTimeout, "X waits on a prompt at startup (trust this folder) and cannot get idle by itself.")
+	if h := TrustHint(stuck, "claude", "work/apps/a", roots, "f"); !strings.Contains(h.Error(), "under your trust root") {
+		t.Fatalf("hint for a relative --cwd: %v", h)
+	}
 }
 
 func TestTrustHintNamesTheNextStep(t *testing.T) {

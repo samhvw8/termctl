@@ -45,7 +45,7 @@ func TestPaneTheStreamDoesNotCoverIsPolled(t *testing.T) {
 	if got := w.statuses(ws); got[remote.ID].State != "working" {
 		t.Fatalf("round 1: %+v", got)
 	}
-	delete(f.Statuses, remote.ID) // the remote program went idle; no stream event says so
+	delete(f.Statuses, remote.ID)                               // the remote program went idle; no stream event says so
 	f.Statuses[local.ID] = term.ProgramStatus{State: "blocked"} // the local one: only the stream says
 	got := w.statuses(ws)
 	if _, ok := got[remote.ID]; ok {
