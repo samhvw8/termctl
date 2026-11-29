@@ -114,14 +114,8 @@ func trim(lines []string) []string {
 // RuneWidth is the cells a rune takes on a terminal: term.RuneWidth, the one width rule.
 func RuneWidth(r rune) int { return term.RuneWidth(r) }
 
-// Width is the cells a line takes.
-func Width(s string) int {
-	n := 0
-	for _, r := range s {
-		n += RuneWidth(r)
-	}
-	return n
-}
+// Width is the cells a line takes: term.StringWidth (a flag's two regional indicators take 2).
+func Width(s string) int { return term.StringWidth(s) }
 
 var (
 	fontOnce sync.Once
@@ -231,8 +225,9 @@ func Render(lines []string, px int) ([]byte, Layout, error) {
 	for row, ln := range shown {
 		y := pad + row*ch
 		col, last := 0, 0
+		var wd term.Widths
 		for _, r := range ln {
-			w := RuneWidth(r)
+			w := wd.Next(r)
 			at := col
 			if w == 0 {
 				at = last // a combining mark sits on the cell before it

@@ -589,6 +589,7 @@ func iterm2StyledLine(lc *api.LineContents, width int) StyledLine {
 	var out StyledLine
 	ri, ci := 0, 0
 	prevWide := false
+	var wd Widths // a flag's second regional indicator, or a skin tone, adds no cell
 	for _, cpc := range cpcs {
 		reps := min(max(int(cpc.GetRepeats()), 1), limit-ci)
 		ncp := int(cpc.GetNumCodePoints())
@@ -608,7 +609,7 @@ func iterm2StyledLine(lc *api.LineContents, width int) StyledLine {
 			for k := 0; k < ncp && ri < len(runes); k++ {
 				r := runes[ri]
 				ri++
-				if k == 0 && RuneWidth(r) == 2 {
+				if w := wd.Next(r); k == 0 && w == 2 {
 					prevWide = true
 				}
 				out = append(out, makeCell(r, s))

@@ -216,3 +216,22 @@ func TestITerm2AlternateColors(t *testing.T) {
 		}
 	}
 }
+
+// A flag in an iTerm2 line is one 2-cell cell holding two regional indicators and a trailing half: it
+// maps to 2 cells, not 3 (council review O9). A skin-tone emoji likewise.
+func TestITerm2FlagAndSkinToneTakeTwoCells(t *testing.T) {
+	cpc := func(n, reps int32) *api.CodePointsPerCell {
+		return &api.CodePointsPerCell{NumCodePoints: proto.Int32(n), Repeats: proto.Int32(reps)}
+	}
+	lc := &api.LineContents{Text: proto.String("🇻🇳👍🏽a"),
+		CodePointsPerCell: []*api.CodePointsPerCell{cpc(2, 1), cpc(0, 1), cpc(2, 1), cpc(0, 1), cpc(1, 1)}}
+	got := iterm2StyledLine(lc, 5)
+	var wd Widths
+	n := 0
+	for _, c := range got {
+		n += wd.Next(c.Rune)
+	}
+	if n != 5 || got[len(got)-1].Rune != 'a' {
+		t.Fatalf("%d cells, want 5: %+v", n, got)
+	}
+}

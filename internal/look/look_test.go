@@ -261,3 +261,20 @@ func TestDefaultSwappedColors(t *testing.T) {
 		t.Fatalf("bg swapped: bg %v", bg)
 	}
 }
+
+// The renderer measures runs as terminals draw them (council review O9): a skin-tone emoji and a flag
+// take 2 cells, in plain and styled lines.
+func TestSkinToneAndFlagTakeTwoCells(t *testing.T) {
+	for _, s := range []string{"👍🏽 ok", "🇻🇳 vn"} {
+		if w := Width(s); w != 5 {
+			t.Errorf("%q: width %d, want 5", s, w)
+		}
+		var ln term.StyledLine
+		for _, r := range s {
+			ln = append(ln, term.Cell{Rune: r})
+		}
+		if w := styledLineWidth(ln); w != 5 {
+			t.Errorf("%q styled: width %d, want 5", s, w)
+		}
+	}
+}

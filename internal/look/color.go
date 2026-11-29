@@ -167,8 +167,9 @@ func trimStyled(lines []term.StyledLine) []term.StyledLine {
 
 func styledLineWidth(ln term.StyledLine) int {
 	n := 0
+	var wd term.Widths
 	for _, c := range ln {
-		n += RuneWidth(c.Rune)
+		n += wd.Next(c.Rune)
 	}
 	return n
 }
@@ -235,8 +236,9 @@ func RenderStyled(lines []term.StyledLine, px int) ([]byte, Layout, error) {
 	for row, ln := range shown {
 		y := pad + row*ch
 		col, last := 0, 0
+		var wd term.Widths
 		for _, c := range ln {
-			w := RuneWidth(c.Rune)
+			w := wd.Next(c.Rune)
 			at := col
 			if w == 0 {
 				at = last
