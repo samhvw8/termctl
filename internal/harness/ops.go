@@ -565,11 +565,6 @@ func (o *Ops) writeFile(kind, body string, to *term.Pane) (string, error) {
 	return o.Journal.WriteFile(o.entry("", nil).Project, kind, me+"-to-"+term.Cut(to.Address(), 8), body)
 }
 
-// WriteScreenImage puts a rendered screen of p (a PNG) into the sender's project folder of the
-// journal, as <unix>-screen-<pane>.png, and returns its path.
-func (o *Ops) WriteScreenImage(p *term.Pane, png []byte) (string, error) {
-	return o.Journal.WriteData(o.entry("", nil).Project, "screen", term.Cut(p.Address(), 8), ".png", png)
-}
 
 // AssertCleared: leftover text means /clear never ran; typing now would rebuild the joined line.
 func (o *Ops) AssertCleared(p *term.Pane, prof *Profile) error {

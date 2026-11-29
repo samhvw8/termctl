@@ -27,7 +27,8 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               of one non-space character as c×N (lossy: for a look, never parse it)
   read TARGET --image [--gray] [--px N] [-n LINES]
                                               render the same lines as a PNG (Go Mono, N px from 10 to 200, default 10) in the
-                                              journal's project folder, and print its path. Color on tmux, iTerm2 and Rex;
+                                              screen cache (~/.cache/termctl/screens, newest 50 kept), and print its
+                                              path. -n is capped at the lines that fit. Color on tmux, iTerm2 and Rex;
                                               grayscale on hc or with --gray. About 2-3x fewer tokens than the text for a
                                               look; text stays exact. A side over 1568 px keeps the left columns and the
                                               bottom lines, and a top line says what was cut

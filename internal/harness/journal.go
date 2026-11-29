@@ -129,21 +129,10 @@ func (j *Journal) WriteFile(project, kind, who, body string) (string, error) {
 		return "", term.BackendErr("journal: %v", err)
 	}
 	content := []byte(Header(project, t) + "\n\n" + strings.TrimRight(body, " \n\t") + "\n")
-	return j.writeNew(dir, t, kind, who, ".md", content)
+	return j.writeNew(dir, t, kind, who, ".md", content, 0o644)
 }
 
-// WriteData writes data as is under projects/<slug>/<unix>-<kind>-<who><ext> (an image has no
-// header line), with WriteFile's rules for the name.
-func (j *Journal) WriteData(project, kind, who, ext string, data []byte) (string, error) {
-	t := j.now()
-	dir := filepath.Join(j.Root, projectsDir, ProjectSlug(project))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", term.BackendErr("journal: %v", err)
-	}
-	return j.writeNew(dir, t, kind, who, ext, data)
-}
-
-func (j *Journal) writeNew(dir string, t time.Time, kind, who, ext string, content []byte) (string, error) {
+func (j *Journal) writeNew(dir string, t time.Time, kind, who, ext string, content []byte, perm os.FileMode) (string, error) {
 	base := fmt.Sprintf("%d-%s", t.Unix(), kind)
 	if who = unsafeName.ReplaceAllString(who, "_"); who != "" {
 		base += "-" + who
@@ -154,7 +143,7 @@ func (j *Journal) writeNew(dir string, t time.Time, kind, who, ext string, conte
 			name = fmt.Sprintf("%s-%d%s", base, n, ext)
 		}
 		path := filepath.Join(dir, name)
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}

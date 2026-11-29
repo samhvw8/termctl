@@ -158,7 +158,7 @@ func TestReadImageAndSqueeze(t *testing.T) {
 	e := newEnv(t)
 	code, out, stderr := e.run("read", "target", "--image", "-n", "5")
 	path := strings.TrimSpace(out)
-	if code != 0 || strings.Contains(path, "\n") || !regexp.MustCompile(`/projects/[^/]+/\d+-screen-fake_1\.png$`).MatchString(path) ||
+	if code != 0 || strings.Contains(path, "\n") || !regexp.MustCompile(`/screens/\d+-screen-fake_1\.png$`).MatchString(path) ||
 		!strings.HasPrefix(path, os.Getenv("TERMCTL_STATE_DIR")) {
 		t.Fatalf("read --image: %d %q %s", code, out, stderr)
 	}
