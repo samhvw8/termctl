@@ -555,9 +555,9 @@ func iterm2StyledLine(lc *api.LineContents, width int) StyledLine {
 			if fg.FgRgb != nil {
 				c.FG = RGBColor(uint8(fg.FgRgb.GetRed()), uint8(fg.FgRgb.GetGreen()), uint8(fg.FgRgb.GetBlue()))
 			}
-		case *api.CellStyle_FgAlternate:
+		case *api.CellStyle_FgAlternate: // DEFAULT is the default foreground: the zero Color
 			if fg.FgAlternate == api.AlternateColor_REVERSED_DEFAULT {
-				c.Inverse = true
+				c.FG = Color{Kind: ColorDefaultSwapped} // the default background color, not an inverse
 			}
 		}
 		switch bg := s.BgColor.(type) {
@@ -568,6 +568,10 @@ func iterm2StyledLine(lc *api.LineContents, width int) StyledLine {
 		case *api.CellStyle_BgRgb:
 			if bg.BgRgb != nil {
 				c.BG = RGBColor(uint8(bg.BgRgb.GetRed()), uint8(bg.BgRgb.GetGreen()), uint8(bg.BgRgb.GetBlue()))
+			}
+		case *api.CellStyle_BgAlternate: // DEFAULT is the default background: the zero Color
+			if bg.BgAlternate == api.AlternateColor_REVERSED_DEFAULT {
+				c.BG = Color{Kind: ColorDefaultSwapped} // the default foreground color
 			}
 		}
 		return c

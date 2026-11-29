@@ -13,6 +13,9 @@ const (
 	ColorDefault ColorKind = iota
 	ColorIndex             // xterm 256-color palette index (0..255)
 	ColorRGB               // 24-bit truecolor RGB
+	// ColorDefaultSwapped is the other role's default color: as FG the default background, as BG the
+	// default foreground (iTerm2's REVERSED_DEFAULT alternate color).
+	ColorDefaultSwapped
 )
 
 // Color is a terminal cell's foreground or background color.

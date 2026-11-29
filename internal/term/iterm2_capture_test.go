@@ -140,14 +140,14 @@ func TestITerm2CaptureStyledMapsCellStyle(t *testing.T) {
 	if !got[0][8].Inverse {
 		t.Errorf("INV cell: %+v", got[0][8])
 	}
-	// Line 2: '日' (fg index 2), uninitialized space (bg RGB red), 'Z' (reversed default -> Inverse).
+	// Line 2: '日' (fg index 2), uninitialized space (bg RGB red), 'Z' (fg reversed default: the default background color).
 	if len(got[1]) != 3 || got[1][0].Rune != '日' || got[1][0].FG != IndexColor(2) {
 		t.Errorf("line 1 cell 0: %+v", got[1])
 	}
 	if got[1][1].Rune != ' ' || got[1][1].BG != RGBColor(255, 0, 0) {
 		t.Errorf("line 1 cell 1: %+v", got[1][1])
 	}
-	if got[1][2].Rune != 'Z' || !got[1][2].Inverse {
+	if got[1][2].Rune != 'Z' || got[1][2].Inverse || got[1][2].FG.Kind != ColorDefaultSwapped {
 		t.Errorf("line 1 cell 2: %+v", got[1][2])
 	}
 }
@@ -173,5 +173,46 @@ func TestITerm2StyledLineClampsRepeats(t *testing.T) {
 	long := &api.LineContents{Text: proto.String("abcdef"), Style: []*api.CellStyle{{Repeats: proto.Uint32(huge)}}}
 	if got := iterm2StyledLine(long, 3); got.Plain() != "abcdef" {
 		t.Fatalf("text longer than the width is kept: %q", got.Plain())
+	}
+}
+
+// iTerm2's alternate colors are what they say (council review O5): fg REVERSED_DEFAULT is the default
+// background color and keeps an explicit background, bg REVERSED_DEFAULT is the default foreground
+// color, and DEFAULT is the default in either role. None of them is an inverse.
+func TestITerm2AlternateColors(t *testing.T) {
+	alt := func(fg, bg *api.AlternateColor, bgIndex uint32) *api.CellStyle {
+		s := &api.CellStyle{Repeats: proto.Uint32(1)}
+		if fg != nil {
+			s.FgColor = &api.CellStyle_FgAlternate{FgAlternate: *fg}
+		}
+		if bg != nil {
+			s.BgColor = &api.CellStyle_BgAlternate{BgAlternate: *bg}
+		} else if bgIndex > 0 {
+			s.BgColor = &api.CellStyle_BgStandard{BgStandard: bgIndex}
+		}
+		return s
+	}
+	rev, def := api.AlternateColor_REVERSED_DEFAULT, api.AlternateColor_DEFAULT
+	swapped := Color{Kind: ColorDefaultSwapped}
+	lc := &api.LineContents{Text: proto.String("abcd"), Style: []*api.CellStyle{
+		alt(&rev, nil, 4),  // a: fg = default background, bg index 4 kept
+		alt(nil, &rev, 0),  // b: bg = default foreground
+		alt(&rev, &rev, 0), // c: both swapped
+		alt(&def, &def, 0), // d: both default
+	}}
+	got := iterm2StyledLine(lc, 4)
+	want := []Cell{
+		{Rune: 'a', FG: swapped, BG: IndexColor(4)},
+		{Rune: 'b', BG: swapped},
+		{Rune: 'c', FG: swapped, BG: swapped},
+		{Rune: 'd'},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("cell %d: got %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }

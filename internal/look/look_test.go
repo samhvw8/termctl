@@ -244,3 +244,20 @@ func TestEmojiTakeTwoCells(t *testing.T) {
 		}
 	}
 }
+
+// term.ColorDefaultSwapped is the other role's default color (council review O5): as foreground the
+// default background, as background the default foreground. Both swapped draw as an inverse, and an
+// explicit background stays.
+func TestDefaultSwappedColors(t *testing.T) {
+	sw := term.Color{Kind: term.ColorDefaultSwapped}
+	if fg, bg := resolveCellColors(term.Cell{Rune: 'x', FG: sw, BG: sw}); fg != defaultBG || bg != defaultFG {
+		t.Fatalf("both swapped: fg %v bg %v", fg, bg)
+	}
+	blue := term.IndexColor(4)
+	if fg, bg := resolveCellColors(term.Cell{Rune: 'x', FG: sw, BG: blue}); fg != defaultBG || bg != xtermPalette[4] {
+		t.Fatalf("fg swapped on blue: fg %v bg %v", fg, bg)
+	}
+	if _, bg := resolveCellColors(term.Cell{Rune: 'x', BG: sw}); bg != defaultFG {
+		t.Fatalf("bg swapped: bg %v", bg)
+	}
+}

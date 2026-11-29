@@ -112,9 +112,18 @@ func contrastRatio(a, b color.RGBA) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
+// resolveRole is a cell's color in one role: own is that role's default, other the other role's,
+// which term.ColorDefaultSwapped asks for.
+func resolveRole(c term.Color, own, other color.RGBA) color.RGBA {
+	if c.Kind == term.ColorDefaultSwapped {
+		return other
+	}
+	return resolveColor(c, own)
+}
+
 func resolveCellColors(c term.Cell) (fg, bg color.RGBA) {
-	fg = resolveColor(c.FG, defaultFG)
-	bg = resolveColor(c.BG, defaultBG)
+	fg = resolveRole(c.FG, defaultFG, defaultBG)
+	bg = resolveRole(c.BG, defaultBG, defaultFG)
 	if c.Inverse {
 		fg, bg = bg, fg
 	}
