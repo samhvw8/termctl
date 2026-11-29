@@ -75,3 +75,32 @@ func TestStreamReportDuringTheSeedWins(t *testing.T) {
 		t.Fatalf("the stale seed went into the round: %+v", got)
 	}
 }
+
+// The watcher drops what a stream keeps of panes it no longer watches (council review O4): the cache and
+// the seeded set held every pane that ever reported.
+func TestStreamForgetsPanesNoLongerWatched(t *testing.T) {
+	a := termtest.MakePane(1, "", "a", "/w", "claude")
+	c := termtest.MakePane(2, "", "c", "/w", "claude")
+	f := termtest.New([]*term.Pane{a, c}, nil)
+	b := &coverFake{Fake: f, Stream: &termtest.Stream{}}
+	w := openStream(t, b)
+	b.Push(a.ID, term.ProgramStatus{State: "working"})
+	b.Push(c.ID, term.ProgramStatus{State: "working"})
+	b.Push("fake:gone", term.ProgramStatus{State: "idle"}) // a pane nobody watches
+	conn := w.streams[streamKey(b)].conn
+	size := func() (int, int) { conn.mu.Lock(); defer conn.mu.Unlock(); return len(conn.cache), len(conn.known) }
+	if n, k := size(); n != 3 || k != 3 {
+		t.Fatalf("before: %d cached, %d known", n, k)
+	}
+	w.forgetUnwatched([]worker{{b: b, p: a}})
+	if n, k := size(); n != 1 || k != 1 {
+		t.Fatalf("one pane watched: %d cached, %d known", n, k)
+	}
+	if got := w.statuses([]worker{{b: b, p: a}}); got[a.ID].State != "working" {
+		t.Fatalf("the watched pane keeps its status: %+v", got)
+	}
+	w.forgetUnwatched(nil)
+	if n, k := size(); n != 0 || k != 0 {
+		t.Fatalf("none watched: %d cached, %d known", n, k)
+	}
+}

@@ -225,6 +225,7 @@ func groupByServer(ws []worker) []*group {
 // those that may open (the first time, or after their retry wait), and forgets the failures of one
 // that stayed up for streamSteady.
 func (w *watchState) tendStreams(ws []worker) {
+	w.forgetUnwatched(ws)
 	now := w.t.clock().Now()
 	for _, g := range groupByServer(ws) {
 		sr, ok := streamable(g.b)
@@ -270,6 +271,41 @@ func (w *watchState) tendStreams(ws []worker) {
 				continue
 			}
 			s.openedAt = now
+		}
+	}
+}
+
+// forgetUnwatched drops what each open stream keeps of panes this round does not watch (council
+// review O4), so its cache and seeded set do not grow with every pane that ever reported. A pane
+// watched again is seeded again.
+func (w *watchState) forgetUnwatched(ws []worker) {
+	keep := map[string]map[string]bool{}
+	for _, g := range groupByServer(ws) {
+		ids := map[string]bool{}
+		for _, p := range g.panes {
+			ids[p.ID] = true
+		}
+		keep[g.key] = ids
+	}
+	for key, s := range w.streams {
+		if s.conn != nil {
+			s.conn.keepOnly(keep[key])
+		}
+	}
+}
+
+// keepOnly drops the cache and seed entries of panes not in ids.
+func (c *streamConn) keepOnly(ids map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id := range c.cache {
+		if !ids[id] {
+			delete(c.cache, id)
+		}
+	}
+	for id := range c.known {
+		if !ids[id] {
+			delete(c.known, id)
 		}
 	}
 }

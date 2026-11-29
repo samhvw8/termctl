@@ -204,12 +204,28 @@ func (s *hcStatusStream) line(raw []byte) ([]StatusEvent, error) {
 			return []StatusEvent{ev}, nil
 		}
 		return nil, nil
+	case l.Method == "event" && (l.Params.Type == "finished" || l.Params.Type == "removed"):
+		if l.Params.Seq <= s.seq {
+			return nil, nil
+		}
+		s.seq = l.Params.Seq
+		return s.forget(l.Params.Terminal), nil
 	case l.Method == "event":
 		if l.Params.Seq > s.seq {
 			s.seq = l.Params.Seq
 		}
 	}
 	return nil, nil
+}
+
+// forget drops a terminal that finished or was removed, and gives a zero status when it had one.
+func (s *hcStatusStream) forget(addr string) []StatusEvent {
+	prev, seen := s.last[addr]
+	delete(s.last, addr)
+	if !seen || prev.State == "" {
+		return nil
+	}
+	return []StatusEvent{{PaneID: "hc:" + addr}}
 }
 
 // snapshot sets every local terminal it lists, and clears the ones given before that it no longer

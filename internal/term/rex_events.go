@@ -50,11 +50,13 @@ func (b *RexBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, erro
 		s := newRexStatusStream()
 		sc := bufio.NewScanner(out)
 		sc.Buffer(make([]byte, 0, 64<<10), 8<<20) // a line is one event; process_changed carries argv
+	read:
 		for sc.Scan() {
-			if ev, ok := s.line(sc.Bytes()); ok {
+			for _, ev := range s.line(sc.Bytes()) {
 				select {
 				case ch <- ev:
 				case <-ctx.Done():
+					break read
 				}
 			}
 		}
@@ -86,22 +88,25 @@ func (b *RexBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, erro
 
 // rexStatusStream keeps each block's status records as the stream reports them, so that a block's
 // status follows the same rule as ProgramStatuses (rexProgramStatus: newest wins, urgency breaks a
-// tie), and says when that status changes. It knows only records reported since the stream opened.
+// tie), and says when that status changes. It knows only records reported since the stream opened,
+// and forgets a block when Rex closes it or destroys its session.
 type rexStatusStream struct {
 	records map[string]map[string]rexStatusRecord // block ID -> record id -> record
 	last    map[string]ProgramStatus              // block ID -> the status last given
+	session map[string]string                     // block ID -> its session ID
 }
 
 func newRexStatusStream() *rexStatusStream {
-	return &rexStatusStream{records: map[string]map[string]rexStatusRecord{}, last: map[string]ProgramStatus{}}
+	return &rexStatusStream{records: map[string]map[string]rexStatusRecord{}, last: map[string]ProgramStatus{}, session: map[string]string{}}
 }
 
-// rexEvent is the part of a rex events --json line that program status uses. Other events (sessions,
-// clients, process_changed, other blocks' events) leave these fields empty or are skipped by name.
+// rexEvent is the part of a rex events --json line that program status uses. Other events (clients,
+// process_changed, other blocks' events) leave these fields empty or are skipped by name.
 type rexEvent struct {
 	Type    string `json:"type"`
 	Payload struct {
-		Event struct {
+		SessionID string `json:"session_id"`
+		Event     struct {
 			Type    string `json:"type"`
 			Payload struct {
 				BlockID string          `json:"block_id"`
@@ -113,15 +118,36 @@ type rexEvent struct {
 }
 
 // line reads one event line, and gives the block's status when it changed. Lines that are not JSON,
-// not a block's status event, or that leave the status as it was give nothing.
-func (s *rexStatusStream) line(raw []byte) (StatusEvent, bool) {
+// not a block's status or close event, or that leave the status as it was give nothing. A block that
+// closes (block_closed, also sent for each block of a session that is killed) or whose session is
+// destroyed (session_destroyed) is forgotten; one that had a status gives a zero status first.
+func (s *rexStatusStream) line(raw []byte) []StatusEvent {
 	var ev rexEvent
-	if json.Unmarshal(raw, &ev) != nil || ev.Type != "session_event" || ev.Payload.Event.Type != "block_event" {
-		return StatusEvent{}, false
+	if json.Unmarshal(raw, &ev) != nil {
+		return nil
+	}
+	if ev.Type == "session_destroyed" {
+		var out []StatusEvent
+		for block, sid := range s.session {
+			if sid == ev.Payload.SessionID {
+				out = append(out, s.forget(block)...)
+			}
+		}
+		return out
+	}
+	if ev.Type != "session_event" {
+		return nil
 	}
 	be := ev.Payload.Event.Payload
-	if be.BlockID == "" {
-		return StatusEvent{}, false
+	block := rexID(be.BlockID)
+	if block == "" {
+		return nil
+	}
+	if ev.Payload.Event.Type == "block_closed" {
+		return s.forget(block)
+	}
+	if ev.Payload.Event.Type != "block_event" {
+		return nil
 	}
 	switch be.Name {
 	case "program_status_changed":
@@ -130,33 +156,48 @@ func (s *rexStatusStream) line(raw []byte) (StatusEvent, bool) {
 			Record rexStatusRecord `json:"record"`
 		}
 		if json.Unmarshal(be.Payload, &p) != nil {
-			return StatusEvent{}, false
+			return nil
 		}
-		if s.records[be.BlockID] == nil {
-			s.records[be.BlockID] = map[string]rexStatusRecord{}
+		if s.records[block] == nil {
+			s.records[block] = map[string]rexStatusRecord{}
 		}
-		s.records[be.BlockID][p.ID] = p.Record
+		s.records[block][p.ID] = p.Record
 	case "program_status_removed": // an OSC 7501 state=clear: every id the block reported, or the ones named
 		var p struct {
 			IDs []string `json:"ids"`
 		}
 		if json.Unmarshal(be.Payload, &p) != nil {
-			return StatusEvent{}, false
+			return nil
 		}
 		for _, id := range p.IDs {
-			delete(s.records[be.BlockID], id)
+			delete(s.records[block], id)
 		}
 	default:
-		return StatusEvent{}, false
+		return nil
+	}
+	if ev.Payload.SessionID != "" {
+		s.session[block] = ev.Payload.SessionID
 	}
 	var recs []rexStatusRecord
-	for _, r := range s.records[be.BlockID] {
+	for _, r := range s.records[block] {
 		recs = append(recs, r)
 	}
 	st, _ := rexProgramStatus(recs)
-	if prev, seen := s.last[be.BlockID]; seen && prev == st {
-		return StatusEvent{}, false
+	if prev, seen := s.last[block]; seen && prev == st {
+		return nil
 	}
-	s.last[be.BlockID] = st
-	return StatusEvent{PaneID: "rex:" + rexID(be.BlockID), Status: st}, true
+	s.last[block] = st
+	return []StatusEvent{{PaneID: "rex:" + block, Status: st}}
+}
+
+// forget drops what is kept for a block, and gives a zero status when the block had one.
+func (s *rexStatusStream) forget(block string) []StatusEvent {
+	prev := s.last[block]
+	delete(s.records, block)
+	delete(s.last, block)
+	delete(s.session, block)
+	if prev.State == "" {
+		return nil
+	}
+	return []StatusEvent{{PaneID: "rex:" + block}}
 }

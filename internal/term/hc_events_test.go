@@ -29,6 +29,8 @@ const (
 	// the reply to events.subscribe on a private core's socket (hc 0.1.22, 2026-11-29), and a refusal
 	hcEvReply     = `{"id":1,"jsonrpc":"2.0","result":{"channel":null,"seq":0,"terminals":[{"address":"t1","state":"live","status":null}]}}`
 	hcEvRefused   = `{"id":1,"jsonrpc":"2.0","error":{"code":-32000,"data":{"kind":"machine_unknown"},"message":"machine_unknown"}}`
+	hcEvFinished  = `{"jsonrpc":"2.0","method":"event","params":{"data":{"exit_code":0,"finished_ms":1795916775488,"reason":"exited","signal":null},"seq":7,"terminal":"t1","type":"finished"}}`
+	hcEvRemovedT2 = `{"jsonrpc":"2.0","method":"event","params":{"data":{},"seq":8,"terminal":"t2","type":"removed"}}`
 	hcEvMissedIDs = `{"jsonrpc":"2.0","method":"missed","params":{"seq":60,"terminals":["t1","t2"]}}`
 )
 
@@ -227,5 +229,24 @@ func TestHcStreamClosesTheSocketWhenTheCallerEnds(t *testing.T) {
 	case <-gone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the core still holds the connection")
+	}
+}
+
+// A terminal that finishes or is removed is forgotten, with a zero status when it had one (council
+// review O4).
+func TestHcStatusStreamForgetsEndedTerminals(t *testing.T) {
+	s := newHcStatusStream()
+	s.line([]byte(hcEvSnapshot)) // t1 none, t2 blocked
+	s.line([]byte(hcEvWorking))  // t1 working, seq 3
+	evs, _ := s.line([]byte(hcEvFinished))
+	if len(evs) != 1 || evs[0] != (StatusEvent{PaneID: "hc:t1"}) {
+		t.Fatalf("finished: %+v", evs)
+	}
+	evs, _ = s.line([]byte(hcEvRemovedT2))
+	if len(evs) != 1 || evs[0] != (StatusEvent{PaneID: "hc:t2"}) {
+		t.Fatalf("removed: %+v", evs)
+	}
+	if len(s.last) != 0 {
+		t.Fatalf("kept %v", s.last)
 	}
 }
