@@ -1,9 +1,9 @@
 package term
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 )
 
@@ -23,67 +23,40 @@ func (b *RexBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, erro
 	if bin == "" {
 		return nil, BackendErr("rex CLI not found: install Rex, or set REX_BIN_DIR to the folder that holds it")
 	}
-	parent := ctx
-	ctx, cancel := context.WithCancel(parent)
-	cmd, err := guardedCommand(ctx, bin, "-S", addr, "--autostart=false", "events", "--all", "--json") // dies with this process
-	if err != nil {
-		cancel()
-		return nil, BackendErr("rex events: %v", err)
-	}
-	cmd.Env = rexCallEnv()
-	cmd.WaitDelay = cliWaitDelay
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		return nil, BackendErr("rex events: %v", err)
-	}
-	if err := cmd.Start(); err != nil {
-		cancel()
-		return nil, BackendErr("rex events: %v", err)
-	}
-	ch := make(chan StatusEvent, 64)
-	go func() {
-		defer close(ch)
-		defer cancel()
-		s := newRexStatusStream()
-		sc := bufio.NewScanner(out)
-		sc.Buffer(make([]byte, 0, 64<<10), 8<<20) // a line is one event; process_changed carries argv
-	read:
-		for sc.Scan() {
-			for _, ev := range s.line(sc.Bytes()) {
-				select {
-				case ch <- ev:
-				case <-ctx.Done():
-					break read
-				}
+	start := func(ctx context.Context) (io.Reader, func(error) error, error) {
+		cmd, err := guardedCommand(ctx, bin, "-S", addr, "--autostart=false", "events", "--all", "--json") // dies with this process
+		if err != nil {
+			return nil, nil, BackendErr("rex events: %v", err)
+		}
+		cmd.Env = rexCallEnv()
+		cmd.WaitDelay = cliWaitDelay
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, nil, BackendErr("rex events: %v", err)
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, nil, BackendErr("rex events: %v", err)
+		}
+		end := func(readErr error) error {
+			err := cmd.Wait()
+			msg := strings.TrimPrefix(strings.TrimSpace(stderr.String()), "Error: ")
+			switch {
+			case readErr != nil:
+				return BackendErr("rex events: %v", readErr)
+			case msg != "":
+				return BackendErr("rex events: %s", msg)
+			case err != nil:
+				return BackendErr("rex events: %v", err)
 			}
+			return BackendErr("rex events: the stream ended")
 		}
-		scanErr := sc.Err()
-		cancel() // a line too long, or a read error: stop the command, do not leave it writing to no one
-		err := cmd.Wait()
-		if parent.Err() != nil {
-			return // the caller ended the stream: no reason to give
-		}
-		msg := strings.TrimPrefix(strings.TrimSpace(stderr.String()), "Error: ")
-		var end error
-		switch {
-		case scanErr != nil:
-			end = BackendErr("rex events: %v", scanErr)
-		case msg != "":
-			end = BackendErr("rex events: %s", msg)
-		case err != nil:
-			end = BackendErr("rex events: %v", err)
-		default:
-			end = BackendErr("rex events: the stream ended")
-		}
-		select {
-		case ch <- StatusEvent{Err: end}:
-		case <-parent.Done():
-		}
-	}()
-	return ch, nil
+		return out, end, nil
+	}
+	s := newRexStatusStream()
+	// a line is one event; process_changed carries argv
+	return pumpStatus(ctx, 8<<20, start, func(l []byte) ([]StatusEvent, error) { return s.line(l), nil })
 }
 
 // rexStatusStream keeps each block's status records as the stream reports them, so that a block's

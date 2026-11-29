@@ -1,10 +1,10 @@
 package term
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -19,67 +19,35 @@ import (
 // 0.1.22: a printf of OSC 7501 reaches the stream in milliseconds (e2e TestHcStatusStream), where a
 // ProgramStatuses read costs an hc ls process.
 func (b *HcBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, error) {
-	conn, err := net.DialTimeout("unix", b.socket(), hcDialTimeout)
-	if err != nil {
-		return nil, BackendErr("hc events: herdr-core is not running; open Herdr first")
-	}
-	conn.SetWriteDeadline(time.Now().Add(CallTimeout))
-	if _, err := conn.Write([]byte(hcSubscribe + "\n")); err != nil {
-		conn.Close()
-		return nil, BackendErr("hc events: %v", err)
-	}
-	conn.SetWriteDeadline(time.Time{})
-	parent := ctx
-	ctx, cancel := context.WithCancel(parent)
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	ch := make(chan StatusEvent, 64)
-	go func() {
-		defer close(ch)
-		defer cancel()
-		defer stop()
-		s := newHcStatusStream()
-		sc := bufio.NewScanner(quietReader{conn, hcStreamQuiet})
-		sc.Buffer(make([]byte, 0, 64<<10), 32<<20) // a snapshot is one line with every terminal's record
-		var bad error
-	read:
-		for sc.Scan() {
-			evs, err := s.line(sc.Bytes())
-			if err != nil {
-				bad = err
-				break
+	start := func(ctx context.Context) (io.Reader, func(error) error, error) {
+		conn, err := net.DialTimeout("unix", b.socket(), hcDialTimeout)
+		if err != nil {
+			return nil, nil, BackendErr("hc events: herdr-core is not running; open Herdr first")
+		}
+		conn.SetWriteDeadline(time.Now().Add(CallTimeout))
+		if _, err := conn.Write([]byte(hcSubscribe + "\n")); err != nil {
+			conn.Close()
+			return nil, nil, BackendErr("hc events: %v", err)
+		}
+		conn.SetWriteDeadline(time.Time{})
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
+		end := func(readErr error) error {
+			stop()
+			conn.Close()
+			var ne net.Error
+			switch {
+			case errors.As(readErr, &ne) && ne.Timeout():
+				return BackendErr("hc events: nothing from the core for %v, not even a heartbeat", hcStreamQuiet)
+			case readErr != nil:
+				return BackendErr("hc events: %v", readErr)
 			}
-			for _, ev := range evs {
-				select {
-				case ch <- ev:
-				case <-ctx.Done():
-					break read
-				}
-			}
+			return BackendErr("hc events: the stream ended (the core stopped)")
 		}
-		scanErr := sc.Err()
-		cancel()
-		conn.Close()
-		if parent.Err() != nil {
-			return // the caller ended the stream: no reason to give
-		}
-		var end error
-		var ne net.Error
-		switch {
-		case bad != nil:
-			end = BackendErr("hc events: %v", bad)
-		case errors.As(scanErr, &ne) && ne.Timeout():
-			end = BackendErr("hc events: nothing from the core for %v, not even a heartbeat", hcStreamQuiet)
-		case scanErr != nil:
-			end = BackendErr("hc events: %v", scanErr)
-		default:
-			end = BackendErr("hc events: the stream ended (the core stopped)")
-		}
-		select {
-		case ch <- StatusEvent{Err: end}:
-		case <-parent.Done():
-		}
-	}()
-	return ch, nil
+		return quietReader{conn, hcStreamQuiet}, end, nil
+	}
+	s := newHcStatusStream()
+	// a snapshot is one line with every terminal's record
+	return pumpStatus(ctx, 32<<20, start, s.line)
 }
 
 // hcSubscribe asks for every terminal's events in plain mode: no hello first, so the reply carries no
