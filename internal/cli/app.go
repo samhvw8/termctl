@@ -52,11 +52,54 @@ func backendName(o *Options, target string) (string, error) {
 }
 
 func defaultBackend(o *Options, target string) (term.Backend, error) {
+	return pickBackend(o, target, func(name string) (term.Backend, error) { return term.Make(name, o.Socket, "") })
+}
+
+// pickBackend opens the backend a command works on. A bare target (no "name:" prefix, no iTerm2 UUID, no
+// --backend) is looked up on the terminal you run in, and also on the spawn backend when that is set and
+// differs: the workers a lead opened there by label must stay reachable by that label. Both lists go
+// through one Resolve, so a target that matches on both is refused like any target that is not unique.
+func pickBackend(o *Options, target string, open func(string) (term.Backend, error)) (term.Backend, error) {
 	name, err := backendName(o, target)
 	if err != nil {
 		return nil, err
 	}
-	return term.Make(name, o.Socket, "")
+	home, err := open(name)
+	if err != nil || o.Backend != "" || strings.TrimSpace(target) == "" || name != term.DetectEnv() {
+		return home, err // flag, prefix or UUID chose it; or no target to look up
+	}
+	spawn, _, err := configValue("spawn-backend")
+	if err != nil {
+		return nil, err
+	}
+	if spawn == "" || spawn == name {
+		return home, nil
+	}
+	other, err := open(spawn)
+	if err != nil || !other.Available() {
+		return home, nil // a spawn backend that is not running holds no pane to find
+	}
+	mine, err := home.ListPanes()
+	if err != nil {
+		return nil, err
+	}
+	theirs, err := other.ListPanes()
+	if err != nil {
+		return home, nil
+	}
+	hit, err := term.Resolve(append(append([]*term.Pane{}, mine...), theirs...), target)
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "no pane matches") {
+			return home, nil // the usual error, from the usual backend
+		}
+		return nil, err
+	}
+	for _, p := range theirs {
+		if p == hit {
+			return other, nil
+		}
+	}
+	return home, nil
 }
 
 // defaultSender is the caller's pane: on the selected backend when it is ours, else on the env's backend.

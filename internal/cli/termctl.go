@@ -32,6 +32,8 @@ Drive terminal panes through backends (iterm2, tmux, rex, hc, ghostty).
                                   L: even, rows, columns, tiled, main-left, main-top
   name LABEL                      label the current pane
   whoami                          print the current pane
+  config [get KEY | set KEY VALUE | unset KEY]   settings in ~/.config/termctl/config, shared with harness-ops
+                                  (spawn-backend: the backend spawn uses when no --backend is given)
 
 Exit codes: 0 ok, 1 backend error, 2 refused target or usage.
 `
@@ -111,6 +113,8 @@ func (a *App) termctl(argv []string) error {
 	case "--version":
 		fmt.Fprintln(a.Out, Version)
 		return nil
+	case "config":
+		return a.configCmd(rest)
 	case "ls":
 		p, err := parseArgs(rest, []string{"--json", "--all"}, nil, -1)
 		if err != nil {
@@ -146,6 +150,9 @@ func (a *App) termctl(argv []string) error {
 		where := p.vals["--where"]
 		if where == "" {
 			where = "auto"
+		}
+		if o, err = spawnOptions(o); err != nil {
+			return err
 		}
 		b, err := a.OpenBackend(o, "")
 		if err != nil {

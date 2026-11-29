@@ -101,6 +101,10 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               --tree: one line per scope/task under it: status, latest report/progress, open dialog
   note WHAT (TEXT... | --file F | stdin)      file a text (a job brief, a plan) in your project's journal folder; prints its path
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
+  config [get KEY | set KEY VALUE | unset KEY]   settings in ~/.config/termctl/config (TERMCTL_CONFIG moves it), shared with
+                                              termctl. spawn-backend: where spawn, task new and task review open a new pane
+                                              when no --backend is given (TERMCTL_SPAWN_BACKEND wins over the file); ls --mine
+                                              also lists it. Other commands route by their target as before
 
 --where auto (the default for spawn and task new): a new agent splits the largest pane in your tab, whatever
 its folder, up to 12 panes, and evens out the sizes; then a tab of an agent you started; then a new tab beside yours.
@@ -440,6 +444,8 @@ func (a *App) harness(argv []string) error {
 		return nil
 	case "task":
 		return a.task(rest, tail, dashed, o)
+	case "config":
+		return a.configCmd(rest)
 	case "attach":
 		return a.attachCmd(rest, o)
 	case "detach":
@@ -679,6 +685,9 @@ func (a *App) harness(argv []string) error {
 		if where == "" {
 			where = "auto"
 		}
+		if o, err = spawnOptions(o); err != nil {
+			return err
+		}
 		b, err := a.OpenBackend(o, "")
 		if err != nil {
 			return err
@@ -880,6 +889,16 @@ func (a *App) opsFor(o *Options, target string) (*harness.Ops, error) {
 
 func (a *App) ls(o *Options, all, asJSON, mine bool) error {
 	names := []string{""}
+	if mine && !all && o.Backend == "" { // the panes you started also live on the spawn backend
+		v, _, err := configValue("spawn-backend")
+		if err != nil {
+			return err
+		}
+		if v != "" && v != term.DetectEnv() {
+			names = append(names, v)
+		}
+	}
+	extra := len(names) > 1
 	if all {
 		names = nil
 		for _, n := range term.BackendNames {
@@ -901,7 +920,7 @@ func (a *App) ls(o *Options, all, asJSON, mine bool) error {
 		if err != nil {
 			return err
 		}
-		if all && !b.Available() {
+		if (all || extra && name != "") && !b.Available() {
 			continue
 		}
 		found, err := b.ListPanes()
@@ -1158,6 +1177,11 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 	}
 	if err := applyOptions(p, o); err != nil {
 		return err
+	}
+	if (cmd == "new" && p.vals["--reuse"] == "") || cmd == "review" { // a new pane opens
+		if o, err = spawnOptions(o); err != nil {
+			return err
+		}
 	}
 	b, err := a.OpenBackend(o, p.vals["--reuse"])
 	if err != nil {

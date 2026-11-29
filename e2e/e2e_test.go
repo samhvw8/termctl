@@ -46,6 +46,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("TERMCTL_STATE_DIR", state)
+	// and the user's own config (spawn-backend) must not move the tests' panes to another backend
+	os.Setenv("TERMCTL_CONFIG", filepath.Join(state, "config"))
+	os.Unsetenv("TERMCTL_SPAWN_BACKEND")
 	code := m.Run()
 	exec.Command("tmux", "-L", socket, "kill-server").Run()
 	os.RemoveAll(state)
