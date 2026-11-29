@@ -253,6 +253,43 @@ func TestRexBinFromAppBundle(t *testing.T) {
 	}
 }
 
+// The bundle search needs HOME for ~/Applications (never a relative glob), an executable CLI, and
+// prefers Rex.app over a beta beside it (council review F11).
+func TestRexBinBundleRules(t *testing.T) {
+	apps := t.TempDir()
+	var asked []string
+	old := rexAppDirs
+	rexAppDirs = func(home string) []string { asked = append(asked, old(home)...); return []string{apps} }
+	t.Cleanup(func() { rexAppDirs = old })
+	t.Setenv("PATH", t.TempDir())
+	cli := func(bundle string) string {
+		return filepath.Join(apps, bundle, "Contents", "Helpers", "Rex Server.rex", "Contents", "MacOS", "rex")
+	}
+	beta, rel := cli("Rex Beta.app"), cli("Rex.app")
+	os.MkdirAll(filepath.Dir(beta), 0o755)
+	os.WriteFile(beta, []byte("#!/bin/sh\n"), 0o644) // not executable
+	if got := rexBin(rexEnv("HOME", "")); got != "" {
+		t.Fatalf("a CLI without the exec bit: got %q", got)
+	}
+	for _, d := range asked {
+		if !filepath.IsAbs(d) {
+			t.Fatalf("searched a relative folder %q with no HOME", d)
+		}
+	}
+	os.Chmod(beta, 0o755)
+	if got := rexBin(rexEnv("HOME", "")); got != beta {
+		t.Fatalf("got %q, want %q", got, beta)
+	}
+	os.MkdirAll(filepath.Dir(rel), 0o755)
+	os.WriteFile(rel, []byte("#!/bin/sh\n"), 0o755)
+	if got := rexBin(rexEnv("HOME", "")); got != rel {
+		t.Fatalf("got %q, want Rex.app's %q", got, rel)
+	}
+	if got := rexBundleOrder(apps, []string{cli("Rex Nightly.app"), beta, rel}); got[0] != rel || got[1] != beta {
+		t.Fatalf("order %q", got)
+	}
+}
+
 func TestRexSendAndKeys(t *testing.T) {
 	s := &rexStub{}
 	b := newRexStub(s)

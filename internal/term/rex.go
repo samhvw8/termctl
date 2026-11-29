@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -84,14 +85,20 @@ func isSocket(path string) bool {
 // Application Support did not exist yet.
 const rexBundleCLI = "Rex*.app/Contents/Helpers/Rex Server*/Contents/MacOS/rex"
 
-// rexAppDirs are the folders searched for a Rex app bundle; a variable for tests.
-var rexAppDirs = func(home string) []string { return []string{"/Applications", filepath.Join(home, "Applications")} }
+// rexAppDirs are the folders searched for a Rex app bundle; a variable for tests. With no HOME only
+// /Applications: filepath.Join("", "Applications") is a relative glob in the current folder.
+var rexAppDirs = func(home string) []string {
+	if home == "" {
+		return []string{"/Applications"}
+	}
+	return []string{"/Applications", filepath.Join(home, "Applications")}
+}
 
 // rexBin finds the CLI: REX_BIN_DIR, which Rex sets in its terminals, then PATH, then the copy the app
 // keeps under Application Support, then the CLI inside an app bundle.
 func rexBin(getenv func(string) string) string {
 	if d := getenv("REX_BIN_DIR"); d != "" {
-		if p := filepath.Join(d, "rex"); isFile(p) {
+		if p := filepath.Join(d, "rex"); isExec(p) {
 			return p
 		}
 	}
@@ -99,14 +106,14 @@ func rexBin(getenv func(string) string) string {
 		return p
 	}
 	if home := getenv("HOME"); home != "" {
-		if p := filepath.Join(home, rexAppCLI); isFile(p) {
+		if p := filepath.Join(home, rexAppCLI); isExec(p) {
 			return p
 		}
 	}
 	for _, dir := range rexAppDirs(getenv("HOME")) {
 		matches, _ := filepath.Glob(filepath.Join(dir, rexBundleCLI))
-		for _, p := range matches {
-			if isFile(p) {
+		for _, p := range rexBundleOrder(dir, matches) {
+			if isExec(p) {
 				return p
 			}
 		}
@@ -114,9 +121,25 @@ func rexBin(getenv func(string) string) string {
 	return ""
 }
 
-func isFile(p string) bool {
+// rexBundleOrder puts the CLI of the bundle named exactly Rex.app first, then the others by name, so a
+// Mac with Rex.app and Rex Beta.app beside it uses the release.
+func rexBundleOrder(dir string, matches []string) []string {
+	out := append([]string(nil), matches...)
+	rel := filepath.Join(dir, "Rex.app") + string(filepath.Separator)
+	sort.SliceStable(out, func(i, j int) bool {
+		ri, rj := strings.HasPrefix(out[i], rel), strings.HasPrefix(out[j], rel)
+		if ri != rj {
+			return ri
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+// isExec: a regular file with an exec bit, which a CLI must be.
+func isExec(p string) bool {
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
+	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
 }
 
 func (b *RexBackend) Name() string { return "rex" }
