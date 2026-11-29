@@ -336,6 +336,12 @@ func TestHcProcessMapsAgents(t *testing.T) {
 		{nil, "sleep", "sleep"},
 		{&hcForeground{Name: "ccp", Argv: []string{"ccp", "run", "--profile-rule", "--", "/m/installs/claude/latest/claude", "--model", "haiku"}}, "ccp", "claude"},
 		{&hcForeground{Name: "ccp", Argv: []string{"ccp", "run", "--", "/x/node", "/y/server.js"}}, "ccp", "ccp"},
+		// argv[1] names the agent only under an interpreter (council review round 2)
+		{&hcForeground{Name: "vim", Argv: []string{"vim", "pi"}}, "zsh", "vim"},
+		{&hcForeground{Name: "cat", Argv: []string{"/bin/cat", "claude"}}, "zsh", "cat"},
+		{&hcForeground{Name: "bun", Argv: []string{"/x/bun", "/y/omp"}}, "zsh", "omp"},
+		{&hcForeground{Name: "node", Argv: []string{"/x/node", "/x/claude"}}, "zsh", "claude"},
+		{&hcForeground{Name: "python3.12", Argv: []string{"/x/python3.12", "/y/aider"}}, "zsh", "aider"},
 		// only a launcher runs what follows its "--" (council review F1)
 		{&hcForeground{Name: "git", Argv: []string{"git", "log", "--", "pi"}}, "zsh", "git"},
 		{&hcForeground{Name: "grep", Argv: []string{"grep", "-r", "--", "claude", "f"}}, "zsh", "grep"},

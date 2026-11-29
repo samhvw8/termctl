@@ -58,6 +58,23 @@ var MainProcesses = []string{"claude", "omp", "opencode", "codex", "gemini", "ag
 // itself), and npx and uv run it through node or python, which is not a MainProcesses name.
 var Launchers = []string{"ccp"}
 
+// Interpreters run an agent's script: "bun /y/omp", "node /x/claude". Only under one of these is
+// argv[1] the program (hc); "vim pi" and "cat claude" are vim and cat. A version suffix is ignored
+// (python3.12, node22).
+var Interpreters = []string{"node", "bun", "deno", "python", "python3"}
+
+func isInterpreter(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, n := range Interpreters {
+		if n == name || n == strings.TrimRight(name, "0123456789.") {
+			return true
+		}
+	}
+	return false
+}
+
 func isLauncher(name string) bool {
 	for _, n := range Launchers {
 		if n == name {

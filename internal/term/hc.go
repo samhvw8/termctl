@@ -305,11 +305,14 @@ func hcProcess(fg *hcForeground, agent string) string {
 	if hasMain(fg.Name) {
 		return fg.Name
 	}
-	for i, arg := range fg.Argv {
-		if i > 1 {
-			break
+	if len(fg.Argv) > 0 {
+		if base := filepath.Base(fg.Argv[0]); hasMain(base) {
+			return base
 		}
-		if base := filepath.Base(arg); hasMain(base) {
+	}
+	// argv[1] is the program only under an interpreter: "bun /y/omp" is omp, "vim pi" is vim
+	if len(fg.Argv) > 1 && (isInterpreter(fg.Name) || isInterpreter(filepath.Base(fg.Argv[0]))) {
+		if base := filepath.Base(fg.Argv[1]); hasMain(base) {
 			return base
 		}
 	}
