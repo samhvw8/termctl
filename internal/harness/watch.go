@@ -993,7 +993,8 @@ func (w *watchState) nap(s float64) bool { return w.wait(s, nil) != napWake }
 
 // wait sleeps s seconds, cut short by a wake or by a send on kick (nil: none). Only the real clock
 // can be cut short while it waits; with another clock a wake or kick already sent ends the wait
-// before it starts, and a kick is taken before a wake.
+// before it starts, the sleep runs in full otherwise, and a kick or wake sent during it is what
+// ended it. A kick is taken before a wake.
 func (w *watchState) wait(s float64, kick <-chan struct{}) napEnd {
 	select {
 	case <-kick:
@@ -1007,6 +1008,16 @@ func (w *watchState) wait(s float64, kick <-chan struct{}) napEnd {
 	}
 	if _, real := w.t.clock().(RealClock); !real || (w.wake == nil && kick == nil) {
 		w.t.clock().Sleep(s)
+		select {
+		case <-kick:
+			return napKick
+		default:
+		}
+		select {
+		case <-w.wake:
+			return napWake
+		default:
+		}
 		return napTime
 	}
 	timer := time.NewTimer(time.Duration(s * float64(time.Second)))
@@ -1058,7 +1069,7 @@ func (w *watchState) handle(d *Data, sigs []Signal) {
 }
 
 // between waits out the interval. Workers on a backend whose status read is free (term.FreeStatus) are
-// asked for their status every statusEvery; workers whose status a stream pushes (term.StatusStreamer)
+// asked for their status every statusEvery, on a deadline of its own that kicks do not move; workers whose status a stream pushes (term.StatusStreamer)
 // are looked at when it reports a blocked pane, at once, whatever statusEvery says. A worker that turned
 // blocked (or blocked with a new message) has its screen read at once: the status is a hint, the
 // screen decides.
@@ -1084,28 +1095,31 @@ func (w *watchState) between(interval, statusEvery float64) {
 	if len(pushed) > 0 {
 		kick = w.kick
 	}
-	step := interval
-	if poll {
-		step = statusEvery
-	}
 	end := clock.Now() + interval // a deadline: time spent reading and announcing between polls counts too
+	nextPoll := clock.Now() + statusEvery
 	for {
-		left := end - clock.Now()
+		now := clock.Now()
+		left := end - now
 		if left <= 0 {
 			return
 		}
-		switch w.wait(min(step, left), kick) {
+		step := left
+		if poll {
+			step = max(0, min(step, nextPoll-now))
+		}
+		switch w.wait(step, kick) {
 		case napWake:
 			return
 		case napKick:
+			// a stream that kicks often must not hold off the polls: they keep their own deadline
 			w.lookTurned(pushed, w.streamed(pushed))
-			continue
 		}
 		if clock.Now() >= end {
 			return
 		}
-		if poll {
+		if poll && clock.Now() >= nextPoll {
 			w.lookTurned(polled, programStatuses(polled, w.statusErr))
+			nextPoll = clock.Now() + statusEvery
 		}
 	}
 }

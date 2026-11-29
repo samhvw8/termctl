@@ -104,3 +104,40 @@ func TestStreamForgetsPanesNoLongerWatched(t *testing.T) {
 		t.Fatalf("none watched: %d cached, %d known", n, k)
 	}
 }
+
+// kickClock is a fake clock under a stream that kicks the watcher during every sleep, as a stream that
+// sends blocked events often does.
+type kickClock struct {
+	T    float64
+	kick chan struct{}
+}
+
+func (c *kickClock) Now() float64 { return c.T }
+func (c *kickClock) Sleep(s float64) {
+	c.T += s
+	select {
+	case c.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Polled workers (a free status read, iTerm2) keep their statusEvery polls while a stream kicks the
+// watcher all the time (council review O6: every kick restarted the wait, and the polls waited for the
+// round to end).
+func TestFrequentKicksDoNotHoldOffPolls(t *testing.T) {
+	pr := termtest.MakePane(1, "", "pushed", "/w", "claude")
+	fr := termtest.New([]*term.Pane{pr}, nil)
+	fr.BackendName, fr.CostlyStatus = "rex", true
+	b := &coverFake{Fake: fr, Stream: &termtest.Stream{}}
+	w := openStream(t, b)
+	pi := termtest.MakePane(2, "", "polled", "/w", "claude")
+	fi := termtest.New([]*term.Pane{pi}, nil)
+	fi.BackendName = "iterm"
+	w.t = &Tasks{Clock: &kickClock{kick: w.kick}}
+	w.seen = map[string]term.ProgramStatus{}
+	w.ws = []worker{{b: b, p: pr}, {b: fi, p: pi}}
+	w.between(10, 1)
+	if fi.StatusCalls < 9 {
+		t.Fatalf("%d polls in a 10 s wait with statusEvery 1 s, want 9", fi.StatusCalls)
+	}
+}
