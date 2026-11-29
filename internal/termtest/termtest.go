@@ -485,6 +485,15 @@ type Stream struct {
 	ch     chan term.StatusEvent
 	once   sync.Once
 	ack    chan struct{}
+	dmu    sync.Mutex      // guards done apart from mu, which Push holds while it waits
+	done   <-chan struct{} // the open stream's ctx.Done
+}
+
+// closed is the open stream's done channel (nil before the first open).
+func (s *Stream) closed() <-chan struct{} {
+	s.dmu.Lock()
+	defer s.dmu.Unlock()
+	return s.done
 }
 
 // StreamCovers makes the fake stream a term.StreamCoverage.
@@ -495,8 +504,14 @@ func (s *Stream) acks() chan struct{} {
 	return s.ack
 }
 
-// Handled is called by the reader once it has handled an event: Push and End wait for it.
-func (s *Stream) Handled(term.StatusEvent) { s.acks() <- struct{}{} }
+// Handled is called by the reader once it has handled an event: Push and End wait for it. After the
+// stream ended nobody waits, and it returns.
+func (s *Stream) Handled(term.StatusEvent) {
+	select {
+	case s.acks() <- struct{}{}:
+	case <-s.closed():
+	}
+}
 
 func (s *Stream) StreamStatus(ctx context.Context) (<-chan term.StatusEvent, error) {
 	s.mu.Lock()
@@ -507,6 +522,9 @@ func (s *Stream) StreamStatus(ctx context.Context) (<-chan term.StatusEvent, err
 	}
 	ch := make(chan term.StatusEvent)
 	s.ch = ch
+	s.dmu.Lock()
+	s.done = ctx.Done()
+	s.dmu.Unlock()
 	go func() {
 		<-ctx.Done()
 		s.mu.Lock()
@@ -519,12 +537,19 @@ func (s *Stream) StreamStatus(ctx context.Context) (<-chan term.StatusEvent, err
 	return ch, nil
 }
 
-// send gives ev to the reader and waits until the reader has handled it. A reader that never calls
-// Handled is a test that forgot to wire it: fail loudly rather than hang.
+// send gives ev to the reader and waits until the reader has handled it. When the stream's context
+// ends meanwhile, it gives up and returns: the stream is closing. A reader of an open stream that never
+// calls Handled is a test that forgot to wire it: fail loudly rather than hang.
 func (s *Stream) send(ev term.StatusEvent) {
-	s.ch <- ev
+	done := s.closed()
+	select {
+	case s.ch <- ev:
+	case <-done:
+		return
+	}
 	select {
 	case <-s.acks():
+	case <-done:
 	case <-time.After(10 * time.Second):
 		panic("termtest.Stream: the reader did not call Handled within 10s; wire Stream.Handled into the reader")
 	}

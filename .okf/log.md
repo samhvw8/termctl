@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-29
+* **Test** (round 2 of the review): `termtest.Stream.Push` held its lock while it waited for `Handled`, so on a stream whose context ended it blocked until its 10 s panic. `Push`, `End` and `Handled` now give up when the stream's context ends. Test: `TestPushAfterTheStreamEndedReturns`.
 * **Fix** (council review O8, round 2): a Rex stream whose `StdoutPipe` failed left the guard's stdin pipe open (`os/exec` closes pipes only when `Start` fails). `term.guarded.start` now closes the stdin and stdout pipes on either failure. Test: `TestGuardedStartFailureClosesItsPipes`.
 * **Test** (council review O3, round 2): the 15 s heartbeat on a plain `events.subscribe` was assumed. Measured on a private core (hc 0.1.22): heartbeats arrive at 15.0, 30.0 and 45.0 s, so the 60 s quiet limit stays. New e2e `TestHcSubscribeSendsHeartbeats` fails if a plain subscription gets no heartbeat within 25 s.
 * **Fix** (council review O9, round 2): ZWJ sequences were measured per rune (`👨‍👩‍👧` 6 cells, `🏳️‍🌈` 3; terminals draw 2). In `term.Widths` a rune right after U+200D now joins the emoji before it (0), and VS16 after a 1-cell rune adds 1, so `❤️` is 2 while `❤` alone stays 1 (the choice is written in `width.go`). The iTerm2 mapping counts a cell as wide from the width of all its runes. Tests: `TestStringWidth`, `TestITerm2FlagAndSkinToneTakeTwoCells`, `TestSkinToneAndFlagTakeTwoCells`.
