@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -80,12 +81,13 @@ func TestGuardedProgramDiesWithItsParent(t *testing.T) {
 // gives its exit status.
 func TestGuardedCommandEndsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd, err := guardedCommand(ctx, "/bin/sleep", "30")
+	g, err := guardedCommand(ctx, "/bin/sleep", "30")
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd := g.cmd
 	cmd.WaitDelay = time.Second
-	if err := cmd.Start(); err != nil {
+	if _, err := g.start(); err != nil {
 		t.Fatal(err)
 	}
 	prog := childOf(t, cmd.Process.Pid, "sleep")
@@ -97,11 +99,16 @@ func TestGuardedCommandEndsWithItsContext(t *testing.T) {
 	}
 	goneWithin(t, prog, 5*time.Second, "the program after its context ended")
 
-	cmd, err = guardedCommand(context.Background(), "/bin/sh", "-c", "echo hi; exit 4")
+	g, err = guardedCommand(context.Background(), "/bin/sh", "-c", "echo hi; exit 4")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := cmd.Output()
+	out, err := g.start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(out)
+	err = g.cmd.Wait()
 	var ee *exec.ExitError
 	if string(got) != "hi\n" || !errors.As(err, &ee) || ee.ExitCode() != 4 {
 		t.Fatalf("output %q, err %v", got, err)
@@ -114,13 +121,42 @@ func TestHelperGuardParent(t *testing.T) {
 	if os.Getenv("TERMCTL_HELPER_GUARD") != "1" {
 		t.Skip("helper process only")
 	}
-	cmd, err := guardedCommand(context.Background(), "/bin/sleep", "30")
+	g, err := guardedCommand(context.Background(), "/bin/sleep", "30")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	if _, err := g.start(); err != nil {
 		t.Fatal(err)
 	}
-	fmt.Printf("guard %d\n", cmd.Process.Pid)
+	fmt.Printf("guard %d\n", g.cmd.Process.Pid)
 	time.Sleep(30 * time.Second)
+}
+
+// A start that fails closes the guard's stdin pipe (round 2 of the review). A failed Start: os/exec
+// closes the pipes itself, and start closes them again. A failed StdoutPipe: os/exec closes nothing,
+// and the stdin pipe stayed open before start closed it.
+func TestGuardedStartFailureClosesItsPipes(t *testing.T) {
+	g, err := guardedCommand(context.Background(), "/bin/sleep", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.cmd.Stdout = io.Discard // StdoutPipe fails: "Stdout already set"
+	if _, err := g.start(); err == nil {
+		t.Fatal("start did not fail")
+	}
+	if _, err := g.stdin.Write([]byte("x")); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("a failed StdoutPipe left the stdin pipe open: write gave %v", err)
+	}
+
+	g, err = guardedCommand(context.Background(), "/bin/sleep", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.cmd.Path = "/nonexistent/sh" // Start fails
+	if _, err := g.start(); err == nil {
+		t.Fatal("start did not fail")
+	}
+	if _, err := g.stdin.Write([]byte("x")); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("a failed Start left the stdin pipe open: write gave %v", err)
+	}
 }

@@ -24,19 +24,17 @@ func (b *RexBackend) StreamStatus(ctx context.Context) (<-chan StatusEvent, erro
 		return nil, BackendErr("rex CLI not found: install Rex, or set REX_BIN_DIR to the folder that holds it")
 	}
 	start := func(ctx context.Context) (io.Reader, func(error) error, error) {
-		cmd, err := guardedCommand(ctx, bin, "-S", addr, "--autostart=false", "events", "--all", "--json") // dies with this process
+		g, err := guardedCommand(ctx, bin, "-S", addr, "--autostart=false", "events", "--all", "--json") // dies with this process
 		if err != nil {
 			return nil, nil, BackendErr("rex events: %v", err)
 		}
+		cmd := g.cmd
 		cmd.Env = rexCallEnv()
 		cmd.WaitDelay = cliWaitDelay
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
-		out, err := cmd.StdoutPipe()
+		out, err := g.start() // closes its pipes when it fails
 		if err != nil {
-			return nil, nil, BackendErr("rex events: %v", err)
-		}
-		if err := cmd.Start(); err != nil {
 			return nil, nil, BackendErr("rex events: %v", err)
 		}
 		end := func(readErr error) error {

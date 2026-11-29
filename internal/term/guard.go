@@ -2,6 +2,7 @@ package term
 
 import (
 	"context"
+	"io"
 	"os/exec"
 )
 
@@ -20,17 +21,39 @@ s=$?
 kill $w 2>/dev/null
 exit $s`
 
+// guarded is a command run under guardScript, with the write end of its stdin pipe.
+type guarded struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+}
+
 // guardedCommand is exec.CommandContext for a long-running program that must not outlive this
 // process (a status stream's "rex events"): it runs under /bin/sh with guardScript, its stdin a pipe
 // whose write end only this process holds. Ending ctx closes that pipe, which kills the program; the
-// shell is killed after WaitDelay if it is still there. Set the other fields (Env, Stdout, Stderr,
-// WaitDelay) on the result as for any command, but not Stdin or Cancel.
-func guardedCommand(ctx context.Context, name string, args ...string) (*exec.Cmd, error) {
+// shell is killed after WaitDelay if it is still there. Set the other fields (Env, Stderr, WaitDelay)
+// on g.cmd as for any command, but not Stdin, Stdout or Cancel, and start it with g.start.
+func guardedCommand(ctx context.Context, name string, args ...string) (*guarded, error) {
 	cmd := exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", guardScript, "sh", name}, args...)...)
 	w, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
 	cmd.Cancel = w.Close // the guard then kills the program, and the shell ends with it
-	return cmd, nil
+	return &guarded{cmd: cmd, stdin: w}, nil
+}
+
+// start starts the command and gives its stdout. When it cannot, it closes every pipe it opened, the
+// guard's stdin included, so a failed start leaves no descriptor behind.
+func (g *guarded) start() (io.ReadCloser, error) {
+	out, err := g.cmd.StdoutPipe()
+	if err != nil {
+		g.stdin.Close()
+		return nil, err
+	}
+	if err := g.cmd.Start(); err != nil {
+		g.stdin.Close()
+		out.Close()
+		return nil, err
+	}
+	return out, nil
 }
