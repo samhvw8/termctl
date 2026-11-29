@@ -726,3 +726,20 @@ func TestAcceptTrustNeedsTheUsersRootsFile(t *testing.T) {
 		t.Fatal(code, stderr)
 	}
 }
+
+// --cwd is made absolute at the source, so spawn, task new, the backend and the trust check all see
+// one folder (council review round 3).
+func TestCwdOrIsAbsolute(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	home, _ := os.UserHomeDir()
+	for in, want := range map[string]string{"": dir, ".": dir, "apps/a": filepath.Join(dir, "apps", "a"),
+		"/abs/x": "/abs/x", "~/w": filepath.Join(home, "w")} {
+		if got := cwdOr(in); got != want {
+			t.Errorf("cwdOr(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

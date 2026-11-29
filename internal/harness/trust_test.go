@@ -208,9 +208,9 @@ func TestNoTrustRootsLeaveThePromptToTheUser(t *testing.T) {
 	}
 }
 
-// A relative --cwd is read from the process's folder before it is matched against the roots
-// (council review F10: it was never under a root).
-func TestTrustRootsAllowARelativeFolder(t *testing.T) {
+// A relative folder is never under a root here: the command line makes --cwd absolute at the source
+// (cwdOr), so the trust check and the backend see one path (council review F10, round 3).
+func TestTrustRootsRefuseARelativeFolder(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -221,15 +221,11 @@ func TestTrustRootsAllowARelativeFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(base)
-	if got := roots.Allows("work/apps/a"); got != base+"/work" {
-		t.Fatalf("relative folder under the root: %q", got)
+	if got := roots.Allows("work/apps/a"); got != "" {
+		t.Fatalf("a relative folder: %q", got)
 	}
-	if got := roots.Allows("."); got != "" {
-		t.Fatalf("the folder above the root: %q", got)
-	}
-	stuck := term.Errf(term.CodeTimeout, "X waits on a prompt at startup (trust this folder) and cannot get idle by itself.")
-	if h := TrustHint(stuck, "claude", "work/apps/a", roots, "f"); !strings.Contains(h.Error(), "under your trust root") {
-		t.Fatalf("hint for a relative --cwd: %v", h)
+	if got := roots.Allows(base + "/work/apps/a"); got != base+"/work" {
+		t.Fatalf("the absolute folder: %q", got)
 	}
 }
 

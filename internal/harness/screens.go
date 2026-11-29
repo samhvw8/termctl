@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"testing"
 
 	"github.com/samhvw8/termctl/internal/term"
 )
@@ -19,28 +18,37 @@ var screenName = regexp.MustCompile(`^\d+-screen(-[^/]*)?\.png$`)
 // ScreenDir is where read --image writes: TERMCTL_SCREEN_DIR, else <TERMCTL_STATE_DIR>/screens when
 // that is set (a test or an experiment keeps its screens in its own throwaway folder), else
 // $XDG_CACHE_HOME/termctl/screens, else ~/.cache/termctl/screens. Screens are a cache: never the
-// live state folder (council review F5). A test binary never gets the user's cache.
-func ScreenDir() string {
-	if d := os.Getenv("TERMCTL_SCREEN_DIR"); d != "" {
-		return d
+// live state folder (council review F5). A folder that is not absolute (no home folder, a relative
+// variable) is an error: it would put screens in the current folder.
+func ScreenDir() (string, error) {
+	dir, from := "", ""
+	switch {
+	case os.Getenv("TERMCTL_SCREEN_DIR") != "":
+		dir, from = os.Getenv("TERMCTL_SCREEN_DIR"), "TERMCTL_SCREEN_DIR"
+	case os.Getenv("TERMCTL_STATE_DIR") != "":
+		dir, from = filepath.Join(os.Getenv("TERMCTL_STATE_DIR"), "screens"), "TERMCTL_STATE_DIR"
+	case os.Getenv("XDG_CACHE_HOME") != "":
+		dir, from = filepath.Join(os.Getenv("XDG_CACHE_HOME"), "termctl", "screens"), "XDG_CACHE_HOME"
+	default:
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", term.BackendErr("screen folder: no home folder (%v); set TERMCTL_SCREEN_DIR", err)
+		}
+		dir, from = filepath.Join(home, ".cache", "termctl", "screens"), "HOME"
 	}
-	if d := os.Getenv("TERMCTL_STATE_DIR"); d != "" {
-		return filepath.Join(d, "screens")
+	if !filepath.IsAbs(dir) {
+		return "", term.BackendErr("screen folder: %s gives %q, which is not absolute; set TERMCTL_SCREEN_DIR", from, dir)
 	}
-	if testing.Testing() {
-		panic("tests must set TERMCTL_SCREEN_DIR or TERMCTL_STATE_DIR: the default screen folder is the user's cache")
-	}
-	if d := os.Getenv("XDG_CACHE_HOME"); d != "" {
-		return filepath.Join(d, "termctl", "screens")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".cache", "termctl", "screens")
+	return dir, nil
 }
 
 // WriteScreenImage saves a rendered screen (read --image) as <unix>-screen-<pane>.png in ScreenDir,
 // mode 0600 in a 0700 folder (a screen can show secrets), and keeps only the newest ScreenKeep there.
 func (o *Ops) WriteScreenImage(p *term.Pane, png []byte) (string, error) {
-	dir := ScreenDir()
+	dir, err := ScreenDir()
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", term.BackendErr("screen folder: %v", err)
 	}

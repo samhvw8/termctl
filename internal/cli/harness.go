@@ -829,9 +829,16 @@ func trustHint(err error, used *harness.TrustRoots, harnessName, cwd string) err
 	return harness.TrustHint(err, harnessName, cwd, roots, file)
 }
 
+// cwdOr is --cwd made absolute (~ expanded, a relative folder read from this process's folder), or
+// this process's folder: spawn, task new, the backend and the trust check then see one path.
 func cwdOr(cwd string) string {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
+		return cwd
+	}
+	cwd = harness.ExpandHome(cwd)
+	if abs, err := filepath.Abs(cwd); err == nil {
+		cwd = abs
 	}
 	return cwd
 }

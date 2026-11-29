@@ -68,19 +68,14 @@ func LoadTrustRoots(file, home string) (*TrustRoots, error) {
 	return ParseTrustRoots(file, string(data), home)
 }
 
-// Allows returns the root a folder is in or under, or "". A relative folder (--cwd apps/a) is read
-// from this process's folder, as the harness started in it is; it was never under a root before
-// (council review F10). The folder is also read with its symlinks resolved, so /tmp and /private/tmp on
-// macOS name the same place.
+// Allows returns the root a folder is in or under, or "". A relative folder is under no root: the
+// command line makes --cwd absolute at the source (cwdOr). The folder is also read with its symlinks
+// resolved, so /tmp and /private/tmp on macOS name the same place.
 func (t *TrustRoots) Allows(dir string) string {
 	if t == nil || dir == "" {
 		return ""
 	}
-	dir = ExpandHome(dir)
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = abs
-	}
-	dir = filepath.Clean(dir)
+	dir = filepath.Clean(ExpandHome(dir))
 	if root := trustRootOf(t.Roots, dir); root != "" {
 		return root
 	}

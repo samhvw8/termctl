@@ -65,7 +65,33 @@ func TestScreenImagesAreAPrivatePrunedCache(t *testing.T) {
 	}
 	// without TERMCTL_SCREEN_DIR, a throwaway state folder keeps its own screens
 	t.Setenv("TERMCTL_SCREEN_DIR", "")
-	if d := ScreenDir(); d != filepath.Join(state, "screens") {
+	if d, _ := ScreenDir(); d != filepath.Join(state, "screens") {
 		t.Fatalf("ScreenDir %s", d)
+	}
+}
+
+// With no home folder, or a relative folder from the environment, ScreenDir is an error: a relative
+// ".cache/termctl/screens" put screens in the current folder (council review round 3).
+func TestScreenDirIsAbsoluteOrAnError(t *testing.T) {
+	for _, k := range []string{"TERMCTL_SCREEN_DIR", "TERMCTL_STATE_DIR", "XDG_CACHE_HOME"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HOME", "")
+	if d, err := ScreenDir(); err == nil {
+		t.Fatalf("no home: %q", d)
+	}
+	t.Setenv("XDG_CACHE_HOME", "rel/cache")
+	if d, err := ScreenDir(); err == nil {
+		t.Fatalf("relative XDG_CACHE_HOME: %q", d)
+	}
+	t.Setenv("TERMCTL_SCREEN_DIR", "screens")
+	if d, err := ScreenDir(); err == nil {
+		t.Fatalf("relative TERMCTL_SCREEN_DIR: %q", d)
+	}
+	abs := t.TempDir()
+	t.Setenv("TERMCTL_SCREEN_DIR", "")
+	t.Setenv("XDG_CACHE_HOME", abs)
+	if d, err := ScreenDir(); err != nil || d != filepath.Join(abs, "termctl", "screens") {
+		t.Fatalf("XDG_CACHE_HOME: %q %v", d, err)
 	}
 }
