@@ -393,6 +393,42 @@ func (b *TmuxBackend) Arrange(tab, layout string, main *Pane) error {
 			}
 		}
 	}
-	_, err := b.run("select-layout", "-t", tab, name)
+	if _, err := b.run("select-layout", "-t", tab, name); err != nil {
+		return err
+	}
+	// tmux keeps no name for a layout once panes are resized, so remember the one applied.
+	_, err := b.run("set-option", "-w", "-t", tab, "@termctl_layout", layout)
+	return err
+}
+
+// CurrentLayout is the layout arrange last applied to the window, or "".
+func (b *TmuxBackend) CurrentLayout(tab string) (string, error) {
+	out, err := b.run("show-options", "-w", "-q", "-v", "-t", tab, "@termctl_layout")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// FocusedPane is the current pane of the current client, as tmux picks it for a command with no
+// target: the client that ran a key binding, else the most recently used one.
+func (b *TmuxBackend) FocusedPane() (string, error) {
+	out, err := b.run("display-message", "-p", "#{pane_id}")
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(out)
+	if id == "" {
+		return "", BackendErr("tmux reported no current pane")
+	}
+	return id, nil
+}
+
+// FocusPane selects p's window and makes p its active pane.
+func (b *TmuxBackend) FocusPane(p *Pane) error {
+	if _, err := b.run("select-window", "-t", p.Native); err != nil {
+		return err
+	}
+	_, err := b.run("select-pane", "-t", p.Native)
 	return err
 }

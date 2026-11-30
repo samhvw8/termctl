@@ -130,6 +130,10 @@ type Fake struct {
 	// History makes the fake a term.SafeHistory: a pane with Rows shows that many lines, and a Capture of
 	// more reads the lines above them, as tmux's scrollback.
 	History bool
+	// Focused is the native ID FocusedPane reports; FocusPane sets it and records a "focus" event.
+	Focused string
+	// TabLayouts is the layout Arrange last applied to each tab, as CurrentLayout reports it.
+	TabLayouts map[string]string
 }
 
 // HistoryIsSafe makes the fake a term.SafeHistory when History is set.
@@ -464,8 +468,12 @@ func (f *Fake) SwapPanes(a, b *term.Pane) error {
 	return nil
 }
 
-// Arrange records "arrange" on the tab, with "<layout>|<main ID>" as text.
+// Arrange records "arrange" on the tab, with "<layout>|<main ID>" as text, and remembers the layout.
 func (f *Fake) Arrange(tab, layout string, main *term.Pane) error {
+	if f.TabLayouts == nil {
+		f.TabLayouts = map[string]string{}
+	}
+	f.TabLayouts[tab] = layout
 	id := ""
 	if main != nil {
 		id = main.ID
@@ -589,3 +597,21 @@ func (s *Stream) Up() bool {
 	defer s.mu.Unlock()
 	return s.ch != nil
 }
+
+// FocusedPane reports Focused.
+func (f *Fake) FocusedPane() (string, error) {
+	if f.Focused == "" {
+		return "", term.BackendErr("no pane has focus")
+	}
+	return f.Focused, nil
+}
+
+// FocusPane records "focus" and makes p the focused pane.
+func (f *Fake) FocusPane(p *term.Pane) error {
+	f.Events = append(f.Events, Event{Kind: "focus", Pane: p.ID})
+	f.Focused = p.Native
+	return nil
+}
+
+// CurrentLayout reports the layout Arrange last applied to tab.
+func (f *Fake) CurrentLayout(tab string) (string, error) { return f.TabLayouts[tab], nil }

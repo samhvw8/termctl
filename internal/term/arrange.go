@@ -194,24 +194,35 @@ func Swap(b Backend, a, c *Pane) ([]*Pane, error) {
 
 // Arranged says what Arrange laid out.
 type Arranged struct {
-	Tab   string
-	Panes int
-	Main  *Pane
+	Tab    string
+	Panes  int
+	Main   *Pane
+	Layout string // the layout applied (for --layout next, the one it stepped to)
 }
 
 // Arrange lays out the tab named by tabTarget (a tab target; "" is the caller's tab). mainTarget
-// names the main pane of a main-* layout; without it the caller's pane is main when it is in the
-// tab, else the tab's first pane. A tab with one pane is left as it is.
+// names the main pane of a main-* layout; without it the focused pane is main for the "active" tab,
+// the caller's pane when it is in the tab, else the tab's first pane. A tab with one pane is left as it is.
 func Arrange(b Backend, panes []*Pane, tabTarget, layout, mainTarget string) (*Arranged, error) {
 	ar, ok := b.(Arranger)
 	if !ok {
 		return nil, notSupported(b, "arrange a tab")
 	}
-	if err := CheckLayout(layout); err != nil {
-		return nil, err
+	if layout != NextLayoutName {
+		if err := CheckLayout(layout); err != nil {
+			return nil, err
+		}
 	}
 	if tabTarget == "" {
 		tabTarget = "self"
+	}
+	var focused *Pane
+	if tabTarget == ActiveTab {
+		f, err := ActivePane(b, panes)
+		if err != nil {
+			return nil, err
+		}
+		focused, tabTarget = f, "tab-of:"+f.ID
 	}
 	tab, _, err := ResolveTab(panes, tabTarget)
 	if err != nil {
@@ -221,6 +232,17 @@ func Arrange(b Backend, panes []*Pane, tabTarget, layout, mainTarget string) (*A
 		return nil, notSupported(b, "arrange a tab")
 	}
 	in := TabPanes(panes, tab)
+	if layout == NextLayoutName {
+		lr, ok := b.(LayoutReader)
+		if !ok {
+			return nil, notSupported(b, "read a tab's layout")
+		}
+		cur, err := lr.CurrentLayout(tab)
+		if err != nil {
+			return nil, err
+		}
+		layout = NextLayout(cur, len(in))
+	}
 	var main *Pane
 	switch {
 	case mainTarget != "":
@@ -233,6 +255,8 @@ func Arrange(b Backend, panes []*Pane, tabTarget, layout, mainTarget string) (*A
 		if main.Tab != tab {
 			return nil, UsageErr("%s is not in tab %s", main.Address(), tab)
 		}
+	case hasMainPane(layout) && focused != nil:
+		main = focused
 	case hasMainPane(layout):
 		for _, p := range in {
 			if p.IsSelf {
@@ -240,7 +264,7 @@ func Arrange(b Backend, panes []*Pane, tabTarget, layout, mainTarget string) (*A
 			}
 		}
 	}
-	done := &Arranged{Tab: tab, Panes: len(in), Main: main}
+	done := &Arranged{Tab: tab, Panes: len(in), Main: main, Layout: layout}
 	if len(in) < 2 {
 		return done, nil
 	}

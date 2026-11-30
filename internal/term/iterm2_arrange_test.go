@@ -17,10 +17,11 @@ func specJSON(t *testing.T, v any) string {
 func TestLayoutTreeShapes(t *testing.T) {
 	ids := []string{"m", "b", "c", "d", "e"}
 	cases := map[string]string{
-		"columns":   `{"children":[{"session_id":"m"},{"session_id":"b"},{"session_id":"c"},{"session_id":"d"},{"session_id":"e"}],"vertical":true}`,
-		"rows":      `{"children":[{"session_id":"m"},{"session_id":"b"},{"session_id":"c"},{"session_id":"d"},{"session_id":"e"}],"vertical":false}`,
-		"main-left": `{"children":[{"session_id":"m"},{"children":[{"session_id":"b"},{"session_id":"c"},{"session_id":"d"},{"session_id":"e"}],"vertical":false}],"vertical":true}`,
-		"main-top":  `{"children":[{"session_id":"m"},{"children":[{"session_id":"b"},{"session_id":"c"},{"session_id":"d"},{"session_id":"e"}],"vertical":true}],"vertical":false}`,
+		"columns": `{"children":[{"session_id":"m"},{"session_id":"b"},{"session_id":"c"},{"session_id":"d"},{"session_id":"e"}],"vertical":true}`,
+		"rows":    `{"children":[{"session_id":"m"},{"session_id":"b"},{"session_id":"c"},{"session_id":"d"},{"session_id":"e"}],"vertical":false}`,
+		// four panes beside main make a grid of two strips of two, not one strip of four
+		"main-left": `{"children":[{"session_id":"m"},{"children":[{"session_id":"b"},{"session_id":"c"}],"vertical":false},{"children":[{"session_id":"d"},{"session_id":"e"}],"vertical":false}],"vertical":true}`,
+		"main-top":  `{"children":[{"session_id":"m"},{"children":[{"session_id":"b"},{"session_id":"c"}],"vertical":true},{"children":[{"session_id":"d"},{"session_id":"e"}],"vertical":true}],"vertical":false}`,
 		// five panes tile as rows of ceil(sqrt(5)) = 3, as tmux's tiled does
 		"tiled": `{"children":[{"children":[{"session_id":"m"},{"session_id":"b"},{"session_id":"c"}],"vertical":true},{"children":[{"session_id":"d"},{"session_id":"e"}],"vertical":true}],"vertical":false}`,
 	}

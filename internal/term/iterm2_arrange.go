@@ -340,10 +340,20 @@ func layoutTree(layout string, ids []string) map[string]any {
 		return splitter(true, leaves(ids))
 	case "rows":
 		return splitter(false, leaves(ids))
-	case "main-left":
-		return splitter(true, []any{specLeaf(ids[0]), splitter(false, leaves(ids[1:]))})
-	case "main-top":
-		return splitter(false, []any{specLeaf(ids[0]), splitter(true, leaves(ids[1:]))})
+	case "main-left", "main-top":
+		// The others beside main: one strip of up to 3, else strips of up to 3 each (a grid), so no
+		// agent gets a pane too narrow to read. main-left: columns of stacked panes to the right;
+		// main-top: rows of side-by-side panes below.
+		side := layout == "main-left"
+		rest := ids[1:]
+		groups := (len(rest) + 2) / 3
+		var strips []any
+		for g, at := 0, 0; g < groups; g++ {
+			n := (len(rest) - at + (groups - g) - 1) / (groups - g)
+			strips = append(strips, splitter(!side, leaves(rest[at:at+n])))
+			at += n
+		}
+		return splitter(side, append([]any{specLeaf(ids[0])}, strips...))
 	}
 	cols := int(math.Ceil(math.Sqrt(float64(len(ids)))))
 	var rows []any
@@ -351,4 +361,49 @@ func layoutTree(layout string, ids []string) map[string]any {
 		rows = append(rows, splitter(true, leaves(ids[i:min(i+cols, len(ids))])))
 	}
 	return splitter(false, rows)
+}
+
+// CurrentLayout reads which layout a tab has from its split tree: main-top, main-left, tiled,
+// rows or columns, or "" for a shape none of them makes.
+func (b *ITerm2Backend) CurrentLayout(tab string) (string, error) {
+	tabs, err := b.tabs()
+	if err != nil {
+		return "", err
+	}
+	t := tabByID(tabs, tab)
+	if t == nil {
+		return "", TargetErr("iTerm2 has no tab %s", tab)
+	}
+	return detectLayout(layoutSpec(t.root)), nil
+}
+
+// detectLayout names the layout of an apply_layout tree, as layoutTree builds them.
+func detectLayout(n map[string]any) string {
+	kids, _ := n["children"].([]any)
+	if len(kids) < 2 {
+		return ""
+	}
+	vertical, _ := n["vertical"].(bool)
+	isLeaf := func(k any) bool { _, ok := k.(map[string]any)["session_id"]; return ok }
+	allLeaves, restNodes := true, true
+	for i, k := range kids {
+		if !isLeaf(k) {
+			allLeaves = false
+		} else if i > 0 {
+			restNodes = false
+		}
+	}
+	switch {
+	case allLeaves && vertical:
+		return "columns"
+	case allLeaves:
+		return "rows"
+	case isLeaf(kids[0]) && restNodes && vertical:
+		return "main-left"
+	case isLeaf(kids[0]) && restNodes:
+		return "main-top"
+	case !vertical && !isLeaf(kids[0]):
+		return "tiled"
+	}
+	return ""
 }
