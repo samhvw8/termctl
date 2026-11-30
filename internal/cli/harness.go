@@ -63,6 +63,9 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   pull TARGET                                 move a pane into your tab (move --to self)
   swap A B                                    trade the places of two panes
   arrange [TAB] --layout L [--main PANE]      lay out a tab again, evenly sized (default: your tab)
+                                              TAB active: the tab in front; its focused pane is main
+  arrange --take [--layout main-top|main-left]   in the tab in front, make the next agent that waits on you
+                                              (dialog or idle prompt; else simply the next pane) main, and focus it
                                               L: even, rows, columns, tiled, main-left, main-top
   name LABEL                                  label the current pane
   whoami

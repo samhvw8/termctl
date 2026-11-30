@@ -156,3 +156,76 @@ func TestTermctlMoveAndLsShowTheTab(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// A hotkey runs outside any pane: "active" names the tab in front, and its focused pane is main.
+func TestArrangeActiveTabAndTake(t *testing.T) {
+	e := layoutEnv(t)
+	native := func(id string) string {
+		for _, p := range e.b.Panes {
+			if p.ID == id {
+				return p.Native
+			}
+		}
+		t.Fatal("no pane", id)
+		return ""
+	}
+	e.b.Focused = native("fake:2")
+	if code, out, stderr := e.termctl("arrange", "active", "--layout", "main-left"); code != 0 || out != "arranged tab T1 (2 panes) as main-left, main fake:2\n" {
+		t.Fatal(code, out, stderr)
+	}
+	if ev := lastChange(e.b); ev.Kind != "arrange" || ev.Pane != "T1" || ev.Text != "main-left|fake:2" {
+		t.Fatalf("%+v", ev)
+	}
+	if code, _, stderr := e.termctl("arrange", "--take"); code != 2 || !strings.Contains(stderr, "harness-ops arrange --take") {
+		t.Fatal(code, stderr)
+	}
+	// No pane waits on a person (python3 has no harness profile), so take steps to the next pane.
+	code, out, stderr := e.run("arrange", "--take")
+	if code != 0 || !strings.Contains(out, "took fake:1") || !strings.Contains(out, "no other pane waits on you") || !strings.Contains(out, "main of tab T1 (2 panes) as main-top, focused") {
+		t.Fatal(code, out, stderr)
+	}
+	if ev := lastChange(e.b); ev.Text != "main-top|fake:1" {
+		t.Fatalf("%+v", ev)
+	}
+	if e.b.Focused != native("fake:1") || e.b.Events[len(e.b.Events)-1].Kind != "focus" {
+		t.Fatalf("focus not moved: %q %+v", e.b.Focused, e.b.Events[len(e.b.Events)-1])
+	}
+	// Pressed again, it steps on (back to fake:2), not stuck on the pane it just made main.
+	if code, out, _ := e.run("arrange", "--take"); code != 0 || !strings.Contains(out, "took fake:2") {
+		t.Fatal(code, out)
+	}
+	for _, bad := range [][]string{{"arrange", "--take", "T1"}, {"arrange", "--take", "--layout", "rows"}, {"swap", "--take", "a", "b"}} {
+		if code, _, _ := e.run(bad...); code != 2 {
+			t.Fatal(bad, code)
+		}
+	}
+	e.b.Focused = native("fake:9")
+	if code, out, _ := e.run("arrange", "--take"); code != 0 || !strings.Contains(out, "nothing to take") {
+		t.Fatal(code, out)
+	}
+}
+
+// --layout next steps through main-top, main-left, tiled on the tab in front, focused pane as main.
+func TestArrangeNextCycles(t *testing.T) {
+	e := layoutEnv(t)
+	for _, p := range e.b.Panes {
+		if p.ID == "fake:3" {
+			p.Tab = "T1" // T1: fake:1, fake:2, fake:3
+			e.b.Focused = p.Native
+		}
+	}
+	var seen []string
+	for i := 0; i < 4; i++ {
+		code, out, stderr := e.termctl("arrange", "active", "--layout", "next")
+		if code != 0 {
+			t.Fatal(code, out, stderr)
+		}
+		seen = append(seen, lastChange(e.b).Text)
+	}
+	if got := strings.Join(seen, " "); got != "main-top|fake:3 main-left|fake:3 tiled| main-top|fake:3" {
+		t.Fatal(got)
+	}
+	if code, out, _ := e.termctl("arrange", "--layout", "nope"); code != 2 {
+		t.Fatal(code, out)
+	}
+}

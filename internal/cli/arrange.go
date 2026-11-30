@@ -14,22 +14,26 @@ type layoutArgs struct {
 	cmd              string
 	targets          []string // the panes to move or swap; arrange's optional tab target
 	to, layout, main string
+	take             bool // arrange --take (harness-ops): the next waiting pane of the tab in front becomes main
 }
 
 func parseLayoutCmd(cmd string, rest []string, o *Options) (*layoutArgs, error) {
-	p, err := parseArgs(rest, nil, []string{"--to", "--layout", "--main"}, -1)
+	p, err := parseArgs(rest, []string{"--take"}, []string{"--to", "--layout", "--main"}, -1)
 	if err != nil {
 		return nil, err
 	}
 	if err := applyOptions(p, o); err != nil {
 		return nil, err
 	}
-	l := &layoutArgs{cmd: cmd, targets: p.pos, to: p.vals["--to"], layout: p.vals["--layout"], main: p.vals["--main"]}
+	l := &layoutArgs{cmd: cmd, targets: p.pos, to: p.vals["--to"], layout: p.vals["--layout"], main: p.vals["--main"], take: p.bools["--take"]}
 	allowed := map[string][]string{"move": {"--to"}, "pull": nil, "swap": nil, "arrange": {"--layout", "--main"}}[cmd]
 	for _, f := range []string{"--to", "--layout", "--main"} {
 		if _, set := p.vals[f]; set && !has(allowed, f) {
 			return nil, term.UsageErr("%s takes no %s", cmd, f)
 		}
+	}
+	if l.take && cmd != "arrange" {
+		return nil, term.UsageErr("%s takes no --take", cmd)
 	}
 	switch cmd {
 	case "move":
@@ -46,11 +50,25 @@ func parseLayoutCmd(cmd string, rest []string, o *Options) (*layoutArgs, error) 
 			return nil, term.UsageErr("usage: swap <target> <target>")
 		}
 	case "arrange":
-		if len(p.pos) > 1 || l.layout == "" {
-			return nil, term.UsageErr("usage: arrange [<tab>] --layout %s [--main <pane>]  (tab: %s; default self)", strings.Join(term.Layouts, "|"), term.TabTargets)
+		if l.take {
+			if len(p.pos) > 0 || l.main != "" {
+				return nil, term.UsageErr("usage: arrange --take [--layout main-top|main-left]  (works on the tab in front; it picks the main pane)")
+			}
+			if l.layout == "" {
+				l.layout = "main-top"
+			}
+			if !strings.HasPrefix(l.layout, "main-") {
+				return nil, term.UsageErr("--take needs a main-top or main-left layout")
+			}
+			break
 		}
-		if err := term.CheckLayout(l.layout); err != nil {
-			return nil, err
+		if len(p.pos) > 1 || l.layout == "" {
+			return nil, term.UsageErr("usage: arrange [<tab>] --layout %s [--main <pane>]  (tab: %s, or active for the tab in front; default self)", strings.Join(term.Layouts, "|"), term.TabTargets)
+		}
+		if l.layout != term.NextLayoutName {
+			if err := term.CheckLayout(l.layout); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return l, nil
@@ -101,6 +119,9 @@ func (a *App) describeArrange(r *term.Arranged, layout string) {
 	main := ""
 	if r.Main != nil {
 		main = ", main " + r.Main.Short()
+	}
+	if r.Layout != "" {
+		layout = r.Layout
 	}
 	fmt.Fprintf(a.Out, "arranged tab %s (%d panes) as %s%s\n", r.Tab, r.Panes, layout, main)
 }
@@ -156,6 +177,9 @@ func (a *App) termctlLayout(cmd string, rest []string, o *Options) error {
 		}
 		a.describeSwap(ps, short)
 	case "arrange":
+		if l.take {
+			return term.UsageErr("--take reads each agent's status: run it as harness-ops arrange --take")
+		}
 		r, err := term.Arrange(b, panes, l.tab(), l.layout, l.main)
 		if err != nil {
 			return err
@@ -201,6 +225,15 @@ func (a *App) harnessLayout(cmd string, rest []string, o *Options) error {
 		}
 		a.describeSwap(ps, about)
 	case "arrange":
+		if l.take {
+			ops := a.newOps(b, tasks.Sender)
+			t, err := tasks.Take(l.layout, func(p *term.Pane) bool { return waitsOnPerson(ops, b, p) })
+			if err != nil {
+				return err
+			}
+			a.describeTake(t, l.layout, about)
+			return nil
+		}
 		r, err := tasks.ArrangeTab(l.tab(), l.layout, l.main)
 		if err != nil {
 			return err
@@ -208,4 +241,27 @@ func (a *App) harnessLayout(cmd string, rest []string, o *Options) error {
 		a.describeArrange(r, l.layout)
 	}
 	return nil
+}
+
+// waitsOnPerson says an agent waits on a person: a dialog on its screen, its prompt idle, or the
+// terminal's own report (blocked, idle, done). A pane with no harness never waits.
+func waitsOnPerson(ops *harness.Ops, b term.Backend, p *term.Pane) bool {
+	switch ops.Status(p, b.NativeStatus(p)) {
+	case "idle", "blocked", "waiting", "done":
+		return true
+	}
+	d, err := ops.ReadDialog(p)
+	return err == nil && d != nil
+}
+
+func (a *App) describeTake(t *harness.Taken, layout string, about func(*term.Pane) string) {
+	if t.Pane == nil {
+		fmt.Fprintf(a.Out, "tab %s holds %d pane; nothing to take\n", t.Arranged.Tab, t.Arranged.Panes)
+		return
+	}
+	why := "waits on you"
+	if !t.Waiting {
+		why = "next; no other pane waits on you"
+	}
+	fmt.Fprintf(a.Out, "took %s (%s): main of tab %s (%d panes) as %s, focused\n", about(t.Pane), why, t.Arranged.Tab, t.Arranged.Panes, layout)
 }

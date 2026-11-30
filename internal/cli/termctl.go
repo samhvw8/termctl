@@ -29,6 +29,8 @@ Drive terminal panes through backends (iterm2, tmux, rex, hc, ghostty).
   pull TARGET                     move a pane into your tab (move --to self)
   swap A B                        trade the places of two panes
   arrange [TAB] --layout L [--main PANE]   lay out a tab again, evenly sized (default: your tab)
+                                  TAB active: the tab in front (for a hotkey); its focused pane is main
+                                  L next: the next of main-top, main-left, tiled
                                   L: even, rows, columns, tiled, main-left, main-top
   name LABEL                      label the current pane
   whoami                          print the current pane
