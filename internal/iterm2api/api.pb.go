@@ -877,6 +877,65 @@ func (SetProfilePropertyResponse_Status) EnumDescriptor() ([]byte, []int) {
 	return file_internal_iterm2api_api_proto_rawDescGZIP(), []int{34, 0}
 }
 
+type FocusChangedNotification_Window_WindowStatus int32
+
+const (
+	FocusChangedNotification_Window_TERMINAL_WINDOW_BECAME_KEY   FocusChangedNotification_Window_WindowStatus = 0
+	FocusChangedNotification_Window_TERMINAL_WINDOW_IS_CURRENT   FocusChangedNotification_Window_WindowStatus = 1
+	FocusChangedNotification_Window_TERMINAL_WINDOW_RESIGNED_KEY FocusChangedNotification_Window_WindowStatus = 2
+)
+
+// Enum value maps for FocusChangedNotification_Window_WindowStatus.
+var (
+	FocusChangedNotification_Window_WindowStatus_name = map[int32]string{
+		0: "TERMINAL_WINDOW_BECAME_KEY",
+		1: "TERMINAL_WINDOW_IS_CURRENT",
+		2: "TERMINAL_WINDOW_RESIGNED_KEY",
+	}
+	FocusChangedNotification_Window_WindowStatus_value = map[string]int32{
+		"TERMINAL_WINDOW_BECAME_KEY":   0,
+		"TERMINAL_WINDOW_IS_CURRENT":   1,
+		"TERMINAL_WINDOW_RESIGNED_KEY": 2,
+	}
+)
+
+func (x FocusChangedNotification_Window_WindowStatus) Enum() *FocusChangedNotification_Window_WindowStatus {
+	p := new(FocusChangedNotification_Window_WindowStatus)
+	*p = x
+	return p
+}
+
+func (x FocusChangedNotification_Window_WindowStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FocusChangedNotification_Window_WindowStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_internal_iterm2api_api_proto_enumTypes[14].Descriptor()
+}
+
+func (FocusChangedNotification_Window_WindowStatus) Type() protoreflect.EnumType {
+	return &file_internal_iterm2api_api_proto_enumTypes[14]
+}
+
+func (x FocusChangedNotification_Window_WindowStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Do not use.
+func (x *FocusChangedNotification_Window_WindowStatus) UnmarshalJSON(b []byte) error {
+	num, err := protoimpl.X.UnmarshalJSONEnum(x.Descriptor(), b)
+	if err != nil {
+		return err
+	}
+	*x = FocusChangedNotification_Window_WindowStatus(num)
+	return nil
+}
+
+// Deprecated: Use FocusChangedNotification_Window_WindowStatus.Descriptor instead.
+func (FocusChangedNotification_Window_WindowStatus) EnumDescriptor() ([]byte, []int) {
+	return file_internal_iterm2api_api_proto_rawDescGZIP(), []int{37, 0, 0}
+}
+
 type ClientOriginatedMessage struct {
 	state                     protoimpl.MessageState     `protogen:"open.v1"`
 	Id                        *int64                     `protobuf:"varint,1,opt,name=id" json:"id,omitempty"`
@@ -888,6 +947,7 @@ type ClientOriginatedMessage struct {
 	SplitPaneRequest          *SplitPaneRequest          `protobuf:"bytes,109,opt,name=split_pane_request,json=splitPaneRequest" json:"split_pane_request,omitempty"`
 	ActivateRequest           *ActivateRequest           `protobuf:"bytes,114,opt,name=activate_request,json=activateRequest" json:"activate_request,omitempty"`
 	VariableRequest           *VariableRequest           `protobuf:"bytes,115,opt,name=variable_request,json=variableRequest" json:"variable_request,omitempty"`
+	FocusRequest              *FocusRequest              `protobuf:"bytes,117,opt,name=focus_request,json=focusRequest" json:"focus_request,omitempty"`
 	MenuItemRequest           *MenuItemRequest           `protobuf:"bytes,121,opt,name=menu_item_request,json=menuItemRequest" json:"menu_item_request,omitempty"`
 	SetTabLayoutRequest       *SetTabLayoutRequest       `protobuf:"bytes,122,opt,name=set_tab_layout_request,json=setTabLayoutRequest" json:"set_tab_layout_request,omitempty"`
 	CloseRequest              *CloseRequest              `protobuf:"bytes,131,opt,name=close_request,json=closeRequest" json:"close_request,omitempty"`
@@ -989,6 +1049,13 @@ func (x *ClientOriginatedMessage) GetVariableRequest() *VariableRequest {
 	return nil
 }
 
+func (x *ClientOriginatedMessage) GetFocusRequest() *FocusRequest {
+	if x != nil {
+		return x.FocusRequest
+	}
+	return nil
+}
+
 func (x *ClientOriginatedMessage) GetMenuItemRequest() *MenuItemRequest {
 	if x != nil {
 		return x.MenuItemRequest
@@ -1029,6 +1096,7 @@ type ServerOriginatedMessage struct {
 	SplitPaneResponse          *SplitPaneResponse          `protobuf:"bytes,109,opt,name=split_pane_response,json=splitPaneResponse" json:"split_pane_response,omitempty"`
 	ActivateResponse           *ActivateResponse           `protobuf:"bytes,114,opt,name=activate_response,json=activateResponse" json:"activate_response,omitempty"`
 	VariableResponse           *VariableResponse           `protobuf:"bytes,115,opt,name=variable_response,json=variableResponse" json:"variable_response,omitempty"`
+	FocusResponse              *FocusResponse              `protobuf:"bytes,117,opt,name=focus_response,json=focusResponse" json:"focus_response,omitempty"`
 	MenuItemResponse           *MenuItemResponse           `protobuf:"bytes,121,opt,name=menu_item_response,json=menuItemResponse" json:"menu_item_response,omitempty"`
 	SetTabLayoutResponse       *SetTabLayoutResponse       `protobuf:"bytes,122,opt,name=set_tab_layout_response,json=setTabLayoutResponse" json:"set_tab_layout_response,omitempty"`
 	CloseResponse              *CloseResponse              `protobuf:"bytes,131,opt,name=close_response,json=closeResponse" json:"close_response,omitempty"`
@@ -1133,6 +1201,13 @@ func (x *ServerOriginatedMessage) GetActivateResponse() *ActivateResponse {
 func (x *ServerOriginatedMessage) GetVariableResponse() *VariableResponse {
 	if x != nil {
 		return x.VariableResponse
+	}
+	return nil
+}
+
+func (x *ServerOriginatedMessage) GetFocusResponse() *FocusResponse {
+	if x != nil {
+		return x.FocusResponse
 	}
 	return nil
 }
@@ -3133,6 +3208,200 @@ func (x *SetProfilePropertyResponse) GetStatus() SetProfilePropertyResponse_Stat
 	return Default_SetProfilePropertyResponse_Status
 }
 
+type FocusRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FocusRequest) Reset() {
+	*x = FocusRequest{}
+	mi := &file_internal_iterm2api_api_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FocusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FocusRequest) ProtoMessage() {}
+
+func (x *FocusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_iterm2api_api_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FocusRequest.ProtoReflect.Descriptor instead.
+func (*FocusRequest) Descriptor() ([]byte, []int) {
+	return file_internal_iterm2api_api_proto_rawDescGZIP(), []int{35}
+}
+
+type FocusResponse struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Notifications []*FocusChangedNotification `protobuf:"bytes,1,rep,name=notifications" json:"notifications,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FocusResponse) Reset() {
+	*x = FocusResponse{}
+	mi := &file_internal_iterm2api_api_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FocusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FocusResponse) ProtoMessage() {}
+
+func (x *FocusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_iterm2api_api_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FocusResponse.ProtoReflect.Descriptor instead.
+func (*FocusResponse) Descriptor() ([]byte, []int) {
+	return file_internal_iterm2api_api_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *FocusResponse) GetNotifications() []*FocusChangedNotification {
+	if x != nil {
+		return x.Notifications
+	}
+	return nil
+}
+
+type FocusChangedNotification struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*FocusChangedNotification_ApplicationActive
+	//	*FocusChangedNotification_Window_
+	//	*FocusChangedNotification_SelectedTab
+	//	*FocusChangedNotification_Session
+	Event         isFocusChangedNotification_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FocusChangedNotification) Reset() {
+	*x = FocusChangedNotification{}
+	mi := &file_internal_iterm2api_api_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FocusChangedNotification) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FocusChangedNotification) ProtoMessage() {}
+
+func (x *FocusChangedNotification) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_iterm2api_api_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FocusChangedNotification.ProtoReflect.Descriptor instead.
+func (*FocusChangedNotification) Descriptor() ([]byte, []int) {
+	return file_internal_iterm2api_api_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *FocusChangedNotification) GetEvent() isFocusChangedNotification_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *FocusChangedNotification) GetApplicationActive() bool {
+	if x != nil {
+		if x, ok := x.Event.(*FocusChangedNotification_ApplicationActive); ok {
+			return x.ApplicationActive
+		}
+	}
+	return false
+}
+
+func (x *FocusChangedNotification) GetWindow() *FocusChangedNotification_Window {
+	if x != nil {
+		if x, ok := x.Event.(*FocusChangedNotification_Window_); ok {
+			return x.Window
+		}
+	}
+	return nil
+}
+
+func (x *FocusChangedNotification) GetSelectedTab() string {
+	if x != nil {
+		if x, ok := x.Event.(*FocusChangedNotification_SelectedTab); ok {
+			return x.SelectedTab
+		}
+	}
+	return ""
+}
+
+func (x *FocusChangedNotification) GetSession() string {
+	if x != nil {
+		if x, ok := x.Event.(*FocusChangedNotification_Session); ok {
+			return x.Session
+		}
+	}
+	return ""
+}
+
+type isFocusChangedNotification_Event interface {
+	isFocusChangedNotification_Event()
+}
+
+type FocusChangedNotification_ApplicationActive struct {
+	ApplicationActive bool `protobuf:"varint,1,opt,name=application_active,json=applicationActive,oneof"`
+}
+
+type FocusChangedNotification_Window_ struct {
+	Window *FocusChangedNotification_Window `protobuf:"bytes,2,opt,name=window,oneof"`
+}
+
+type FocusChangedNotification_SelectedTab struct {
+	SelectedTab string `protobuf:"bytes,3,opt,name=selected_tab,json=selectedTab,oneof"`
+}
+
+type FocusChangedNotification_Session struct {
+	Session string `protobuf:"bytes,4,opt,name=session,oneof"`
+}
+
+func (*FocusChangedNotification_ApplicationActive) isFocusChangedNotification_Event() {}
+
+func (*FocusChangedNotification_Window_) isFocusChangedNotification_Event() {}
+
+func (*FocusChangedNotification_SelectedTab) isFocusChangedNotification_Event() {}
+
+func (*FocusChangedNotification_Session) isFocusChangedNotification_Event() {}
+
 type InvokeFunctionRequest_App struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -3141,7 +3410,7 @@ type InvokeFunctionRequest_App struct {
 
 func (x *InvokeFunctionRequest_App) Reset() {
 	*x = InvokeFunctionRequest_App{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[35]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3153,7 +3422,7 @@ func (x *InvokeFunctionRequest_App) String() string {
 func (*InvokeFunctionRequest_App) ProtoMessage() {}
 
 func (x *InvokeFunctionRequest_App) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[35]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3178,7 +3447,7 @@ type InvokeFunctionRequest_Method struct {
 
 func (x *InvokeFunctionRequest_Method) Reset() {
 	*x = InvokeFunctionRequest_Method{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[36]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3190,7 +3459,7 @@ func (x *InvokeFunctionRequest_Method) String() string {
 func (*InvokeFunctionRequest_Method) ProtoMessage() {}
 
 func (x *InvokeFunctionRequest_Method) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[36]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3222,7 +3491,7 @@ type CloseRequest_CloseSessions struct {
 
 func (x *CloseRequest_CloseSessions) Reset() {
 	*x = CloseRequest_CloseSessions{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[37]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3234,7 +3503,7 @@ func (x *CloseRequest_CloseSessions) String() string {
 func (*CloseRequest_CloseSessions) ProtoMessage() {}
 
 func (x *CloseRequest_CloseSessions) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[37]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3267,7 +3536,7 @@ type VariableRequest_Set struct {
 
 func (x *VariableRequest_Set) Reset() {
 	*x = VariableRequest_Set{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[38]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3279,7 +3548,7 @@ func (x *VariableRequest_Set) String() string {
 func (*VariableRequest_Set) ProtoMessage() {}
 
 func (x *VariableRequest_Set) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[38]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3319,7 +3588,7 @@ type InvokeFunctionResponse_Error struct {
 
 func (x *InvokeFunctionResponse_Error) Reset() {
 	*x = InvokeFunctionResponse_Error{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[39]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3331,7 +3600,7 @@ func (x *InvokeFunctionResponse_Error) String() string {
 func (*InvokeFunctionResponse_Error) ProtoMessage() {}
 
 func (x *InvokeFunctionResponse_Error) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[39]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3370,7 +3639,7 @@ type InvokeFunctionResponse_Success struct {
 
 func (x *InvokeFunctionResponse_Success) Reset() {
 	*x = InvokeFunctionResponse_Success{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[40]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3382,7 +3651,7 @@ func (x *InvokeFunctionResponse_Success) String() string {
 func (*InvokeFunctionResponse_Success) ProtoMessage() {}
 
 func (x *InvokeFunctionResponse_Success) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[40]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3416,7 +3685,7 @@ type ListSessionsResponse_Window struct {
 
 func (x *ListSessionsResponse_Window) Reset() {
 	*x = ListSessionsResponse_Window{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[41]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3428,7 +3697,7 @@ func (x *ListSessionsResponse_Window) String() string {
 func (*ListSessionsResponse_Window) ProtoMessage() {}
 
 func (x *ListSessionsResponse_Window) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[41]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3477,7 +3746,7 @@ type ListSessionsResponse_Tab struct {
 
 func (x *ListSessionsResponse_Tab) Reset() {
 	*x = ListSessionsResponse_Tab{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[42]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3489,7 +3758,7 @@ func (x *ListSessionsResponse_Tab) String() string {
 func (*ListSessionsResponse_Tab) ProtoMessage() {}
 
 func (x *ListSessionsResponse_Tab) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[42]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3536,7 +3805,7 @@ type SplitTreeNode_SplitTreeLink struct {
 
 func (x *SplitTreeNode_SplitTreeLink) Reset() {
 	*x = SplitTreeNode_SplitTreeLink{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[43]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3548,7 +3817,7 @@ func (x *SplitTreeNode_SplitTreeLink) String() string {
 func (*SplitTreeNode_SplitTreeLink) ProtoMessage() {}
 
 func (x *SplitTreeNode_SplitTreeLink) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[43]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3588,7 +3857,7 @@ type SetProfilePropertyRequest_Assignment struct {
 
 func (x *SetProfilePropertyRequest_Assignment) Reset() {
 	*x = SetProfilePropertyRequest_Assignment{}
-	mi := &file_internal_iterm2api_api_proto_msgTypes[44]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3600,7 +3869,7 @@ func (x *SetProfilePropertyRequest_Assignment) String() string {
 func (*SetProfilePropertyRequest_Assignment) ProtoMessage() {}
 
 func (x *SetProfilePropertyRequest_Assignment) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_iterm2api_api_proto_msgTypes[44]
+	mi := &file_internal_iterm2api_api_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3630,11 +3899,63 @@ func (x *SetProfilePropertyRequest_Assignment) GetJsonValue() string {
 	return ""
 }
 
+type FocusChangedNotification_Window struct {
+	state         protoimpl.MessageState                        `protogen:"open.v1"`
+	WindowStatus  *FocusChangedNotification_Window_WindowStatus `protobuf:"varint,1,opt,name=window_status,json=windowStatus,enum=iterm2api.FocusChangedNotification_Window_WindowStatus" json:"window_status,omitempty"`
+	WindowId      *string                                       `protobuf:"bytes,2,opt,name=window_id,json=windowId" json:"window_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FocusChangedNotification_Window) Reset() {
+	*x = FocusChangedNotification_Window{}
+	mi := &file_internal_iterm2api_api_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FocusChangedNotification_Window) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FocusChangedNotification_Window) ProtoMessage() {}
+
+func (x *FocusChangedNotification_Window) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_iterm2api_api_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FocusChangedNotification_Window.ProtoReflect.Descriptor instead.
+func (*FocusChangedNotification_Window) Descriptor() ([]byte, []int) {
+	return file_internal_iterm2api_api_proto_rawDescGZIP(), []int{37, 0}
+}
+
+func (x *FocusChangedNotification_Window) GetWindowStatus() FocusChangedNotification_Window_WindowStatus {
+	if x != nil && x.WindowStatus != nil {
+		return *x.WindowStatus
+	}
+	return FocusChangedNotification_Window_TERMINAL_WINDOW_BECAME_KEY
+}
+
+func (x *FocusChangedNotification_Window) GetWindowId() string {
+	if x != nil && x.WindowId != nil {
+		return *x.WindowId
+	}
+	return ""
+}
+
 var File_internal_iterm2api_api_proto protoreflect.FileDescriptor
 
 const file_internal_iterm2api_api_proto_rawDesc = "" +
 	"\n" +
-	"\x1cinternal/iterm2api/api.proto\x12\titerm2api\"\xd2\a\n" +
+	"\x1cinternal/iterm2api/api.proto\x12\titerm2api\"\x90\b\n" +
 	"\x17ClientOriginatedMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12I\n" +
 	"\x12get_buffer_request\x18d \x01(\v2\x1b.iterm2api.GetBufferRequestR\x10getBufferRequest\x12e\n" +
@@ -3644,11 +3965,12 @@ const file_internal_iterm2api_api_proto_rawDesc = "" +
 	"\x12create_tab_request\x18l \x01(\v2\x1b.iterm2api.CreateTabRequestR\x10createTabRequest\x12I\n" +
 	"\x12split_pane_request\x18m \x01(\v2\x1b.iterm2api.SplitPaneRequestR\x10splitPaneRequest\x12E\n" +
 	"\x10activate_request\x18r \x01(\v2\x1a.iterm2api.ActivateRequestR\x0factivateRequest\x12E\n" +
-	"\x10variable_request\x18s \x01(\v2\x1a.iterm2api.VariableRequestR\x0fvariableRequest\x12F\n" +
+	"\x10variable_request\x18s \x01(\v2\x1a.iterm2api.VariableRequestR\x0fvariableRequest\x12<\n" +
+	"\rfocus_request\x18u \x01(\v2\x17.iterm2api.FocusRequestR\ffocusRequest\x12F\n" +
 	"\x11menu_item_request\x18y \x01(\v2\x1a.iterm2api.MenuItemRequestR\x0fmenuItemRequest\x12S\n" +
 	"\x16set_tab_layout_request\x18z \x01(\v2\x1e.iterm2api.SetTabLayoutRequestR\x13setTabLayoutRequest\x12=\n" +
 	"\rclose_request\x18\x83\x01 \x01(\v2\x17.iterm2api.CloseRequestR\fcloseRequest\x12Y\n" +
-	"\x17invoke_function_request\x18\x84\x01 \x01(\v2 .iterm2api.InvokeFunctionRequestR\x15invokeFunctionRequest\"\x8c\b\n" +
+	"\x17invoke_function_request\x18\x84\x01 \x01(\v2 .iterm2api.InvokeFunctionRequestR\x15invokeFunctionRequest\"\xcd\b\n" +
 	"\x17ServerOriginatedMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12L\n" +
@@ -3659,7 +3981,8 @@ const file_internal_iterm2api_api_proto_rawDesc = "" +
 	"\x13create_tab_response\x18l \x01(\v2\x1c.iterm2api.CreateTabResponseR\x11createTabResponse\x12L\n" +
 	"\x13split_pane_response\x18m \x01(\v2\x1c.iterm2api.SplitPaneResponseR\x11splitPaneResponse\x12H\n" +
 	"\x11activate_response\x18r \x01(\v2\x1b.iterm2api.ActivateResponseR\x10activateResponse\x12H\n" +
-	"\x11variable_response\x18s \x01(\v2\x1b.iterm2api.VariableResponseR\x10variableResponse\x12I\n" +
+	"\x11variable_response\x18s \x01(\v2\x1b.iterm2api.VariableResponseR\x10variableResponse\x12?\n" +
+	"\x0efocus_response\x18u \x01(\v2\x18.iterm2api.FocusResponseR\rfocusResponse\x12I\n" +
 	"\x12menu_item_response\x18y \x01(\v2\x1b.iterm2api.MenuItemResponseR\x10menuItemResponse\x12V\n" +
 	"\x17set_tab_layout_response\x18z \x01(\v2\x1f.iterm2api.SetTabLayoutResponseR\x14setTabLayoutResponse\x12@\n" +
 	"\x0eclose_response\x18\x83\x01 \x01(\v2\x18.iterm2api.CloseResponseR\rcloseResponse\x12\\\n" +
@@ -3899,7 +4222,23 @@ const file_internal_iterm2api_api_proto_rawDesc = "" +
 	"\x02OK\x10\x00\x12\x15\n" +
 	"\x11SESSION_NOT_FOUND\x10\x01\x12\x15\n" +
 	"\x11REQUEST_MALFORMED\x10\x02\x12\f\n" +
-	"\bBAD_GUID\x10\x03*3\n" +
+	"\bBAD_GUID\x10\x03\"\x0e\n" +
+	"\fFocusRequest\"Z\n" +
+	"\rFocusResponse\x12I\n" +
+	"\rnotifications\x18\x01 \x03(\v2#.iterm2api.FocusChangedNotificationR\rnotifications\"\xd3\x03\n" +
+	"\x18FocusChangedNotification\x12/\n" +
+	"\x12application_active\x18\x01 \x01(\bH\x00R\x11applicationActive\x12D\n" +
+	"\x06window\x18\x02 \x01(\v2*.iterm2api.FocusChangedNotification.WindowH\x00R\x06window\x12#\n" +
+	"\fselected_tab\x18\x03 \x01(\tH\x00R\vselectedTab\x12\x1a\n" +
+	"\asession\x18\x04 \x01(\tH\x00R\asession\x1a\xf5\x01\n" +
+	"\x06Window\x12\\\n" +
+	"\rwindow_status\x18\x01 \x01(\x0e27.iterm2api.FocusChangedNotification.Window.WindowStatusR\fwindowStatus\x12\x1b\n" +
+	"\twindow_id\x18\x02 \x01(\tR\bwindowId\"p\n" +
+	"\fWindowStatus\x12\x1e\n" +
+	"\x1aTERMINAL_WINDOW_BECAME_KEY\x10\x00\x12\x1e\n" +
+	"\x1aTERMINAL_WINDOW_IS_CURRENT\x10\x01\x12 \n" +
+	"\x1cTERMINAL_WINDOW_RESIGNED_KEY\x10\x02B\a\n" +
+	"\x05event*3\n" +
 	"\x0eAlternateColor\x12\v\n" +
 	"\aDEFAULT\x10\x00\x12\x14\n" +
 	"\x10REVERSED_DEFAULT\x10\x03B/Z-github.com/samhvw8/termctl/internal/iterm2api"
@@ -3916,137 +4255,147 @@ func file_internal_iterm2api_api_proto_rawDescGZIP() []byte {
 	return file_internal_iterm2api_api_proto_rawDescData
 }
 
-var file_internal_iterm2api_api_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_internal_iterm2api_api_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
+var file_internal_iterm2api_api_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
+var file_internal_iterm2api_api_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
 var file_internal_iterm2api_api_proto_goTypes = []any{
-	(AlternateColor)(0),                          // 0: iterm2api.AlternateColor
-	(SplitPaneRequest_SplitDirection)(0),         // 1: iterm2api.SplitPaneRequest.SplitDirection
-	(CreateTabResponse_Status)(0),                // 2: iterm2api.CreateTabResponse.Status
-	(GetBufferResponse_Status)(0),                // 3: iterm2api.GetBufferResponse.Status
-	(ActivateResponse_Status)(0),                 // 4: iterm2api.ActivateResponse.Status
-	(InvokeFunctionResponse_Status)(0),           // 5: iterm2api.InvokeFunctionResponse.Status
-	(SplitPaneResponse_Status)(0),                // 6: iterm2api.SplitPaneResponse.Status
-	(CloseResponse_Status)(0),                    // 7: iterm2api.CloseResponse.Status
-	(SendTextResponse_Status)(0),                 // 8: iterm2api.SendTextResponse.Status
-	(VariableResponse_Status)(0),                 // 9: iterm2api.VariableResponse.Status
-	(LineContents_Continuation)(0),               // 10: iterm2api.LineContents.Continuation
-	(MenuItemResponse_Status)(0),                 // 11: iterm2api.MenuItemResponse.Status
-	(SetTabLayoutResponse_Status)(0),             // 12: iterm2api.SetTabLayoutResponse.Status
-	(SetProfilePropertyResponse_Status)(0),       // 13: iterm2api.SetProfilePropertyResponse.Status
-	(*ClientOriginatedMessage)(nil),              // 14: iterm2api.ClientOriginatedMessage
-	(*ServerOriginatedMessage)(nil),              // 15: iterm2api.ServerOriginatedMessage
-	(*ActivateRequest)(nil),                      // 16: iterm2api.ActivateRequest
-	(*SplitPaneRequest)(nil),                     // 17: iterm2api.SplitPaneRequest
-	(*ListSessionsRequest)(nil),                  // 18: iterm2api.ListSessionsRequest
-	(*InvokeFunctionRequest)(nil),                // 19: iterm2api.InvokeFunctionRequest
-	(*SendTextRequest)(nil),                      // 20: iterm2api.SendTextRequest
-	(*CloseRequest)(nil),                         // 21: iterm2api.CloseRequest
-	(*VariableRequest)(nil),                      // 22: iterm2api.VariableRequest
-	(*CreateTabRequest)(nil),                     // 23: iterm2api.CreateTabRequest
-	(*GetBufferRequest)(nil),                     // 24: iterm2api.GetBufferRequest
-	(*CreateTabResponse)(nil),                    // 25: iterm2api.CreateTabResponse
-	(*GetBufferResponse)(nil),                    // 26: iterm2api.GetBufferResponse
-	(*ActivateResponse)(nil),                     // 27: iterm2api.ActivateResponse
-	(*InvokeFunctionResponse)(nil),               // 28: iterm2api.InvokeFunctionResponse
-	(*SplitPaneResponse)(nil),                    // 29: iterm2api.SplitPaneResponse
-	(*CloseResponse)(nil),                        // 30: iterm2api.CloseResponse
-	(*SendTextResponse)(nil),                     // 31: iterm2api.SendTextResponse
-	(*ListSessionsResponse)(nil),                 // 32: iterm2api.ListSessionsResponse
-	(*VariableResponse)(nil),                     // 33: iterm2api.VariableResponse
-	(*ProfileProperty)(nil),                      // 34: iterm2api.ProfileProperty
-	(*LineRange)(nil),                            // 35: iterm2api.LineRange
-	(*LineContents)(nil),                         // 36: iterm2api.LineContents
-	(*CodePointsPerCell)(nil),                    // 37: iterm2api.CodePointsPerCell
-	(*RGBColor)(nil),                             // 38: iterm2api.RGBColor
-	(*CellStyle)(nil),                            // 39: iterm2api.CellStyle
-	(*SplitTreeNode)(nil),                        // 40: iterm2api.SplitTreeNode
-	(*SessionSummary)(nil),                       // 41: iterm2api.SessionSummary
-	(*Size)(nil),                                 // 42: iterm2api.Size
-	(*MenuItemRequest)(nil),                      // 43: iterm2api.MenuItemRequest
-	(*MenuItemResponse)(nil),                     // 44: iterm2api.MenuItemResponse
-	(*SetTabLayoutRequest)(nil),                  // 45: iterm2api.SetTabLayoutRequest
-	(*SetTabLayoutResponse)(nil),                 // 46: iterm2api.SetTabLayoutResponse
-	(*SetProfilePropertyRequest)(nil),            // 47: iterm2api.SetProfilePropertyRequest
-	(*SetProfilePropertyResponse)(nil),           // 48: iterm2api.SetProfilePropertyResponse
-	(*InvokeFunctionRequest_App)(nil),            // 49: iterm2api.InvokeFunctionRequest.App
-	(*InvokeFunctionRequest_Method)(nil),         // 50: iterm2api.InvokeFunctionRequest.Method
-	(*CloseRequest_CloseSessions)(nil),           // 51: iterm2api.CloseRequest.CloseSessions
-	(*VariableRequest_Set)(nil),                  // 52: iterm2api.VariableRequest.Set
-	(*InvokeFunctionResponse_Error)(nil),         // 53: iterm2api.InvokeFunctionResponse.Error
-	(*InvokeFunctionResponse_Success)(nil),       // 54: iterm2api.InvokeFunctionResponse.Success
-	(*ListSessionsResponse_Window)(nil),          // 55: iterm2api.ListSessionsResponse.Window
-	(*ListSessionsResponse_Tab)(nil),             // 56: iterm2api.ListSessionsResponse.Tab
-	(*SplitTreeNode_SplitTreeLink)(nil),          // 57: iterm2api.SplitTreeNode.SplitTreeLink
-	(*SetProfilePropertyRequest_Assignment)(nil), // 58: iterm2api.SetProfilePropertyRequest.Assignment
+	(AlternateColor)(0),                               // 0: iterm2api.AlternateColor
+	(SplitPaneRequest_SplitDirection)(0),              // 1: iterm2api.SplitPaneRequest.SplitDirection
+	(CreateTabResponse_Status)(0),                     // 2: iterm2api.CreateTabResponse.Status
+	(GetBufferResponse_Status)(0),                     // 3: iterm2api.GetBufferResponse.Status
+	(ActivateResponse_Status)(0),                      // 4: iterm2api.ActivateResponse.Status
+	(InvokeFunctionResponse_Status)(0),                // 5: iterm2api.InvokeFunctionResponse.Status
+	(SplitPaneResponse_Status)(0),                     // 6: iterm2api.SplitPaneResponse.Status
+	(CloseResponse_Status)(0),                         // 7: iterm2api.CloseResponse.Status
+	(SendTextResponse_Status)(0),                      // 8: iterm2api.SendTextResponse.Status
+	(VariableResponse_Status)(0),                      // 9: iterm2api.VariableResponse.Status
+	(LineContents_Continuation)(0),                    // 10: iterm2api.LineContents.Continuation
+	(MenuItemResponse_Status)(0),                      // 11: iterm2api.MenuItemResponse.Status
+	(SetTabLayoutResponse_Status)(0),                  // 12: iterm2api.SetTabLayoutResponse.Status
+	(SetProfilePropertyResponse_Status)(0),            // 13: iterm2api.SetProfilePropertyResponse.Status
+	(FocusChangedNotification_Window_WindowStatus)(0), // 14: iterm2api.FocusChangedNotification.Window.WindowStatus
+	(*ClientOriginatedMessage)(nil),                   // 15: iterm2api.ClientOriginatedMessage
+	(*ServerOriginatedMessage)(nil),                   // 16: iterm2api.ServerOriginatedMessage
+	(*ActivateRequest)(nil),                           // 17: iterm2api.ActivateRequest
+	(*SplitPaneRequest)(nil),                          // 18: iterm2api.SplitPaneRequest
+	(*ListSessionsRequest)(nil),                       // 19: iterm2api.ListSessionsRequest
+	(*InvokeFunctionRequest)(nil),                     // 20: iterm2api.InvokeFunctionRequest
+	(*SendTextRequest)(nil),                           // 21: iterm2api.SendTextRequest
+	(*CloseRequest)(nil),                              // 22: iterm2api.CloseRequest
+	(*VariableRequest)(nil),                           // 23: iterm2api.VariableRequest
+	(*CreateTabRequest)(nil),                          // 24: iterm2api.CreateTabRequest
+	(*GetBufferRequest)(nil),                          // 25: iterm2api.GetBufferRequest
+	(*CreateTabResponse)(nil),                         // 26: iterm2api.CreateTabResponse
+	(*GetBufferResponse)(nil),                         // 27: iterm2api.GetBufferResponse
+	(*ActivateResponse)(nil),                          // 28: iterm2api.ActivateResponse
+	(*InvokeFunctionResponse)(nil),                    // 29: iterm2api.InvokeFunctionResponse
+	(*SplitPaneResponse)(nil),                         // 30: iterm2api.SplitPaneResponse
+	(*CloseResponse)(nil),                             // 31: iterm2api.CloseResponse
+	(*SendTextResponse)(nil),                          // 32: iterm2api.SendTextResponse
+	(*ListSessionsResponse)(nil),                      // 33: iterm2api.ListSessionsResponse
+	(*VariableResponse)(nil),                          // 34: iterm2api.VariableResponse
+	(*ProfileProperty)(nil),                           // 35: iterm2api.ProfileProperty
+	(*LineRange)(nil),                                 // 36: iterm2api.LineRange
+	(*LineContents)(nil),                              // 37: iterm2api.LineContents
+	(*CodePointsPerCell)(nil),                         // 38: iterm2api.CodePointsPerCell
+	(*RGBColor)(nil),                                  // 39: iterm2api.RGBColor
+	(*CellStyle)(nil),                                 // 40: iterm2api.CellStyle
+	(*SplitTreeNode)(nil),                             // 41: iterm2api.SplitTreeNode
+	(*SessionSummary)(nil),                            // 42: iterm2api.SessionSummary
+	(*Size)(nil),                                      // 43: iterm2api.Size
+	(*MenuItemRequest)(nil),                           // 44: iterm2api.MenuItemRequest
+	(*MenuItemResponse)(nil),                          // 45: iterm2api.MenuItemResponse
+	(*SetTabLayoutRequest)(nil),                       // 46: iterm2api.SetTabLayoutRequest
+	(*SetTabLayoutResponse)(nil),                      // 47: iterm2api.SetTabLayoutResponse
+	(*SetProfilePropertyRequest)(nil),                 // 48: iterm2api.SetProfilePropertyRequest
+	(*SetProfilePropertyResponse)(nil),                // 49: iterm2api.SetProfilePropertyResponse
+	(*FocusRequest)(nil),                              // 50: iterm2api.FocusRequest
+	(*FocusResponse)(nil),                             // 51: iterm2api.FocusResponse
+	(*FocusChangedNotification)(nil),                  // 52: iterm2api.FocusChangedNotification
+	(*InvokeFunctionRequest_App)(nil),                 // 53: iterm2api.InvokeFunctionRequest.App
+	(*InvokeFunctionRequest_Method)(nil),              // 54: iterm2api.InvokeFunctionRequest.Method
+	(*CloseRequest_CloseSessions)(nil),                // 55: iterm2api.CloseRequest.CloseSessions
+	(*VariableRequest_Set)(nil),                       // 56: iterm2api.VariableRequest.Set
+	(*InvokeFunctionResponse_Error)(nil),              // 57: iterm2api.InvokeFunctionResponse.Error
+	(*InvokeFunctionResponse_Success)(nil),            // 58: iterm2api.InvokeFunctionResponse.Success
+	(*ListSessionsResponse_Window)(nil),               // 59: iterm2api.ListSessionsResponse.Window
+	(*ListSessionsResponse_Tab)(nil),                  // 60: iterm2api.ListSessionsResponse.Tab
+	(*SplitTreeNode_SplitTreeLink)(nil),               // 61: iterm2api.SplitTreeNode.SplitTreeLink
+	(*SetProfilePropertyRequest_Assignment)(nil),      // 62: iterm2api.SetProfilePropertyRequest.Assignment
+	(*FocusChangedNotification_Window)(nil),           // 63: iterm2api.FocusChangedNotification.Window
 }
 var file_internal_iterm2api_api_proto_depIdxs = []int32{
-	24, // 0: iterm2api.ClientOriginatedMessage.get_buffer_request:type_name -> iterm2api.GetBufferRequest
-	47, // 1: iterm2api.ClientOriginatedMessage.set_profile_property_request:type_name -> iterm2api.SetProfilePropertyRequest
-	18, // 2: iterm2api.ClientOriginatedMessage.list_sessions_request:type_name -> iterm2api.ListSessionsRequest
-	20, // 3: iterm2api.ClientOriginatedMessage.send_text_request:type_name -> iterm2api.SendTextRequest
-	23, // 4: iterm2api.ClientOriginatedMessage.create_tab_request:type_name -> iterm2api.CreateTabRequest
-	17, // 5: iterm2api.ClientOriginatedMessage.split_pane_request:type_name -> iterm2api.SplitPaneRequest
-	16, // 6: iterm2api.ClientOriginatedMessage.activate_request:type_name -> iterm2api.ActivateRequest
-	22, // 7: iterm2api.ClientOriginatedMessage.variable_request:type_name -> iterm2api.VariableRequest
-	43, // 8: iterm2api.ClientOriginatedMessage.menu_item_request:type_name -> iterm2api.MenuItemRequest
-	45, // 9: iterm2api.ClientOriginatedMessage.set_tab_layout_request:type_name -> iterm2api.SetTabLayoutRequest
-	21, // 10: iterm2api.ClientOriginatedMessage.close_request:type_name -> iterm2api.CloseRequest
-	19, // 11: iterm2api.ClientOriginatedMessage.invoke_function_request:type_name -> iterm2api.InvokeFunctionRequest
-	26, // 12: iterm2api.ServerOriginatedMessage.get_buffer_response:type_name -> iterm2api.GetBufferResponse
-	48, // 13: iterm2api.ServerOriginatedMessage.set_profile_property_response:type_name -> iterm2api.SetProfilePropertyResponse
-	32, // 14: iterm2api.ServerOriginatedMessage.list_sessions_response:type_name -> iterm2api.ListSessionsResponse
-	31, // 15: iterm2api.ServerOriginatedMessage.send_text_response:type_name -> iterm2api.SendTextResponse
-	25, // 16: iterm2api.ServerOriginatedMessage.create_tab_response:type_name -> iterm2api.CreateTabResponse
-	29, // 17: iterm2api.ServerOriginatedMessage.split_pane_response:type_name -> iterm2api.SplitPaneResponse
-	27, // 18: iterm2api.ServerOriginatedMessage.activate_response:type_name -> iterm2api.ActivateResponse
-	33, // 19: iterm2api.ServerOriginatedMessage.variable_response:type_name -> iterm2api.VariableResponse
-	44, // 20: iterm2api.ServerOriginatedMessage.menu_item_response:type_name -> iterm2api.MenuItemResponse
-	46, // 21: iterm2api.ServerOriginatedMessage.set_tab_layout_response:type_name -> iterm2api.SetTabLayoutResponse
-	30, // 22: iterm2api.ServerOriginatedMessage.close_response:type_name -> iterm2api.CloseResponse
-	28, // 23: iterm2api.ServerOriginatedMessage.invoke_function_response:type_name -> iterm2api.InvokeFunctionResponse
-	1,  // 24: iterm2api.SplitPaneRequest.split_direction:type_name -> iterm2api.SplitPaneRequest.SplitDirection
-	34, // 25: iterm2api.SplitPaneRequest.custom_profile_properties:type_name -> iterm2api.ProfileProperty
-	49, // 26: iterm2api.InvokeFunctionRequest.app:type_name -> iterm2api.InvokeFunctionRequest.App
-	50, // 27: iterm2api.InvokeFunctionRequest.method:type_name -> iterm2api.InvokeFunctionRequest.Method
-	51, // 28: iterm2api.CloseRequest.sessions:type_name -> iterm2api.CloseRequest.CloseSessions
-	52, // 29: iterm2api.VariableRequest.set:type_name -> iterm2api.VariableRequest.Set
-	34, // 30: iterm2api.CreateTabRequest.custom_profile_properties:type_name -> iterm2api.ProfileProperty
-	35, // 31: iterm2api.GetBufferRequest.line_range:type_name -> iterm2api.LineRange
-	2,  // 32: iterm2api.CreateTabResponse.status:type_name -> iterm2api.CreateTabResponse.Status
-	3,  // 33: iterm2api.GetBufferResponse.status:type_name -> iterm2api.GetBufferResponse.Status
-	36, // 34: iterm2api.GetBufferResponse.contents:type_name -> iterm2api.LineContents
-	4,  // 35: iterm2api.ActivateResponse.status:type_name -> iterm2api.ActivateResponse.Status
-	53, // 36: iterm2api.InvokeFunctionResponse.error:type_name -> iterm2api.InvokeFunctionResponse.Error
-	54, // 37: iterm2api.InvokeFunctionResponse.success:type_name -> iterm2api.InvokeFunctionResponse.Success
-	6,  // 38: iterm2api.SplitPaneResponse.status:type_name -> iterm2api.SplitPaneResponse.Status
-	7,  // 39: iterm2api.CloseResponse.statuses:type_name -> iterm2api.CloseResponse.Status
-	8,  // 40: iterm2api.SendTextResponse.status:type_name -> iterm2api.SendTextResponse.Status
-	55, // 41: iterm2api.ListSessionsResponse.windows:type_name -> iterm2api.ListSessionsResponse.Window
-	9,  // 42: iterm2api.VariableResponse.status:type_name -> iterm2api.VariableResponse.Status
-	37, // 43: iterm2api.LineContents.code_points_per_cell:type_name -> iterm2api.CodePointsPerCell
-	39, // 44: iterm2api.LineContents.style:type_name -> iterm2api.CellStyle
-	0,  // 45: iterm2api.CellStyle.fgAlternate:type_name -> iterm2api.AlternateColor
-	38, // 46: iterm2api.CellStyle.fgRgb:type_name -> iterm2api.RGBColor
-	0,  // 47: iterm2api.CellStyle.bgAlternate:type_name -> iterm2api.AlternateColor
-	38, // 48: iterm2api.CellStyle.bgRgb:type_name -> iterm2api.RGBColor
-	57, // 49: iterm2api.SplitTreeNode.links:type_name -> iterm2api.SplitTreeNode.SplitTreeLink
-	42, // 50: iterm2api.SessionSummary.grid_size:type_name -> iterm2api.Size
-	11, // 51: iterm2api.MenuItemResponse.status:type_name -> iterm2api.MenuItemResponse.Status
-	40, // 52: iterm2api.SetTabLayoutRequest.root:type_name -> iterm2api.SplitTreeNode
-	12, // 53: iterm2api.SetTabLayoutResponse.status:type_name -> iterm2api.SetTabLayoutResponse.Status
-	58, // 54: iterm2api.SetProfilePropertyRequest.assignments:type_name -> iterm2api.SetProfilePropertyRequest.Assignment
-	13, // 55: iterm2api.SetProfilePropertyResponse.status:type_name -> iterm2api.SetProfilePropertyResponse.Status
-	5,  // 56: iterm2api.InvokeFunctionResponse.Error.status:type_name -> iterm2api.InvokeFunctionResponse.Status
-	56, // 57: iterm2api.ListSessionsResponse.Window.tabs:type_name -> iterm2api.ListSessionsResponse.Tab
-	40, // 58: iterm2api.ListSessionsResponse.Tab.root:type_name -> iterm2api.SplitTreeNode
-	41, // 59: iterm2api.ListSessionsResponse.Tab.minimized_sessions:type_name -> iterm2api.SessionSummary
-	41, // 60: iterm2api.SplitTreeNode.SplitTreeLink.session:type_name -> iterm2api.SessionSummary
-	40, // 61: iterm2api.SplitTreeNode.SplitTreeLink.node:type_name -> iterm2api.SplitTreeNode
-	62, // [62:62] is the sub-list for method output_type
-	62, // [62:62] is the sub-list for method input_type
-	62, // [62:62] is the sub-list for extension type_name
-	62, // [62:62] is the sub-list for extension extendee
-	0,  // [0:62] is the sub-list for field type_name
+	25, // 0: iterm2api.ClientOriginatedMessage.get_buffer_request:type_name -> iterm2api.GetBufferRequest
+	48, // 1: iterm2api.ClientOriginatedMessage.set_profile_property_request:type_name -> iterm2api.SetProfilePropertyRequest
+	19, // 2: iterm2api.ClientOriginatedMessage.list_sessions_request:type_name -> iterm2api.ListSessionsRequest
+	21, // 3: iterm2api.ClientOriginatedMessage.send_text_request:type_name -> iterm2api.SendTextRequest
+	24, // 4: iterm2api.ClientOriginatedMessage.create_tab_request:type_name -> iterm2api.CreateTabRequest
+	18, // 5: iterm2api.ClientOriginatedMessage.split_pane_request:type_name -> iterm2api.SplitPaneRequest
+	17, // 6: iterm2api.ClientOriginatedMessage.activate_request:type_name -> iterm2api.ActivateRequest
+	23, // 7: iterm2api.ClientOriginatedMessage.variable_request:type_name -> iterm2api.VariableRequest
+	50, // 8: iterm2api.ClientOriginatedMessage.focus_request:type_name -> iterm2api.FocusRequest
+	44, // 9: iterm2api.ClientOriginatedMessage.menu_item_request:type_name -> iterm2api.MenuItemRequest
+	46, // 10: iterm2api.ClientOriginatedMessage.set_tab_layout_request:type_name -> iterm2api.SetTabLayoutRequest
+	22, // 11: iterm2api.ClientOriginatedMessage.close_request:type_name -> iterm2api.CloseRequest
+	20, // 12: iterm2api.ClientOriginatedMessage.invoke_function_request:type_name -> iterm2api.InvokeFunctionRequest
+	27, // 13: iterm2api.ServerOriginatedMessage.get_buffer_response:type_name -> iterm2api.GetBufferResponse
+	49, // 14: iterm2api.ServerOriginatedMessage.set_profile_property_response:type_name -> iterm2api.SetProfilePropertyResponse
+	33, // 15: iterm2api.ServerOriginatedMessage.list_sessions_response:type_name -> iterm2api.ListSessionsResponse
+	32, // 16: iterm2api.ServerOriginatedMessage.send_text_response:type_name -> iterm2api.SendTextResponse
+	26, // 17: iterm2api.ServerOriginatedMessage.create_tab_response:type_name -> iterm2api.CreateTabResponse
+	30, // 18: iterm2api.ServerOriginatedMessage.split_pane_response:type_name -> iterm2api.SplitPaneResponse
+	28, // 19: iterm2api.ServerOriginatedMessage.activate_response:type_name -> iterm2api.ActivateResponse
+	34, // 20: iterm2api.ServerOriginatedMessage.variable_response:type_name -> iterm2api.VariableResponse
+	51, // 21: iterm2api.ServerOriginatedMessage.focus_response:type_name -> iterm2api.FocusResponse
+	45, // 22: iterm2api.ServerOriginatedMessage.menu_item_response:type_name -> iterm2api.MenuItemResponse
+	47, // 23: iterm2api.ServerOriginatedMessage.set_tab_layout_response:type_name -> iterm2api.SetTabLayoutResponse
+	31, // 24: iterm2api.ServerOriginatedMessage.close_response:type_name -> iterm2api.CloseResponse
+	29, // 25: iterm2api.ServerOriginatedMessage.invoke_function_response:type_name -> iterm2api.InvokeFunctionResponse
+	1,  // 26: iterm2api.SplitPaneRequest.split_direction:type_name -> iterm2api.SplitPaneRequest.SplitDirection
+	35, // 27: iterm2api.SplitPaneRequest.custom_profile_properties:type_name -> iterm2api.ProfileProperty
+	53, // 28: iterm2api.InvokeFunctionRequest.app:type_name -> iterm2api.InvokeFunctionRequest.App
+	54, // 29: iterm2api.InvokeFunctionRequest.method:type_name -> iterm2api.InvokeFunctionRequest.Method
+	55, // 30: iterm2api.CloseRequest.sessions:type_name -> iterm2api.CloseRequest.CloseSessions
+	56, // 31: iterm2api.VariableRequest.set:type_name -> iterm2api.VariableRequest.Set
+	35, // 32: iterm2api.CreateTabRequest.custom_profile_properties:type_name -> iterm2api.ProfileProperty
+	36, // 33: iterm2api.GetBufferRequest.line_range:type_name -> iterm2api.LineRange
+	2,  // 34: iterm2api.CreateTabResponse.status:type_name -> iterm2api.CreateTabResponse.Status
+	3,  // 35: iterm2api.GetBufferResponse.status:type_name -> iterm2api.GetBufferResponse.Status
+	37, // 36: iterm2api.GetBufferResponse.contents:type_name -> iterm2api.LineContents
+	4,  // 37: iterm2api.ActivateResponse.status:type_name -> iterm2api.ActivateResponse.Status
+	57, // 38: iterm2api.InvokeFunctionResponse.error:type_name -> iterm2api.InvokeFunctionResponse.Error
+	58, // 39: iterm2api.InvokeFunctionResponse.success:type_name -> iterm2api.InvokeFunctionResponse.Success
+	6,  // 40: iterm2api.SplitPaneResponse.status:type_name -> iterm2api.SplitPaneResponse.Status
+	7,  // 41: iterm2api.CloseResponse.statuses:type_name -> iterm2api.CloseResponse.Status
+	8,  // 42: iterm2api.SendTextResponse.status:type_name -> iterm2api.SendTextResponse.Status
+	59, // 43: iterm2api.ListSessionsResponse.windows:type_name -> iterm2api.ListSessionsResponse.Window
+	9,  // 44: iterm2api.VariableResponse.status:type_name -> iterm2api.VariableResponse.Status
+	38, // 45: iterm2api.LineContents.code_points_per_cell:type_name -> iterm2api.CodePointsPerCell
+	40, // 46: iterm2api.LineContents.style:type_name -> iterm2api.CellStyle
+	0,  // 47: iterm2api.CellStyle.fgAlternate:type_name -> iterm2api.AlternateColor
+	39, // 48: iterm2api.CellStyle.fgRgb:type_name -> iterm2api.RGBColor
+	0,  // 49: iterm2api.CellStyle.bgAlternate:type_name -> iterm2api.AlternateColor
+	39, // 50: iterm2api.CellStyle.bgRgb:type_name -> iterm2api.RGBColor
+	61, // 51: iterm2api.SplitTreeNode.links:type_name -> iterm2api.SplitTreeNode.SplitTreeLink
+	43, // 52: iterm2api.SessionSummary.grid_size:type_name -> iterm2api.Size
+	11, // 53: iterm2api.MenuItemResponse.status:type_name -> iterm2api.MenuItemResponse.Status
+	41, // 54: iterm2api.SetTabLayoutRequest.root:type_name -> iterm2api.SplitTreeNode
+	12, // 55: iterm2api.SetTabLayoutResponse.status:type_name -> iterm2api.SetTabLayoutResponse.Status
+	62, // 56: iterm2api.SetProfilePropertyRequest.assignments:type_name -> iterm2api.SetProfilePropertyRequest.Assignment
+	13, // 57: iterm2api.SetProfilePropertyResponse.status:type_name -> iterm2api.SetProfilePropertyResponse.Status
+	52, // 58: iterm2api.FocusResponse.notifications:type_name -> iterm2api.FocusChangedNotification
+	63, // 59: iterm2api.FocusChangedNotification.window:type_name -> iterm2api.FocusChangedNotification.Window
+	5,  // 60: iterm2api.InvokeFunctionResponse.Error.status:type_name -> iterm2api.InvokeFunctionResponse.Status
+	60, // 61: iterm2api.ListSessionsResponse.Window.tabs:type_name -> iterm2api.ListSessionsResponse.Tab
+	41, // 62: iterm2api.ListSessionsResponse.Tab.root:type_name -> iterm2api.SplitTreeNode
+	42, // 63: iterm2api.ListSessionsResponse.Tab.minimized_sessions:type_name -> iterm2api.SessionSummary
+	42, // 64: iterm2api.SplitTreeNode.SplitTreeLink.session:type_name -> iterm2api.SessionSummary
+	41, // 65: iterm2api.SplitTreeNode.SplitTreeLink.node:type_name -> iterm2api.SplitTreeNode
+	14, // 66: iterm2api.FocusChangedNotification.Window.window_status:type_name -> iterm2api.FocusChangedNotification.Window.WindowStatus
+	67, // [67:67] is the sub-list for method output_type
+	67, // [67:67] is the sub-list for method input_type
+	67, // [67:67] is the sub-list for extension type_name
+	67, // [67:67] is the sub-list for extension extendee
+	0,  // [0:67] is the sub-list for field type_name
 }
 
 func init() { file_internal_iterm2api_api_proto_init() }
@@ -4062,13 +4411,19 @@ func file_internal_iterm2api_api_proto_init() {
 		(*CellStyle_BgAlternate)(nil),
 		(*CellStyle_BgRgb)(nil),
 	}
+	file_internal_iterm2api_api_proto_msgTypes[37].OneofWrappers = []any{
+		(*FocusChangedNotification_ApplicationActive)(nil),
+		(*FocusChangedNotification_Window_)(nil),
+		(*FocusChangedNotification_SelectedTab)(nil),
+		(*FocusChangedNotification_Session)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_iterm2api_api_proto_rawDesc), len(file_internal_iterm2api_api_proto_rawDesc)),
-			NumEnums:      14,
-			NumMessages:   45,
+			NumEnums:      15,
+			NumMessages:   49,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

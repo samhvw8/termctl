@@ -17,6 +17,7 @@ message ClientOriginatedMessage {
   optional SplitPaneRequest split_pane_request = 109;
   optional ActivateRequest activate_request = 114;
   optional VariableRequest variable_request = 115;
+  optional FocusRequest focus_request = 117;
   optional MenuItemRequest menu_item_request = 121;
   optional SetTabLayoutRequest set_tab_layout_request = 122;
   optional CloseRequest close_request = 131;
@@ -34,6 +35,7 @@ message ServerOriginatedMessage {
   optional SplitPaneResponse split_pane_response = 109;
   optional ActivateResponse activate_response = 114;
   optional VariableResponse variable_response = 115;
+  optional FocusResponse focus_response = 117;
   optional MenuItemResponse menu_item_response = 121;
   optional SetTabLayoutResponse set_tab_layout_response = 122;
   optional CloseResponse close_response = 131;
@@ -350,5 +352,30 @@ message SetProfilePropertyResponse {
     SESSION_NOT_FOUND = 1;
     REQUEST_MALFORMED = 2;
     BAD_GUID = 3;
+  }
+}
+
+message FocusRequest {
+}
+
+message FocusResponse {
+  repeated FocusChangedNotification notifications = 1;
+}
+
+message FocusChangedNotification {
+  oneof event {
+    bool application_active = 1;
+    FocusChangedNotification.Window window = 2;
+    string selected_tab = 3;
+    string session = 4;
+  }
+  message Window {
+    optional FocusChangedNotification.Window.WindowStatus window_status = 1;
+    optional string window_id = 2;
+    enum WindowStatus {
+      TERMINAL_WINDOW_BECAME_KEY = 0;
+      TERMINAL_WINDOW_IS_CURRENT = 1;
+      TERMINAL_WINDOW_RESIGNED_KEY = 2;
+    }
   }
 }
