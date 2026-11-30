@@ -3,7 +3,7 @@ type: Architecture
 title: Backends
 description: The Backend interface and the state of each terminal backend.
 tags: [architecture, backends]
-generated: { by: claude-code/opus-5.5, at: '2026-11-28T15:50:00Z' }
+generated: { by: claude-code/opus-5.5, at: '2026-11-30T15:00:00Z' }
 sources:
   - id: iterm2-status
     resource: https://github.com/gnachman/iTerm2/blob/master/sources/Language/BuiltInFunctions/SetStatusBuiltInFunction.swift
@@ -116,6 +116,15 @@ hc ignores `--where`, so placement never lists hc panes. Checked on real iTerm2 
 - **Targets** resolve like `close`: exactly one pane, never the caller's own (exit 2). A busy harness may be moved. A tab target is `self`, `tab-of:<pane>`, or a tab ID from `ls`; `move` also takes `new`. IDs, not positions, because a position shifts when another tab opens or closes. A move that changes nothing (same tab, a pane already alone) is refused.
 - **Placement** reuses spawn's: a moved pane splits the largest pane of the destination tab along its long side, and the destination tab is evened out. The tab it leaves is not re-laid out; a tab left empty closes (its pane lives on).
 - **Layouts**: `even`, `rows`, `columns`, `tiled`, `main-left`, `main-top`. Main is `--main`, else the caller when it is in the tab, else the first pane. A tab with one pane is left alone.
+- **Cycle and grid**: `--layout next` reads the tab's layout and applies the next of main-top, main-left, tiled (two panes: main-top and main-left only); the focused pane stays main. iTerm2 reads the layout from the split tree (`detectLayout` over the flattened `apply_layout` form); tmux keeps the last applied name in the window option `@termctl_layout`, because tmux has no name for a layout once panes are resized. Backends without either refuse `next`. On iTerm2, `main-*` with more than 3 panes beside main puts them in strips of up to 3 (a grid), so no agent gets a pane too narrow to read; the even sizes then give main the same share as each strip. tmux keeps its own `main-*` (one strip).
+- **Focus (hotkeys)**: a key binding runs outside any pane, so `self` names nothing there. `arrange active` names the tab in front, and its focused pane is main for a `main-*` layout. `harness-ops arrange --take` works on that tab too: it takes the next pane after the focused one, in a fixed order by pane ID (a layout change does not reorder it, so pressing again moves on, and never bounces between two panes), that waits on a person: a dialog on screen, an idle prompt, or the terminal's own `idle`/`blocked`/`done`. When none waits, it takes the next pane, so the key also steps through the tab. The taken pane becomes main (`main-top`, or `--layout main-left`) and gets the focus. Focus only picks a tab and a main pane: nothing is ever typed into a pane found by focus. Code: `internal/term/focus.go` (`Focuser`, `ActivePane`, `NextPane`), `internal/harness/arrange.go` (`Take`).
+
+| Focus | tmux | iTerm2 | Rex | hc | Ghostty |
+|---|---|---|---|---|---|
+| read (`FocusedPane`) | `display-message -p '#{pane_id}'`: the client that ran the key binding, else the most recent one | `FocusRequest` (field 117, added to our messages): the key window, its selected tab from `ListSessions`, and that tab's active session; no key window (iTerm2 not in front) is exit 1 | no (not built: Rex is not installed on the dev Mac, so it cannot be tested) | no | no |
+| move (`FocusPane`) | `select-window`, `select-pane` | `ActivateRequest` with `select_tab` and `select_session`, window order unchanged | no | no | no |
+
+Checked 2026-11-30: `TestActiveArrangeAndTakeOnTmux` (private socket, the commands run through `tmux run-shell` as a key binding runs them: five panes, take visits each once, every PID kept) and `TestTakeOnITerm2` (opt-in, `mise run test:iterm`: a scratch tab of four sleeps, run with no `ITERM_SESSION_ID`; take visits each once and moves the focus, every PID kept).
 
 | Command | tmux | iTerm2 (3.7+) | Rex | hc | Ghostty |
 |---|---|---|---|---|---|

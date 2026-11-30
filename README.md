@@ -14,6 +14,8 @@ termctl move <target> --to <tab>             # into another tab; <tab>: new, sel
 termctl pull <target>                        # into your tab (move --to self)
 termctl swap <a> <b>                         # trade places
 termctl arrange [<tab>] --layout even|rows|columns|tiled|main-left|main-top [--main <pane>]
+termctl arrange active --layout main-top       # for a hotkey: the tab in front, its focused pane as main
+termctl arrange active --layout next           # cycle main-top, main-left, tiled
 termctl name <label>
 termctl whoami
 
@@ -55,6 +57,7 @@ harness-ops resume <id>|<dir> [--tree]               # --tree: one line per task
 - A tab is named `self`, `tab-of:<pane>`, or by the tab ID in the TAB column of `ls` (IDs, not positions, which shift). `move --to new` gives the pane a tab of its own, right after its old one.
 - A moved pane splits the largest pane of the destination tab, and that tab is evened out, as after a spawn.
 - `arrange` lays out a whole tab (default: yours). Main is `--main`, else you when you are in the tab.
+- From a hotkey, name the tab `active`: the tab in front, with its focused pane as main. `harness-ops arrange --take` makes the next agent that waits on you (a dialog or an idle prompt; else simply the next pane) main and focuses it, so one key walks you through the agents. Focus works on tmux and iTerm2.
 
 | Backend | move, pull | move --to new | swap | arrange |
 |---|---|---|---|---|
