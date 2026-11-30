@@ -27,7 +27,9 @@ harness-ops spawn <harness> [--where auto|tab|split|window] --cwd D [--prompt T 
 harness-ops close [--force] <target>         # only panes made by spawn/task new; never your own
 harness-ops interrupt [--key K] <target>     # stop the current turn (Esc on claude, omp and agy)
 harness-ops move|pull|swap|arrange ...       # as termctl; a moved pane keeps its label and task
-harness-ops which|read|name|whoami           # as agent-ops; send = msg
+harness-ops read [-n 40] [--squeeze] [--image [--gray] [--px N]] <target>   # the screen as text, or the path of a PNG
+harness-ops which|name|whoami                # as agent-ops; send = msg
+harness-ops config [get KEY | set KEY VALUE | unset KEY]   # settings (spawn-backend); termctl config is the same
 
 harness-ops task new <harness> --title T (--brief TEXT | --brief-file F) --cwd D [--where auto|tab|split|window] [--reuse <target>] [--max N]
                      [--sub-depth K] [--tree-max M] [--defer [--wait-ack [S]]]
@@ -108,9 +110,12 @@ Blind reviewers run read-only where the harness supports it. Only Claude Code is
 Global options come before the subcommand: `--backend iterm2|tmux|rex|hc|ghostty`, `-L <tmux-socket>`.
 The backend is detected from `TMUX`, `HC_TERMINAL_ID`, `REX_SESSION`, `ITERM_SESSION_ID`, in that order. A target such as `tmux:%3` or `hc:t7` selects its backend.
 
+New panes (`spawn`, `task new`) open on the spawn backend: `--backend`, then `TERMCTL_SPAWN_BACKEND`, then `spawn-backend` in `~/.config/termctl/config` (`termctl config set spawn-backend hc`), then the terminal you run in. Set it to open workers in another terminal than the lead's. A bare target such as a label then also resolves on the spawn backend.
+
 ## Target resolution
 
 First rule with matches wins: exact pane ID, label, exact title, folder basename, title substring, ID prefix (4+ chars).
+An iTerm2 pane shows as its first 8 hex digits (`6F2A91C0`). From tmux, hc or Rex, such a target that matches nothing there is looked up on iTerm2, so a reply to an iTerm2 sender routes without `--backend`.
 No match, several matches, or your own pane exits 2 and lists candidates. It never falls back to the focused pane.
 
 ## Rules of harness-ops
@@ -120,6 +125,7 @@ No match, several matches, or your own pane exits 2 and lists candidates. It nev
 - `--force` wipes the draft with ctrl-u, then sends (`msg`, `send`, `task send`, `slash`). It never joins a draft to the message. When the input line cannot be read, it warns and sends.
 - `msg --clear-first` sends `/clear` alone, waits for idle, re-checks the input line, then sends.
 - A message over 800 characters or with line breaks goes to a file in `~/.local/state/termctl/projects/<project>/`. Every message and task event is a line of the journal: `harness-ops log` and `harness-ops resume` read it back.
+- Every message and notice ends with ` — <pane> via harness-ops`, for example `tests pass — 6F2A91C0 via harness-ops`: the sender's pane, to reply to, and the tool to reply with. A task's first prompt reads `task <id>: <brief> ... — <pane> via harness-ops`. Before v0.15.0 the line started with `[agent-ops from <name> (<harness>) id=<pane> folder=<dir>]`.
 - Put options before the target; everything after the target is message text. Use `--` to send text starting with a flag.
 - `task wait` also returns when a worker waits on a permission dialog, and `ls --mine` shows a pane you started that waits on one as STATUS `dialog <fp>`; `harness-ops answer TARGET N --expect FP` or `harness-ops deny TARGET --expect FP` answers it (`--expect` is required). TARGET is the task ID, or a pane you started with `spawn` or `task new` (pair partners and live-team members); a pane you did not start is refused. Any choice not known to grant only this one request ("Yes", "Yes, run command", "No...") needs `--persist`: "always allow", "don't ask again", and wording not seen before. `task new` (and `spawn` with a prompt, or a `msg` to a pane you started) starts a `watch` that sends each new dialog on the panes you started to you, until none of them is working or blocked, with the harness's own reason when the terminal keeps one (OSC 7501 status on iTerm2, Rex and hc). The watcher reads every worker's screen each 3 s in parallel, asks iTerm2 for program status every second in between (a free websocket call; Rex and hc are asked once per round, since each read starts a process), and restarts itself when its executable is replaced. `mise run test:dialogs` checks this against real Claude Code and agy on all four backends.
 
