@@ -531,7 +531,7 @@ func (t *Tasks) markExited(d *Data, id string, code *int) {
 		j.Summary = why
 	}
 	d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Kind: "result",
-		Tag:     fmt.Sprintf("[agent-ops from %s (%s) id=%s folder=%s]", j.ID, l.Harness, l.Pane, l.Cwd),
+		Tag:     SenderTag(l.Pane),
 		Text:    fmt.Sprintf("RE: task %s (%s) exited: %s; its pane stays open, see it with: harness-ops read %s", j.ID, j.Title, why, j.ID),
 		Created: now})
 }
@@ -693,17 +693,10 @@ func (t *Tasks) writeBrief(j *Job, l *Lease, text, foot string) (string, error) 
 
 func prompt(id string, owner *term.Pane, text, brief, foot string) string {
 	body := Flat(strings.TrimSpace(text))
-	name := owner.Label
-	if name == "" {
-		name = owner.Title
-	}
-	if name == "" {
-		name = HarnessName(owner)
-	}
 	if strings.Contains(body, "\n") || len([]rune(body)) > taskInline {
 		body = "Read the file " + brief + " and do what it says."
 	}
-	return fmt.Sprintf("[task %s from %s] %s %s", id, name, body, foot)
+	return signed(fmt.Sprintf("task %s: %s %s", id, body, foot), SenderTag(owner.Address()))
 }
 
 func (t *Tasks) fail(id string, cause error) {
@@ -1471,7 +1464,7 @@ func (t *Tasks) doneTag(j *Job, l *Lease, b term.Backend) (string, error) {
 	if t.Sender != nil {
 		return t.ops(b, t.Sender).Tag()
 	}
-	return fmt.Sprintf("[agent-ops from %s (%s) id=%s folder=%s]", j.ID, l.Harness, l.Pane, l.Cwd), nil
+	return SenderTag(l.Pane), nil
 }
 
 // Done records a task's result and tells its owner, or leaves the result pending.

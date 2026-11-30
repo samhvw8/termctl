@@ -294,7 +294,7 @@ func TestHcFullSession(t *testing.T) {
 	waitFor(t, "message", func() bool { return len(readLog(workerLog)) > 0 })
 	line := readLog(workerLog)[0]
 	t.Logf("received: %s", line)
-	if !strings.Contains(line, ">[agent-ops from owner (fakeharness) id="+r.ownerPane+" ") || !strings.HasSuffix(line, "] hello world</hc>") {
+	if !strings.Contains(line, ">hello world — "+r.ownerPane+" via harness-ops</hc>") {
 		t.Fatal(line)
 	}
 
@@ -414,7 +414,7 @@ func TestHcMsgShowsHerdrTag(t *testing.T) {
 	waitFor(t, "kid message", func() bool { return len(readLog(kidLog)) >= 1 })
 	line := readLog(kidLog)[0]
 	t.Logf("received: %s", line)
-	if !strings.HasPrefix(line, `<hc from="hc/`+owner+`">[agent-ops from `) || !strings.HasSuffix(line, "are you there</hc>") {
+	if !strings.HasPrefix(line, `<hc from="hc/`+owner+`">`) || !strings.HasSuffix(line, " via harness-ops</hc>") || !strings.Contains(line, "are you there — ") {
 		t.Fatal(line)
 	}
 }

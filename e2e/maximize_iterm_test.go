@@ -198,7 +198,7 @@ func TestMaximizedPaneOnITerm2(t *testing.T) {
 		t.Errorf("msg to a hidden pane: %s %v", out, err)
 	} else {
 		waitFor(t, "message logged", func() bool { return len(readLog(log)) >= 1 })
-		if l := readLog(log); !strings.HasSuffix(l[len(l)-1], "] behind the maximized pane") {
+		if l := readLog(log); !strings.HasPrefix(l[len(l)-1], "behind the maximized pane — ") {
 			t.Errorf("fake harness got %q", l)
 		}
 	}

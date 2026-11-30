@@ -172,8 +172,7 @@ func TestClearFirstProducesTwoSeparateLines(t *testing.T) {
 	waitFor(t, "two log lines", func() bool { return len(readLog(r.log)) >= 2 })
 	lines := readLog(r.log)
 	t.Log(lines)
-	if len(lines) != 2 || lines[0] != "/clear" || !strings.HasPrefix(lines[1], "[agent-ops from sender (") ||
-		!strings.HasSuffix(lines[1], "] please start over") || !strings.Contains(lines[1], "id=tmux:"+r.sender) {
+	if len(lines) != 2 || lines[0] != "/clear" || lines[1] != "please start over — tmux:"+r.sender+" via harness-ops" {
 		t.Fatalf("%q", lines)
 	}
 }
@@ -251,7 +250,7 @@ func TestTaskNewDoneNotifyClose(t *testing.T) {
 	waitFor(t, "brief", func() bool { return len(readLog(workerLog)) > 0 })
 	line := readLog(workerLog)[0]
 	t.Log(line)
-	if !strings.Contains(line, "[task "+id+" from fakeh] write the report") || !strings.Contains(line, "task done "+id) {
+	if !strings.HasPrefix(line, "task "+id+": write the report") || !strings.HasSuffix(line, " via harness-ops") || !strings.Contains(line, "task done "+id) {
 		t.Fatal(line)
 	}
 	worker := workerPane(task)
@@ -264,7 +263,7 @@ func TestTaskNewDoneNotifyClose(t *testing.T) {
 	waitFor(t, "owner notified", func() bool { return len(readLog(r.log)) > 0 })
 	note := readLog(r.log)[0]
 	t.Log(note)
-	if !strings.HasPrefix(note, "[agent-ops from ") || !strings.Contains(note, "RE: task "+id) || !strings.Contains(note, "report written") {
+	if !strings.HasSuffix(note, " via harness-ops") || !strings.Contains(note, "RE: task "+id) || !strings.Contains(note, "report written") {
 		t.Fatal(note)
 	}
 	if !paneAlive(t, worker) {
@@ -477,7 +476,7 @@ func TestClearFirstOnITerm2(t *testing.T) {
 	waitFor(t, "two log lines", func() bool { return len(readLog(log)) >= 2 })
 	lines := readLog(log)
 	t.Log(lines)
-	if len(lines) != 2 || lines[0] != "/clear" || !strings.HasPrefix(lines[1], "[agent-ops from ") || !strings.HasSuffix(lines[1], "] start over") {
+	if len(lines) != 2 || lines[0] != "/clear" || !strings.HasPrefix(lines[1], "start over — ") || !strings.HasSuffix(lines[1], " via harness-ops") {
 		t.Fatalf("%q", lines)
 	}
 }

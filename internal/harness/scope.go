@@ -64,11 +64,7 @@ func effectiveStallAfter(d *Data, l *Lease) float64 {
 }
 
 func scopeTag(s *Scope, l *Lease) string {
-	name := l.ID
-	if s != nil && s.Name != "" {
-		name = s.Name
-	}
-	return fmt.Sprintf("[agent-ops from %s (%s) id=%s folder=%s]", name, l.Harness, l.Pane, l.Cwd)
+	return SenderTag(l.Pane)
 }
 
 func scopeDialogNotice(s *Scope, l *Lease, sig Signal) string {

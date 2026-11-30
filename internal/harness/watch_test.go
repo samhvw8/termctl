@@ -549,7 +549,7 @@ func TestWatcherAnnouncesADialogOnASpawnedPane(t *testing.T) {
 	if len(notes) != 1 {
 		t.Fatalf("want one notice, got %q", notes)
 	}
-	for _, want := range []string{"[agent-ops from partner (claude) id=" + p.ID + " folder=/w/partner]", "pane " + p.ID + " (partner) DIALOG " + fp + ": " + screenOpen,
+	for _, want := range []string{" — " + p.ID + " via harness-ops", "pane " + p.ID + " (partner) DIALOG " + fp + ": " + screenOpen,
 		"touch x", screenClose + " | answer: harness-ops answer " + p.ID + " <n> --expect " + fp, "deny: harness-ops deny " + p.ID + " --expect " + fp} {
 		if !strings.Contains(notes[0], want) {
 			t.Fatalf("notice lacks %q: %s", want, notes[0])

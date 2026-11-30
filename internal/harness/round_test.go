@@ -83,7 +83,7 @@ func TestAckOfADeferredMessage(t *testing.T) {
 	if _, err := ops.Msg(r.other, "run the nightly build", MsgOpts{ID: id, Suffix: DeferSuffix(id)}); err != nil {
 		t.Fatal(err)
 	}
-	if typed := r.b.Texts(r.other.ID); len(typed) != 1 || !strings.HasSuffix(typed[0], "run the nightly build [deferred "+id+": run harness-ops ack "+id+" once, then do not reply]") {
+	if typed := r.b.Texts(r.other.ID); len(typed) != 1 || !strings.HasPrefix(typed[0], "run the nightly build [deferred "+id+": run harness-ops ack "+id+" once, then do not reply] — ") {
 		t.Fatalf("typed %q", typed)
 	}
 	_, err := r.tasks.Ack(id, "x") // the sender

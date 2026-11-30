@@ -170,7 +170,7 @@ func TestMovePullSwapArrangeKeepThePaneAlive(t *testing.T) {
 	}
 	waitFor(t, "message after moves", func() bool {
 		lines := readLog(workerLog)
-		return len(lines) > 1 && strings.HasSuffix(lines[len(lines)-1], "still there")
+		return len(lines) > 1 && strings.HasPrefix(lines[len(lines)-1], "still there — ")
 	})
 
 	// refusals change nothing

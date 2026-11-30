@@ -228,7 +228,7 @@ func TestWatchNotifiesEachNewDialogOnce(t *testing.T) {
 		t.Fatalf("want one notice, got %q", notes)
 	}
 	n := notes[0]
-	for _, want := range []string{"[agent-ops from " + x.ID + " (generic) id=" + x.Pane, "DIALOG " + fp + ": " + screenOpen + " question: Do you want to proceed?", "touch x",
+	for _, want := range []string{" — " + x.Pane + " via harness-ops", "DIALOG " + fp + ": " + screenOpen + " question: Do you want to proceed?", "touch x",
 		"2. Yes, and don't ask again for touch commands [persist]", screenClose + " | answer: harness-ops answer " + x.ID + " <n> --expect " + fp,
 		"harness-ops deny " + x.ID} {
 		if !strings.Contains(n, want) {
@@ -1182,7 +1182,8 @@ func TestPartlyHiddenAgyRequestIsNeverApproved(t *testing.T) {
 		}
 		var notes []string // a long notice is typed as a line naming a file that holds it
 		for _, s := range r.b.Texts(r.owner.ID) {
-			if _, f, ok := strings.Cut(s, " Long message; read the file "); ok {
+			if _, f, ok := strings.Cut(s, "Long message; read the file "); ok {
+				f, _, _ = strings.Cut(f, " — ")
 				raw, err := os.ReadFile(f)
 				if err != nil {
 					t.Fatal(err)

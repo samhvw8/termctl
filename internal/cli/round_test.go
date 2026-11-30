@@ -51,7 +51,7 @@ func TestSendDeferAndAck(t *testing.T) {
 	if !strings.HasPrefix(id, "m") || len(id) != 7 {
 		t.Fatal(out)
 	}
-	if typed := e.b.Texts("fake:1")[0]; !strings.HasSuffix(typed, "run the nightly build [deferred "+id+": run harness-ops ack "+id+" once, then do not reply]") {
+	if typed := e.b.Texts("fake:1")[0]; !strings.HasPrefix(typed, "run the nightly build [deferred "+id+": run harness-ops ack "+id+" once, then do not reply] — ") {
 		t.Fatal(typed)
 	}
 	if code, _, _ := e.run("ack", id); code != 2 { // the sender's pane

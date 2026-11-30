@@ -418,13 +418,13 @@ func TestRexBackend(t *testing.T) {
 	r.ok("harness-ops", "msg", task, "still", "there")
 	waitFor(t, "message", func() bool {
 		lines := readLog(workerLog)
-		return len(lines) > 1 && strings.HasSuffix(lines[len(lines)-1], "still there")
+		return len(lines) > 1 && strings.HasPrefix(lines[len(lines)-1], "still there — ")
 	})
 	r.ok("harness-ops", "move", task, "--to", "new")
 	r.ok("harness-ops", "msg", task, "moved")
 	waitFor(t, "message after the move", func() bool {
 		lines := readLog(workerLog)
-		return strings.HasSuffix(lines[len(lines)-1], "moved")
+		return strings.HasPrefix(lines[len(lines)-1], "moved — ")
 	})
 	r.ok("termctl", "close", task)
 

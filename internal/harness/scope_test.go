@@ -222,7 +222,7 @@ func TestFirstNonDeferSendPiggybacksAttachSuffixOnce(t *testing.T) {
 	if err := r.tasks.MarkScopeTold(r.b, r.other); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(r.b.Texts(r.other.ID)[0], wantSuf) {
+	if !strings.HasPrefix(r.b.Texts(r.other.ID)[0], "check tests"+wantSuf+" — ") {
 		t.Fatalf("message missing suffix: %q", r.b.Texts(r.other.ID)[0])
 	}
 	_, suf2 := r.tasks.PrepareMsg(r.b, r.other, false)

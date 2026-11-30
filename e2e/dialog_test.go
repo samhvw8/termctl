@@ -44,7 +44,7 @@ func TestDialogWatchAndAnswer(t *testing.T) {
 	})
 	t.Log(note)
 	m := dialogFP.FindStringSubmatch(note)
-	if m == nil || !strings.HasPrefix(note, "[agent-ops from "+id+" ") || !strings.Contains(note, "Run this command?") ||
+	if m == nil || !strings.Contains(note, " via harness-ops") || !strings.Contains(note, "Run this command?") ||
 		!strings.Contains(note, "touch fake-file") || !strings.Contains(note, "[persist]") || !strings.Contains(note, "harness-ops answer "+id) {
 		t.Fatal(note)
 	}
@@ -134,7 +134,7 @@ func TestDialogOnASpawnedPane(t *testing.T) {
 	note := notice(1)
 	t.Log(note)
 	m := dialogFP.FindStringSubmatch(note)
-	if m == nil || !strings.HasPrefix(note, "[agent-ops from partner (generic) id="+pane+" ") || !strings.Contains(note, "pane "+pane+" (partner) DIALOG") ||
+	if m == nil || !strings.HasSuffix(note, " — "+pane+" via harness-ops") || !strings.Contains(note, "pane "+pane+" (partner) DIALOG") ||
 		!strings.Contains(note, "touch fake-file") || !strings.Contains(note, "answer: harness-ops answer "+pane+" <n> --expect "+m[1]) {
 		t.Fatal(note)
 	}

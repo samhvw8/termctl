@@ -34,7 +34,7 @@ func TestSubmitUsesSubmitterAndNeverSendText(t *testing.T) {
 	if _, err := r.ops.Msg(r.t, "hello", MsgOpts{Timeout: 60}); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.submitted) != 1 || !strings.HasPrefix(s.submitted[0], tag) || !strings.HasSuffix(s.submitted[0], " hello") {
+	if len(s.submitted) != 1 || s.submitted[0] != "hello — "+tag {
 		t.Fatal(s.submitted)
 	}
 	if typed(r) != nil {

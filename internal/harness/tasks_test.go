@@ -115,7 +115,7 @@ func TestNewSpawnsAndSubmitsBriefWithFooter(t *testing.T) {
 		t.Fatal(r.b.Events[0])
 	}
 	line := r.b.Texts(x.Pane)[0]
-	if !strings.HasPrefix(line, "[task "+x.ID+" from owner] do the thing") ||
+	if !strings.HasPrefix(line, "task "+x.ID+": do the thing") || !strings.HasSuffix(line, " — "+SenderTag(r.owner.Address())) ||
 		!strings.Contains(line, "harness-ops task done "+x.ID+" --status ok|failed|blocked") || strings.Contains(line, "\n") {
 		t.Fatal(line)
 	}
@@ -484,7 +484,7 @@ func TestDoneNotifiesOwner(t *testing.T) {
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "all good")
 	texts := r.b.Texts(r.owner.ID)
-	if len(texts) != 1 || !strings.HasPrefix(texts[0], "[agent-ops from ") || !strings.Contains(texts[0], "RE: task "+x.ID) || !strings.Contains(texts[0], "all good") {
+	if len(texts) != 1 || !strings.HasSuffix(texts[0], " — "+x.Pane+" via harness-ops") || !strings.Contains(texts[0], "RE: task "+x.ID) || !strings.Contains(texts[0], "all good") {
 		t.Fatal(texts)
 	}
 	if r.get(t, x.ID).Notify != "delivered" || len(r.data().Notices) != 0 {

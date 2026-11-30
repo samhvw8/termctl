@@ -48,7 +48,7 @@ func (e *env) run(args ...string) (int, string, string) {
 func TestSendAliasMatchesMsg(t *testing.T) {
 	e := newEnv(t)
 	code, out, _ := e.run("send", "target", "hello", "world")
-	if code != 0 || !strings.Contains(out, "sent to") || !strings.HasSuffix(e.b.Texts("fake:1")[0], " hello world") {
+	if code != 0 || !strings.Contains(out, "sent to") || !strings.HasPrefix(e.b.Texts("fake:1")[0], "hello world — ") {
 		t.Fatal(code, out, e.b.Texts("fake:1"))
 	}
 }
@@ -56,7 +56,7 @@ func TestSendAliasMatchesMsg(t *testing.T) {
 func TestMsgTextMayLookLikeFlags(t *testing.T) {
 	e := newEnv(t)
 	code, _, stderr := e.run("msg", "target", "--", "--force", "is", "text")
-	if code != 0 || !strings.HasSuffix(e.b.Texts("fake:1")[0], " --force is text") {
+	if code != 0 || !strings.HasPrefix(e.b.Texts("fake:1")[0], "--force is text — ") {
 		t.Fatal(code, stderr, e.b.Texts("fake:1"))
 	}
 }
@@ -64,7 +64,7 @@ func TestMsgTextMayLookLikeFlags(t *testing.T) {
 func TestDoubleDashMidMessageStaysInText(t *testing.T) {
 	e := newEnv(t)
 	e.run("msg", "target", "a", "--", "b")
-	if !strings.HasSuffix(e.b.Texts("fake:1")[0], " a -- b") {
+	if !strings.HasPrefix(e.b.Texts("fake:1")[0], "a -- b — ") {
 		t.Fatal(e.b.Texts("fake:1"))
 	}
 }

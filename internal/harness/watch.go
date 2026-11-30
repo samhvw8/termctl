@@ -343,8 +343,7 @@ func paneName(id, label string) string {
 }
 
 func paneTag(d *Data, l *Lease) string {
-	label, harness, cwd := paneInfo(d, l)
-	return fmt.Sprintf("[agent-ops from %s (%s) id=%s folder=%s]", paneName(l.Pane, label), harness, l.Pane, cwd)
+	return SenderTag(l.Pane)
 }
 
 // paneNotice is the owner's notice of a dialog on a pane it started that no running task holds. The
@@ -359,7 +358,7 @@ func paneNotice(d *Data, l *Lease, s Signal) string {
 }
 
 func dialogTag(j *Job, l *Lease) string {
-	return fmt.Sprintf("[agent-ops from %s (%s) id=%s folder=%s]", j.ID, l.Harness, l.Pane, l.Cwd)
+	return SenderTag(l.Pane)
 }
 
 // dialogNotice is the owner's notice of a dialog, with the harness's own reason when its terminal kept one.

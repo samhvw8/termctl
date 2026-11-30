@@ -570,15 +570,23 @@ func (o *Ops) Tag() (string, error) {
 	if me == nil {
 		return "", term.UsageErr("cannot tell which pane this runs in; run inside a terminal pane (backend env vars not set)")
 	}
-	harness := HarnessName(me)
-	name := me.Label
-	if name == "" {
-		name = me.Title
+	return SenderTag(me.Address()), nil
+}
+
+// SenderTag is what ends every message and notice, after " — ": the sender's pane ID, short enough to
+// read and to reply to, and the tool to reply with. An iTerm2 session UUID is cut to its first 8 hex digits,
+// as ls shows it (a bare 8-digit ID routes to iTerm2 from any terminal); other backends keep their
+// prefix, which they need to route.
+func SenderTag(addr string) string {
+	if len(addr) == 36 && strings.Count(addr, "-") == 4 && !strings.Contains(addr, ":") {
+		addr = addr[:8]
 	}
-	if name == "" {
-		name = harness
-	}
-	return fmt.Sprintf("[agent-ops from %s (%s) id=%s folder=%s]", name, harness, me.Address(), me.Folder), nil
+	return addr + " via harness-ops"
+}
+
+// signed puts the sender tag at the end of a line.
+func signed(text, tag string) string {
+	return text + " — " + tag
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
@@ -680,11 +688,11 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 		if file, err = o.writeFile("msg", tag+"\n\n"+text+"\n", p); err != nil {
 			return Sent{}, err
 		}
-		line = tag + " Long message; read the file " + file
+		line = "Long message; read the file " + file
 	} else {
-		line = tag + " " + text
+		line = text
 	}
-	line = Flat(line + opts.Suffix)
+	line = Flat(signed(line+opts.Suffix, tag))
 	typed, err := o.submit(p, line, prof, o.caller(), false)
 	e := o.entry("msg", p)
 	e.Text, e.File, e.Error, e.ID = text, file, errText(err), opts.ID

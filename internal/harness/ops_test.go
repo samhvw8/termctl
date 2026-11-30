@@ -12,7 +12,7 @@ import (
 	"github.com/samhvw8/termctl/internal/termtest"
 )
 
-const tag = "[agent-ops from me-label (python3) id=fake:9 folder=~/w/me]"
+const tag = "fake:9 via harness-ops"
 
 type opsRig struct {
 	ops     *Ops
@@ -45,7 +45,7 @@ func TestMsgSendsTaggedLineThenEnter(t *testing.T) {
 	if _, err := r.ops.Msg(r.t, "hello there", MsgOpts{}); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(typed(r), []string{"text:" + tag + " hello there", "key:enter"}) {
+	if !reflect.DeepEqual(typed(r), []string{"text:hello there — " + tag, "key:enter"}) {
 		t.Fatal(typed(r))
 	}
 }
@@ -67,7 +67,7 @@ func TestMsgForceWipesDraftThenSends(t *testing.T) {
 	if _, err := r.ops.Msg(r.t, "hello", MsgOpts{Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(typed(r), []string{"key:ctrl-u", "text:" + tag + " hello", "key:enter"}) {
+	if !reflect.DeepEqual(typed(r), []string{"key:ctrl-u", "text:hello — " + tag, "key:enter"}) {
 		t.Fatal(typed(r))
 	}
 }
@@ -78,7 +78,7 @@ func TestMsgForceWithoutDraftSendsNoCtrlU(t *testing.T) {
 	if _, err := r.ops.Msg(r.t, "hello", MsgOpts{Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(typed(r), []string{"text:" + tag + " hello", "key:enter"}) {
+	if !reflect.DeepEqual(typed(r), []string{"text:hello — " + tag, "key:enter"}) {
 		t.Fatal(typed(r))
 	}
 }
@@ -90,10 +90,10 @@ func TestLongAndMultilineGoToFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		line := strings.TrimPrefix(typed(r)[0], "text:")
-		if !strings.HasPrefix(line, tag+" Long message; read the file ") || strings.Contains(line, "\n") {
+		if !strings.HasPrefix(line, "Long message; read the file ") || !strings.HasSuffix(line, " — "+tag) || strings.Contains(line, "\n") {
 			t.Fatal(line)
 		}
-		path := strings.SplitN(line, "read the file ", 2)[1]
+		path := strings.TrimSuffix(strings.SplitN(line, "read the file ", 2)[1], " — "+tag)
 		data, err := os.ReadFile(path)
 		head, rest, _ := strings.Cut(string(data), "\n\n")
 		if err != nil || !strings.HasPrefix(head, ProjectOf(r.m)+" · ") || !strings.HasPrefix(rest, tag+"\n\n") || !strings.Contains(rest, body) {
@@ -120,7 +120,7 @@ func TestMessageAtLimitStaysInline(t *testing.T) {
 func TestMessageIsSanitised(t *testing.T) {
 	r := newOps(t)
 	r.ops.Msg(r.t, "a\rb\x1bc", MsgOpts{})
-	if typed(r)[0] != "text:"+tag+" a bc" {
+	if typed(r)[0] != "text:a bc — "+tag {
 		t.Fatalf("%q", typed(r)[0])
 	}
 }
@@ -136,7 +136,7 @@ func TestClearFirstOrdering(t *testing.T) {
 	if _, err := r.ops.Msg(r.t, "after clear", MsgOpts{ClearFirst: true, Timeout: 120}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"text:/clear", "key:enter", "text:" + tag + " after clear", "key:enter"}
+	want := []string{"text:/clear", "key:enter", "text:after clear — " + tag, "key:enter"}
 	if !reflect.DeepEqual(typed(r), want) {
 		t.Fatal(typed(r))
 	}
@@ -331,7 +331,7 @@ func TestSubmitPressesEnterAgainWhenTheTextStays(t *testing.T) {
 	if _, err := r.ops.Msg(r.t, "long text", MsgOpts{}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"text:" + tag + " long text", "key:enter", "key:enter"}
+	want := []string{"text:long text — " + tag, "key:enter", "key:enter"}
 	if !reflect.DeepEqual(typed(r), want) {
 		t.Fatal(typed(r))
 	}
