@@ -45,3 +45,33 @@ func TestBareTargetAlsoResolvesOnTheSpawnBackend(t *testing.T) {
 		t.Errorf("without spawn-backend only your terminal is opened: %v", opened)
 	}
 }
+
+// A message tag names an iTerm2 sender by the first 8 hex digits of its UUID. A reply from tmux must
+// still reach it; a pane here that matches those digits wins, and so does --backend.
+func TestShortITermIDRoutesFromAnotherTerminal(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/x,1,0")
+	t.Setenv("HC_TERMINAL_ID", "")
+	t.Setenv("REX_SESSION", "")
+	t.Setenv("ITERM_SESSION_ID", "")
+	withConfig(t, "")
+	home := termtest.New([]*term.Pane{termtest.MakePane(1, "lead-a", "", "/w", "zsh"), termtest.MakePane(2, "abcdef12", "", "/w", "zsh")}, nil)
+	home.BackendName = "tmux"
+	uuid := "6F2A91C0-1111-2222-3333-444455556666"
+	it := termtest.New([]*term.Pane{{ID: "iterm2:" + uuid, Backend: "iterm2", Native: uuid, Label: "lead"}}, nil)
+	it.BackendName = "iterm2"
+	open := func(name string) (term.Backend, error) {
+		if name == "iterm2" {
+			return it, nil
+		}
+		return home, nil
+	}
+	for target, want := range map[string]string{"6F2A91C0": "iterm2", "6f2a91c0": "iterm2", "abcdef12": "tmux", "deadbeef": "tmux", "lead-a": "tmux"} {
+		b, err := pickBackend(&Options{}, target, open)
+		if err != nil || b.Name() != want {
+			t.Errorf("%s: got %v %v, want %s", target, b, err, want)
+		}
+	}
+	if b, _ := pickBackend(&Options{Backend: "tmux"}, "6F2A91C0", open); b.Name() != "tmux" {
+		t.Errorf("--backend wins: %v", b.Name())
+	}
+}

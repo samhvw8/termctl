@@ -34,6 +34,9 @@ func NewApp() *App {
 
 var itermUUID = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
 
+// itermShort is the iTerm2 ID a message tag shows: the first 8 hex digits of the session UUID.
+var itermShort = regexp.MustCompile(`^[0-9A-Fa-f]{8}$`)
+
 func backendName(o *Options, target string) (string, error) {
 	if o.Backend != "" {
 		return o.Backend, nil
@@ -60,6 +63,30 @@ func defaultBackend(o *Options, target string) (term.Backend, error) {
 // differs: the workers a lead opened there by label must stay reachable by that label. Both lists go
 // through one Resolve, so a target that matches on both is refused like any target that is not unique.
 func pickBackend(o *Options, target string, open func(string) (term.Backend, error)) (term.Backend, error) {
+	b, err := pickBare(o, target, open)
+	if err != nil || o.Backend != "" || b.Name() == "iterm2" || !itermShort.MatchString(strings.TrimSpace(target)) {
+		return b, err
+	}
+	// A message tag names an iTerm2 sender by 8 hex digits. A reply from another terminal must still
+	// reach it: when that ID matches no pane here, look it up on iTerm2.
+	if panes, lerr := b.ListPanes(); lerr == nil {
+		if _, rerr := term.Resolve(panes, target); rerr == nil || !strings.HasPrefix(rerr.Error(), "no pane matches") {
+			return b, nil
+		}
+	}
+	it, ierr := open("iterm2")
+	if ierr != nil || !it.Available() {
+		return b, nil
+	}
+	if panes, lerr := it.ListPanes(); lerr == nil {
+		if _, rerr := term.Resolve(panes, target); rerr == nil {
+			return it, nil
+		}
+	}
+	return b, nil
+}
+
+func pickBare(o *Options, target string, open func(string) (term.Backend, error)) (term.Backend, error) {
 	name, err := backendName(o, target)
 	if err != nil {
 		return nil, err
