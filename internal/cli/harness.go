@@ -205,7 +205,11 @@ func (a *App) tasksFor(o *Options, b term.Backend, sender *term.Pane) *harness.T
 			ref = other.ServerRef()
 		}
 	}
-	return &harness.Tasks{Reg: harness.NewRegistry(""), Backend: b, Sender: sender, SenderRef: ref, Clock: a.Clock, Factory: a.Factory}
+	tasks := &harness.Tasks{Reg: harness.NewRegistry(""), Backend: b, Sender: sender, SenderRef: ref, Clock: a.Clock, Factory: a.Factory}
+	if err := tasks.SeeSession(harness.SessionOf(sender)); err != nil {
+		fmt.Fprintf(a.Err, "harness-ops: warning: could not record this session: %v\n", err)
+	}
+	return tasks
 }
 
 // gaveWork is called when a msg or a spawn's prompt reached pane. A pane the caller started (a pair partner,

@@ -203,6 +203,9 @@ type Profile struct {
 	ReadTrust func([]string) *TrustScreen
 	// InputEndsBlank reports an input box whose last line is empty below text: an Enter became a new line.
 	InputEndsBlank func([]string) bool
+	// SessionEnv is the variable that holds the harness's session ID in the commands it runs, and ResumeFlag
+	// continues a session by that ID. Set only for a harness where the ID was seen to survive a resume.
+	SessionEnv, ResumeFlag string
 }
 
 // IsBusy looks for a busy pattern near the bottom of the screen.
@@ -250,6 +253,8 @@ var Profiles = func() map[string]*Profile {
 	claude.BusyPatterns = []*regexp.Regexp{regexp.MustCompile(`(?i)esc to interrupt`), claudeWorking}
 	claude.ReadDialog = unlessInput(claudeReadDialog, claudeInput) // Claude Code 2.1.326: "Do you want to proceed?", "❯ 1. Yes"
 	claude.ReadTrust = readClaudeTrust
+	// 2.1.334, 2026-12-02: --resume and --continue keep the session ID.
+	claude.SessionEnv, claude.ResumeFlag = "CLAUDE_CODE_SESSION_ID", "--resume"
 	claude.InputEndsBlank = claudeInputEndsBlank
 	claude.ReadScrollbackDialog = claudeReadScrollbackDialog
 

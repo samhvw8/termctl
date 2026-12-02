@@ -265,6 +265,11 @@ func (a *App) resumeCmd(rest []string, o *Options) error {
 	if err != nil {
 		return err
 	}
+	if b, berr := a.OpenBackend(o, ""); berr == nil { // resume is the first call of a session that is back
+		if _, serr := a.openTasks(o, b); serr != nil {
+			fmt.Fprintf(a.Err, "harness-ops: warning: could not tell which pane this runs in: %v\n", serr)
+		}
+	}
 	reg := harness.NewRegistry("")
 	d, err := reg.Read()
 	if err != nil {
@@ -277,7 +282,7 @@ func (a *App) resumeCmd(rest []string, o *Options) error {
 			a.rollup(tasks, []*harness.Task{x}, true)
 			return nil
 		}
-		return a.resumeTask(x)
+		return a.resumeTask(x, d.ResumeCommand(x.ID))
 	}
 	if arg := p.pos[0]; arg != "." && !strings.HasPrefix(arg, "/") && !strings.HasPrefix(arg, "./") && !strings.HasPrefix(arg, "../") && !strings.HasPrefix(arg, "~") {
 		s, serr := d.FindScope(arg, a.myProject(o))
@@ -414,6 +419,9 @@ func (a *App) resumeScope(d *harness.Data, s *harness.Scope, tasks map[string]*h
 	fmt.Fprintf(w, "project %s · created %s\n", orDash(sv.Project), localTime(sv.Created))
 	if sv.About != "" {
 		fmt.Fprintf(w, "about %s\n", sv.About)
+	}
+	if again := d.ResumeCommand(s.ID); again != "" {
+		fmt.Fprintf(w, "continue its session with: %s\n", again)
 	}
 	if rep := scopeLatestReport(d, s.ID); rep != nil {
 		fmt.Fprintf(w, "\n## Latest report\n\n%s (%s)\n", rep.Text, localTime(rep.At))
@@ -560,12 +568,15 @@ func localTime(unix float64) string {
 	return time.Unix(int64(unix), 0).Format("2006-01-02 15:04:05")
 }
 
-func (a *App) resumeTask(x *harness.Task) error {
+func (a *App) resumeTask(x *harness.Task, again string) error {
 	w := a.Out
 	fmt.Fprintf(w, "# Task %s: %s\n\n", x.ID, x.Title)
 	fmt.Fprintf(w, "status %s · harness %s · round %d · worker pane %s · owner %s\n", x.Status, x.Harness, x.Round, orDash(x.Pane), orDash(x.Owner))
 	fmt.Fprintf(w, "project %s · worker folder %s\n", orDash(x.Project), orDash(x.Cwd))
 	fmt.Fprintf(w, "started %s · ended %s\n", localTime(x.Started), localTime(x.Ended))
+	if again != "" {
+		fmt.Fprintf(w, "continue its session with: %s\n", again)
+	}
 	if x.ReviewOf != "" {
 		fmt.Fprintf(w, "reviews task %s (blind: %t)\n", x.ReviewOf, x.Blind)
 	}

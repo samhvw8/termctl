@@ -149,9 +149,11 @@ type Lease struct {
 	Orphaned    float64       `json:"orphaned,omitempty"`
 	Restarted   bool          `json:"restarted,omitempty"`
 	Told        bool          `json:"told,omitempty"`
-	Started     float64       `json:"started"`
-	Ended       float64       `json:"ended,omitempty"`
-	Unknown     Unknown       `json:"-"`
+	// Session is the harness's own session ID, last seen on a call from the pane ("" until then).
+	Session string  `json:"session,omitempty"`
+	Started float64 `json:"started"`
+	Ended   float64 `json:"ended,omitempty"`
+	Unknown Unknown `json:"-"`
 }
 
 // Job is one bounded work assignment: what was asked, its status and its result. Who supervises it, and

@@ -407,8 +407,8 @@ func (t *Tasks) Reconcile() error {
 					d.Notices = append(d.Notices, &Notice{
 						ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef,
 						Tag: scopeTag(s, l), Kind: "exited", Created: now,
-						Text: fmt.Sprintf("scope %s (%s): pane %s %s; rebind with harness-ops attach <new-pane> --name %s",
-							s.Name, s.ID, l.Pane, state, s.Name),
+						Text: fmt.Sprintf("scope %s (%s): pane %s %s; rebind with harness-ops attach <new-pane> --name %s%s",
+							s.Name, s.ID, l.Pane, state, s.Name, resumeNote(l)),
 					})
 					scopeLogs = append(scopeLogs, scopeEv{"scope." + state, *s, *l, state, why})
 				}
@@ -532,7 +532,7 @@ func (t *Tasks) markExited(d *Data, id string, code *int) {
 	}
 	d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Kind: "result",
 		Tag:     SenderTag(l.Pane),
-		Text:    fmt.Sprintf("RE: task %s (%s) exited: %s; its pane stays open, see it with: harness-ops read %s", j.ID, j.Title, why, j.ID),
+		Text:    fmt.Sprintf("RE: task %s (%s) exited: %s; its pane stays open, see it with: harness-ops read %s%s", j.ID, j.Title, why, j.ID, resumeNote(l)),
 		Created: now})
 }
 
