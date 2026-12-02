@@ -211,10 +211,27 @@ func errCode(err error) int {
 	return 0
 }
 
+// refuseShell refuses to type a line into a pane whose foreground program is a shell: its harness has
+// exited, and the shell would run the text as a command (seen on tmux, 2026-12-02). p may be older than the
+// harness in it (a pane just spawned), so a shell is listed again before it counts.
+func (o *Ops) refuseShell(p *term.Pane) error {
+	if !isShell(p.Process) || !o.shellIdle(p) {
+		return nil
+	}
+	return term.Errf(term.CodeGuard, "%s is at a shell (%s), not in a harness: the shell would run the text as a command; start the harness there first",
+		p.Address(), p.Process)
+}
+
 // submit reports typed: the line reached the pane, so an error after it is no refusal.
 func (o *Ops) submit(p *term.Pane, line string, prof *Profile, from string, starting bool) (bool, error) {
 	if prof == nil {
 		prof = ForProcess(p.Process)
+	}
+	// The first line of a spawned generic harness may be meant for a shell (spawn generic --command sh).
+	if !(starting && prof.Name == "generic") {
+		if err := o.refuseShell(p); err != nil {
+			return false, err
+		}
 	}
 	if sub, ok := o.Backend.(term.Submitter); ok {
 		if err := term.CheckText(line); err != nil {
@@ -661,6 +678,9 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 			return Sent{}, term.Errf(term.CodeGuard, "the same message went to %s at %s (%ds ago); not sent again. Pass --again to send it anyway",
 				p.Address(), time.Unix(prev.T, 0).Format("15:04:05"), now-prev.T)
 		}
+	}
+	if err := o.refuseShell(p); err != nil { // before a forced ctrl-u or a message file
+		return Sent{}, err
 	}
 	prof := ForProcess(p.Process)
 	if opts.ClearFirst {

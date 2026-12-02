@@ -286,12 +286,16 @@ type hcTerminal struct {
 	Rows       int               `json:"rows"`
 	Labels     map[string]string `json:"labels"`
 	Foreground *hcForeground     `json:"foreground"`
+	Argv       []string          `json:"argv"` // what the terminal was started with
 	Status     *struct {
 		State string `json:"state"`
 		Kind  string `json:"kind"`
 		Msg   string `json:"msg"`
 	} `json:"status"`
 }
+
+// shellCommand is a shell's name and its first argument when it runs a command: sh -c '...', zsh -lc '...'.
+var shellCommand = regexp.MustCompile(`^-?(sh|bash|zsh|dash|ksh|fish) -[a-z]*c$`)
 
 // hcProcess names the program on a terminal. The foreground name is what the OS calls it, and a
 // program run by an interpreter shows as node or bun, so argv is checked for a known agent too. A
@@ -317,6 +321,9 @@ func hcProcess(fg *hcForeground, agent string) string {
 		}
 	}
 	if !isLauncher(fg.Name) && (len(fg.Argv) == 0 || !isLauncher(filepath.Base(fg.Argv[0]))) {
+		if len(fg.Argv) > 2 && shellCommand.MatchString(fg.Name+" "+fg.Argv[1]) {
+			return fg.Name + " -c" // runs a command (a wrapped harness): not a shell at its prompt, so not named as one
+		}
 		return fg.Name // "git log -- pi" is git: only a launcher runs what follows its "--"
 	}
 	for i, arg := range fg.Argv {
@@ -358,13 +365,17 @@ func (b *HcBackend) pane(e hcListEntry, t *hcTerminal, me string) *Pane {
 	if title == "" {
 		title = t.Name
 	}
+	fg := t.Foreground
+	if fg == nil && len(t.Argv) > 1 && shellCommand.MatchString(e.Agent+" "+t.Argv[1]) {
+		fg = &hcForeground{Name: e.Agent, Argv: t.Argv} // hc names no foreground in a terminal's first second
+	}
 	folder := t.Cwd
 	if t.Foreground != nil && t.Foreground.Cwd != "" {
 		folder = t.Foreground.Cwd
 	}
 	return &Pane{
 		ID: "hc:" + t.Address, Backend: "hc", Native: t.Address, Title: title, Label: t.Labels[hcLabelKey],
-		Process: hcProcess(t.Foreground, e.Agent), Folder: Tilde(folder), Rows: t.Rows, IsSelf: me != "" && t.Address == me,
+		Process: hcProcess(fg, e.Agent), Folder: Tilde(folder), Rows: t.Rows, IsSelf: me != "" && t.Address == me,
 	}
 }
 

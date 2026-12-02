@@ -1854,6 +1854,9 @@ func (t *Tasks) deliver(n Notice) string {
 	if pane == nil {
 		return "owner-gone"
 	}
+	if isShell(pane.Process) {
+		return "held" // the lead's harness has exited: the shell would run the notice as a command
+	}
 	if n.Kind == "dialog" && !ForProcess(pane.Process).Calibrated {
 		return "held" // typed blind, its letters could land in the lead's own menus: task wait returns it
 	}
