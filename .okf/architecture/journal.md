@@ -51,6 +51,7 @@ Before the journal, harness-ops kept its history in three places, and none of th
 | `task.progress` | `Tasks.Progress` (`task progress`) | the progress line, one line; `status` is the task's status (running) |
 | `task.accept`, `task.close`, `task.exited` | `Tasks` | the status, the exit code; a deferred task's pane closed on ok has the text `deferred job reported ok: its pane was closed` |
 | `task.blocked` | the watcher | a deferred task marked blocked after 2 denied dialogs (`denied 2 dialogs`) |
+| `task.return`, `scope.return` | `Tasks.SeeSession` | `the same session is back` |
 | `task.adopt` | `Tasks.Adopt` (`task adopt`) | `adopted from <old owner>`, or the pane a new task was made for |
 | `note` | `harness-ops note` | the start of the text and its `file` |
 

@@ -86,6 +86,8 @@ A task is one harness session doing one job, tracked in `~/.local/state/termctl/
 - `task send` on a ready, failed or blocked task opens the next round in the same session. `task ls` shows the round.
 - `task close` is refused until the task is accepted, unless `--force`.
 - A spawned harness leaves a shell behind, so a crash stays readable. The owner is told when the harness exits.
+- Nothing is typed into a pane back at its shell (exit 6): the shell would run it. A notice waits for the lead's harness, for one hour.
+- Closing and reopening Claude Code in its pane keeps its task or scope: continue the same session (`harness-ops resume <id>` prints the command), and its first call such as `harness-ops resume .` takes the role up again. Another session, or a new pane, does not; use `task adopt` or `attach --name`.
 - The owner is told with a tagged `RE: task ...` message. If the owner's input line holds a draft, the result stays pending. Any later harness-ops call delivers it, for one hour.
 - `task wait --any` returns each finished task once, so repeated calls walk through the results.
 - `task progress` stores the worker's latest line (shown in `task ls` and `task show`) without changing the status; `--notify` also tells the lead, the latest line only. The watcher tells the lead once when a running worker on a calibrated harness looks idle for 10 minutes without `task done` or progress (`task ls`: `running stalled`).

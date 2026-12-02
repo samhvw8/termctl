@@ -95,6 +95,19 @@ Tests: `TestDepthLimit`, `TestSubDepthTreeMaxAndTheRoleCard`, `TestTreeMaxCounts
 
 Tests: `TestAdoptATask`, `TestAdoptKeepsTheSubtreeAndRecomputesTheTree`, `TestAdoptAPaneWithNoTask`, `TestCloseLeavesPaneOpenWhenAnotherOrNewerTaskExists`, `TestAdoptReopensExitedOrLostTaskOnLivePane`, `TestReconcileNotesWhenExitedHarnessIsBack`.
 
+# Restarted harness
+
+A harness closed and reopened in its pane (an update) keeps its role when it continues the same session (code: `internal/harness/session.go`).
+
+- **Session ID.** On a call from a pane that runs Claude Code, `SeeSession` stores `CLAUDE_CODE_SESSION_ID` as `session` on the pane's active `Lease`. The calls are those that open the registry with a sender: `whoami`, `task`, `attach`, `report`, `scope`, `ls --mine`, `msg`, `resume`. A pane that never made one has no ID. Only a profile with `SessionEnv` has IDs. Claude Code 2.1.334 keeps its ID through `--resume` and `--continue`; omp and agy were not checked and keep the `[harness back; task adopt <pane>]` mark.
+- **Return.** After an exit, the first such call with the same ID makes the pane's newest lease active again: same lease, owner, `sub_depth`, `tree_max` and sub-tasks. A task is `running` again, its round unchanged. Undelivered exit notices are dropped and the lead gets one `progress` notice. A task that is closed, or a scope that is dropped or bound to another pane, does not return.
+- **Strangers.** Another ID, no ID, or another harness changes nothing. Not caught: a scope whose harness is replaced between two checks never reads as exited, so a new session there is taken as its own (`/clear` changes the ID too).
+- **Lost panes** do not return: use `attach <new-pane> --name <name>`. A rebind without `--sub-depth` or `--tree-max` keeps the limits of the scope's last lease, narrowed to what the caller may give; a dropped scope starts anew.
+- **Resume command.** The exit notice and `resume` print `claude --resume <id>`. Run it in the pane's folder.
+- **Shell guard.** Nothing is typed into a pane whose foreground is a shell (`Ops.refuseShell`, exit 6): the shell ran a message as a command. A notice to such a lead is held, and expires after the usual hour. So a lead that is a plain shell gets no notices. Exempt: the first prompt of a spawned `generic` harness, which may be a shell on purpose. `termctl send` and single keys are raw and are not guarded.
+
+Tests: `TestSameSessionReturnsToItsScopeAndAStrangerDoesNot`, `TestSameSessionReturnsToItsTask`, `TestReturnInvariants`, `TestRebindKeepsTheLimits`, `TestNothingIsTypedIntoAShell`, `TestMessageToAShellIsRefused`, `TestRestartedHarnessKeepsItsScope`.
+
 # Surviving tabs
 
 `Ops.Spawn` wraps the command as `<cmd>; s=$?; <hook>; <message>; exec "$SHELL" -l`, so a shell remains and a crash stays readable. The hook is `harness-ops task exited <id> --code <s>`. Without it an owner waiting for the `RE: task` line would never hear, because nothing polls. Reconcile is the fallback: a launched task whose pane now runs a bare shell has exited. `launched` keeps a login shell at startup from counting.
@@ -172,6 +185,7 @@ Each round also delivers held-back results. The watcher runs on a dual cadence (
 | `task close` refuses a task the lead has not accepted, without `--force`. `task new --reuse` refuses a pane holding an active Scope or open task. | 6 |
 | A pane reused with `--reuse` or attached via `attach` is never closed by `task close`. | none |
 | 6 running tasks per owner (attached Scopes take `0` task slots and `0` `tree_max` slots). Depth comes from the owner pane's active lease, at most `TERMCTL_MAX_DEPTH` (default 4). | 6 |
+| Nothing is typed into a pane at a shell, with `--force` too ([restarted harness](#restarted-harness)). | 6 |
 | A leaf task/scope (`--sub-depth 0`) starts no task, no `spawn`, and no `attach` (`placeLease`); a sub-task/scope may only narrow `--sub-depth` and `--tree-max`; running tasks in a tree stay under `tree_max` (default 12). | 6 |
 | `attach --force` or `task adopt --force` overrides a live old owner; `--notify` checks drafts first (exit 4 before mutating the registry). | 6, 4 |
 | `msg` of the same text to the same pane within 10 minutes needs `--again` ([journal](journal.md#idempotency-key)). | 6 |
