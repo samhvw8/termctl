@@ -329,6 +329,32 @@ type AttachOpts struct {
 	Force       bool
 }
 
+// keepCaps gives a rebind (a name whose scope is not dropped) the limits of the scope's last lease where
+// the caller gave none, narrowed to what the caller may give.
+func (o *AttachOpts) keepCaps(d *Data, project string, pl *Lease, maxDepth int) {
+	if o.Name == "" {
+		return
+	}
+	s := scopeByProjectName(d, project, o.Name)
+	if s == nil || s.Dropped {
+		return
+	}
+	l := latestScopeLease(d, s.ID)
+	if l == nil {
+		return
+	}
+	c := capsOf(pl, maxDepth)
+	if !o.HasSubDepth {
+		o.SubDepth = max(0, min(l.SubDepth, c.sub-1, maxDepth-c.depth-1))
+	}
+	if !o.HasTreeMax {
+		o.TreeMax = l.TreeMax
+		if pl != nil {
+			o.TreeMax = min(l.TreeMax, c.treeMax)
+		}
+	}
+}
+
 // Attach binds an existing pane to a durable Scope under the caller's supervision.
 // Returns the ScopeView, whether it updated an existing attached scope in place, and any error.
 func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
@@ -374,6 +400,8 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 		}
 	}
 
+	asked := o
+	o.keepCaps(d, callerProject, activeLeaseForPane(d, me.ID, t.callerRef()), maxDepth)
 	cur := activeLeaseForPane(d, p.ID, ref)
 	// Pre-flight validation before --notify draft check or registry mutation.
 	if cur != nil && cur.Scope != "" {
@@ -429,6 +457,8 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 	oldOwner := ""
 	err = t.Reg.Update(func(d *Data) error {
 		now := t.clock().Now()
+		o := asked
+		o.keepCaps(d, callerProject, activeLeaseForPane(d, me.ID, t.callerRef()), maxDepth)
 		for _, j := range d.Jobs {
 			jl := d.leaseOf(j)
 			if open(j.Status) && !j.Closed && jl.Pane == p.ID && sameServer(jl.Ref, ref) {

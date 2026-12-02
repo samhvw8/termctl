@@ -46,7 +46,8 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               answer Claude Code's folder-trust prompt at startup when the folder is under a root
                                               in ~/.config/termctl/trust-roots (the user's file; none: exit 6); otherwise it stays
   attach TARGET [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--notify] [--force]
-                                              attach an existing pane as a durable Scope (silent by default; 0 task slots)
+                                              attach an existing pane as a durable Scope (silent by default; 0 task slots);
+                                              a rebind by --name keeps the scope's limits unless you give new ones
   detach TARGET [--keep] [--notify]           end supervision of a scope or pane without closing it (drops unless --keep)
   report [--notify] TEXT...                   attached scope reports one line of progress, resetting its stall timer
   scope ls [--all] [--tree] [--json]          list scopes (--tree nests child tasks and sub-scopes)
