@@ -18,7 +18,7 @@ Parsers were checked against screens of real harnesses on 2026-11-09. A scratch 
 
 | Harness | Input line | Notes |
 |---|---|---|
-| claude | `❯` between `─` rules | Calibrated. A named session ends the top rule with `── name ─`. An empty box can show `Try "..."`: treated as empty. Status lines below the box tick, so idle ignores them. |
+| claude | `❯` between `─` rules | Calibrated. A named session ends the top rule with `── name ─`. An empty box can show `Try "..."`, or `Resend your message to try again` after an API error (seen 2026-12-03): both treated as empty. Status lines below the box tick, so idle ignores them. |
 | omp | `╰─` | Calibrated. ctrl-u clears. Braille spinner marks busy. |
 | opencode | `┃` box above `╹▀` | Read on a fresh screen only. Placeholder `Ask anything…` is treated as empty. Not marked calibrated. |
 | agy | `>` between the widest `─` rules | Calibrated on Antigravity CLI 1.5.9, 2026-11-14. Past messages sit under shorter 60-column rules that also start with `>`, so only the widest rules count. A task panel can add a third rule below the box. An empty box names the mode, `... (shift+tab to cycle)`: treated as empty. A dialog (trust, file access) hides the box. Detected by the process `agy`; before it was a main process, its MCP children made it look like `node`. |

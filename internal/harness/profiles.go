@@ -7,8 +7,8 @@ import (
 )
 
 var (
-	ruleRe              = regexp.MustCompile(`^─{10,}(?: .+ ─+)?$`) // a named session ends the top rule with "── name ─"
-	claudePlaceholder   = regexp.MustCompile(`^Try ".*"$`)          // an empty Claude Code box shows a suggestion
+	ruleRe              = regexp.MustCompile(`^─{10,}(?: .+ ─+)?$`)                             // a named session ends the top rule with "── name ─"
+	claudePlaceholder   = regexp.MustCompile(`^(?:Try ".*"|Resend your message to try again)$`) // an empty Claude Code box shows a suggestion, or after an API error a resend hint
 	claudeWorking       = regexp.MustCompile(`(?m)^\s*\S\s+\S+…\s*\(`)
 	opencodePlaceholder = regexp.MustCompile(`^Ask anything….*$`)
 	ompPrompt           = regexp.MustCompile(`^\s*╰─\s?(.*)$`)

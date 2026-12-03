@@ -68,6 +68,27 @@ func TestClaudeInput(t *testing.T) {
 	}
 }
 
+// After an API error, the empty Claude Code box shows a hint to resend. Read from a live pane
+// (2026-12-03, task tb3eb06): harness-ops read it as a draft and refused every message with exit 4.
+func TestClaudeInputAfterAnAPIError(t *testing.T) {
+	screen := []string{
+		"⬤  Claude",
+		"╭───────────────────────────────────────────────────────────────────╮",
+		"│ API Error: Connection lost mid-response. The response above may   │",
+		"│ be incomplete.                                                    │",
+		"╰───────────────────────────────────────────────────────────────────╯",
+		"",
+		"✻ Waiting for 1 background agent to finish",
+		"                                                      176131 tokens",
+		"─────────────────────────────────────────────────────────────────────",
+		"❯ Resend your message to try again",
+		"─────────────────────────────────────────────────────────────────────",
+		"  ◆ Opus 5.5 · Med | ◎ STE Lite | # Task tb3eb06 brief from termctl",
+		"  ⏵⏵ auto mode on · 2 background tasks · ↓ to manage",
+	}
+	eq(t, draftOf(t, "claude", screen), "")
+}
+
 // A named Claude Code session prints its name in the top rule of the input box.
 var claudeNamedIdle = []string{
 	"          - speaks as                              1 new message (click) ↓",

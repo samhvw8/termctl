@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-03
+* 14:57 **Update**: Claude profile: the resend hint after an API error counts as an empty box
+
 ## 2026-12-02
 * **Release**: v0.16.0 — a restarted Claude Code keeps its role, nothing is typed into a shell, a rebind keeps its limits (the entry below), and the arrange hotkeys of 2026-11-30. Verified: `mise run check` with e2e, `test:hc`, `test:rex`, `test:iterm`; real Claude Code 2.1.334 on tmux: 10 of 10 restarts kept lease and limits, 0 of 10 other sessions got the role, 0 of 20 messages ran in a shell. Runs: as the entry below.
 * **Fix**: closing and reopening a harness to update it lost its role, and a `msg` to a pane back at its shell was run by the shell as a command (private tmux: a file was created). Now nothing is typed into a shell (exit 6; notices are held), the same Claude Code session takes its exited task or scope up again, `resume` and the exit notice print the resume command, and a rebind keeps `sub_depth` and `tree_max`. Claude Code 2.1.334 keeps its session ID through `--resume` and `--continue`; omp and agy not checked. On hc a harness under `sh -c` read as `sh` and was refused (found by `TestHcMsgShowsHerdrTag` before release); it now reads as `sh -c`. See [restarted harness](architecture/tasks.md#restarted-harness). Runs: one field per lease, one registry read per call from a Claude Code pane, one terminal lookup per `resume`.
