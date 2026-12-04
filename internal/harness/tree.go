@@ -139,12 +139,17 @@ func roleName(j *Job, l *Lease) string {
 }
 
 // paneTitle names a task's pane: role, ID and title, so a tab or a badge says what it is at a glance. A
-// deferred task stands alone (it reports to no one), so it carries no role: its ID and title only.
+// badge takes the place of the role name and the real role word follows it (badgeRole). A deferred task
+// stands alone (it reports to no one): without a badge it shows DEFER.
 func paneTitle(j *Job, l *Lease) string {
-	s := roleName(j, l) + " · " + j.ID
-	if j.Defer {
-		s = j.ID
+	role := roleName(j, l)
+	switch {
+	case l.Badge != "":
+		role = badgeRole(l.Badge, j.ReviewOf != "", l.SubDepth)
+	case j.Defer:
+		role = "DEFER"
 	}
+	s := role + " · " + j.ID
 	if j.Title != "" {
 		s += " · " + j.Title
 	}

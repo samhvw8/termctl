@@ -42,10 +42,10 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   clear [--force] [--timeout S] TARGET        /clear alone, then wait for idle
   wait-idle [--timeout S] TARGET
   spawn HARNESS [--where auto|tab|split|window] [--cwd D] [--prompt T | --prompt-file F] [--label L] [--command CMD] [--timeout S]
-        [--accept-trust]                      refused (exit 6) from a leaf task (--sub-depth 0). --accept-trust (spawn and task new):
+        [--badge TEXT] [--accept-trust]       refused (exit 6) from a leaf task (--sub-depth 0). --accept-trust (spawn and task new):
                                               answer Claude Code's folder-trust prompt at startup when the folder is under a root
                                               in ~/.config/termctl/trust-roots (the user's file; none: exit 6); otherwise it stays
-  attach TARGET [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--notify] [--force]
+  attach TARGET [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--badge TEXT] [--notify] [--force]
                                               attach an existing pane as a durable Scope (silent by default; 0 task slots);
                                               a rebind by --name keeps the scope's limits unless you give new ones
   detach TARGET [--keep] [--notify]           end supervision of a scope or pane without closing it (drops unless --keep)
@@ -69,12 +69,16 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               (dialog or idle prompt; else simply the next pane) main, and focus it
                                               L: even, rows, columns, tiled, main-left, main-top
   name LABEL                                  label the current pane
+  badge (TARGET | self) (TEXT... | --clear)   name a pane's job on its badge and tab title: your own pane, a task or scope
+                                              you lead, or one below it (never your lead's). The real role follows it
+                                              (UAT LEAD · t1); LEAD, REVIEWER, SUPERAGENT and WORKER are refused on a
+                                              supervised pane. At most 24 characters. --badge on spawn, attach, task new
   whoami
   answer TARGET N --expect FP [--persist]     choose N in the dialog FP on a pane you started/attached or a task's worker;
                                               TARGET: the pane, scope, lease, or task ID. A [persist] choice needs --persist
   deny TARGET --expect FP                     cancel the dialog FP with Esc; never presses Enter
   task new HARNESS --title T (--brief TEXT | --brief-file F) [--cwd D] [--where W] [--reuse TARGET] [--command CMD] [--max N] [--timeout S]
-           [--sub-depth K] [--tree-max M] [--defer [--wait-ack [S]]] [--accept-trust]
+           [--sub-depth K] [--tree-max M] [--badge TEXT] [--defer [--wait-ack [S]]] [--accept-trust]
                                               --sub-depth K: levels below the task may start (default 0: a leaf, whose own task
                                               new exits 6); a sub-task may only narrow K and M. --tree-max M: running tasks in the
                                               tree (default 12 at the root, inherited). TERMCTL_MAX_DEPTH (default 4) caps the depth.
@@ -456,6 +460,8 @@ func (a *App) harness(argv []string) error {
 		return a.configCmd(rest)
 	case "attach":
 		return a.attachCmd(rest, o)
+	case "badge":
+		return a.badgeCmd(rest, o)
 	case "detach":
 		return a.detachCmd(rest, o)
 	case "report":
@@ -675,7 +681,7 @@ func (a *App) harness(argv []string) error {
 		fmt.Fprintf(a.Out, "idle: %s\n", pane.Address())
 		return nil
 	case "spawn":
-		p, err := parseArgs(rest, []string{"--accept-trust"}, []string{"--where", "--cwd", "--prompt", "--prompt-file", "--label", "--command", "--timeout"}, -1)
+		p, err := parseArgs(rest, []string{"--accept-trust"}, []string{"--where", "--cwd", "--prompt", "--prompt-file", "--label", "--command", "--timeout", "--badge"}, -1)
 		if err != nil {
 			return err
 		}
@@ -708,7 +714,7 @@ func (a *App) harness(argv []string) error {
 		if err != nil {
 			return err
 		}
-		pane, err := tasks.Spawn(p.pos[0], where, cwdOr(p.vals["--cwd"]), harness.SpawnOpts{Prompt: p.vals["--prompt"], PromptFile: p.vals["--prompt-file"], Label: p.vals["--label"], Command: p.vals["--command"], Timeout: timeout, Trust: trust})
+		pane, err := tasks.Spawn(p.pos[0], where, cwdOr(p.vals["--cwd"]), harness.SpawnOpts{Prompt: p.vals["--prompt"], PromptFile: p.vals["--prompt-file"], Label: p.vals["--label"], Command: p.vals["--command"], Timeout: timeout, Trust: trust, Badge: p.vals["--badge"]})
 		if err != nil {
 			return trustHint(err, trust, p.pos[0], cwdOr(p.vals["--cwd"]))
 		}
@@ -1151,9 +1157,9 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 	switch cmd {
 	case "new":
 		rest = optionalValue(rest, "--wait-ack", "30", []string{"--title", "--brief", "--brief-file", "--cwd", "--where", "--reuse", "--command",
-			"--max", "--timeout", "--sub-depth", "--tree-max", "--backend", "-L"}, false)
+			"--max", "--timeout", "--sub-depth", "--tree-max", "--badge", "--backend", "-L"}, false)
 		bools = []string{"--defer", "--accept-trust"}
-		vals = []string{"--title", "--brief", "--brief-file", "--cwd", "--where", "--reuse", "--command", "--max", "--timeout", "--wait-ack", "--sub-depth", "--tree-max"}
+		vals = []string{"--title", "--brief", "--brief-file", "--cwd", "--where", "--reuse", "--command", "--max", "--timeout", "--wait-ack", "--sub-depth", "--tree-max", "--badge"}
 	case "ls":
 		bools = []string{"--all", "--tree", "--json"}
 	case "show":
@@ -1243,7 +1249,7 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 		}
 		t, err := tasks.New(harness.NewOpts{Harness: p.pos[0], Title: p.vals["--title"], Brief: p.vals["--brief"], BriefFile: p.vals["--brief-file"],
 			Cwd: cwdOr(p.vals["--cwd"]), Where: p.vals["--where"], Reuse: p.vals["--reuse"], Command: p.vals["--command"], MaxTasks: maxTasks, Timeout: timeout,
-			Defer: p.bools["--defer"], SubDepth: subDepth, TreeMax: treeMax, Trust: trust})
+			Defer: p.bools["--defer"], SubDepth: subDepth, TreeMax: treeMax, Trust: trust, Badge: p.vals["--badge"]})
 		if err != nil {
 			return trustHint(err, trust, p.pos[0], cwdOr(p.vals["--cwd"]))
 		}

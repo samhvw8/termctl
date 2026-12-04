@@ -23,8 +23,13 @@ func TestPaneTitleAndRoleNameReadSplitJobAndLease(t *testing.T) {
 		{Job{ID: "t1", Title: "port"}, Lease{SubDepth: 0}, "WORKER", "WORKER · t1 · port"},
 		{Job{ID: "t2", Title: "lead"}, Lease{SubDepth: 1}, "LEAD", "LEAD · t2 · lead"},
 		{Job{ID: "t3"}, Lease{SubDepth: 2}, "LEAD OF LEADS", "LEAD OF LEADS · t3"},
-		{Job{ID: "t4", Title: "cleanup", Defer: true}, Lease{SubDepth: 1}, "LEAD", "t4 · cleanup"},
-		{Job{ID: "t5", Defer: true}, Lease{SubDepth: 0}, "WORKER", "t5"},
+		{Job{ID: "t4", Title: "cleanup", Defer: true}, Lease{SubDepth: 1}, "LEAD", "DEFER · t4 · cleanup"},
+		{Job{ID: "t5", Defer: true}, Lease{SubDepth: 0}, "WORKER", "DEFER · t5"},
+		{Job{ID: "t7", Title: "c2"}, Lease{Badge: "QA"}, "WORKER", "QA · t7 · c2"},
+		{Job{ID: "t8"}, Lease{Badge: "UAT", SubDepth: 1}, "LEAD", "UAT LEAD · t8"},
+		{Job{ID: "t9"}, Lease{Badge: "RELEASE", SubDepth: 2}, "LEAD OF LEADS", "RELEASE LEAD+ · t9"},
+		{Job{ID: "ta", ReviewOf: "t1"}, Lease{Badge: "SECURITY"}, "REVIEWER", "SECURITY REVIEWER · ta"},
+		{Job{ID: "tb", Defer: true}, Lease{Badge: "DOCS"}, "WORKER", "DOCS · tb"},
 		{Job{ID: "t6", Title: "check", ReviewOf: "t1"}, Lease{SubDepth: 2}, "REVIEWER", "REVIEWER · t6 · check"},
 	}
 	for _, c := range cases {

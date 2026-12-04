@@ -581,6 +581,7 @@ type NewOpts struct {
 	Defer                                                        bool        // a deferred job: ack once, no notice, closed on ok
 	SubDepth, TreeMax                                            int         // levels below it may start (0: a leaf); running tasks in its tree (0: inherit)
 	Trust                                                        *TrustRoots // --accept-trust: answer a folder-trust prompt under these roots
+	Badge                                                        string      // --badge: a name for the pane's job (CleanBadge)
 }
 
 func holdsTask(d *Data, paneID string) bool {
@@ -657,7 +658,7 @@ func (t *Tasks) reserveWith(owner *term.Pane, o NewOpts, pane *term.Pane, rp res
 		j := &Job{ID: newJobID(d), Title: o.Title, Status: "running", Started: now, Notify: "none", Owned: pane == nil, Round: 1, ReviewOf: o.ReviewOf,
 			Blind: o.Blind, Defer: o.Defer}
 		l := &Lease{ID: newLeaseID(d), Owner: owner.ID, OwnerRef: t.SenderRef, Ref: ref, Harness: o.Harness, Cwd: o.Cwd,
-			Project: ProjectOf(owner), Job: j.ID, State: "active", Started: now}
+			Project: ProjectOf(owner), Job: j.ID, State: "active", Started: now, Badge: o.Badge}
 		if rp.forAdopt {
 			l.Launched = true
 			l.Label = rp.label
@@ -734,6 +735,13 @@ func (t *Tasks) WarnUncalibratedLead() {
 func (t *Tasks) New(o NewOpts) (*Task, error) {
 	if (o.Brief == "") == (o.BriefFile == "") {
 		return nil, term.UsageErr("use exactly one of --brief or --brief-file")
+	}
+	if o.Badge != "" {
+		b, err := CleanBadge(o.Badge, false)
+		if err != nil {
+			return nil, err
+		}
+		o.Badge = b
 	}
 	brief := o.Brief
 	if o.BriefFile != "" {
@@ -962,6 +970,13 @@ func (t *Tasks) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, e
 			return nil, err
 		}
 	}
+	if opts.Badge != "" {
+		b, err := CleanBadge(opts.Badge, false)
+		if err != nil {
+			return nil, err
+		}
+		opts.Badge, opts.Title = b, b
+	}
 	ref := t.Backend.ServerRef()
 	opts.Owned = t.owned()
 	opts.Wrap = func(cmd string) string { return SurvivingCommand(cmd, "") }
@@ -975,7 +990,7 @@ func (t *Tasks) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, e
 			}
 			now := t.clock().Now()
 			l := &Lease{ID: newLeaseID(d), Owner: owner, OwnerRef: t.SenderRef, Pane: p.ID, Ref: ref, Harness: harness, Label: opts.Label,
-				Cwd: cwd, Project: ProjectOf(t.Sender), State: "active", Launched: true, Started: now}
+				Cwd: cwd, Project: ProjectOf(t.Sender), State: "active", Launched: true, Started: now, Badge: opts.Badge}
 			if err := placeLease(d, l, pl, 0, 0, depthLimit, false); err != nil {
 				return err
 			}
@@ -2010,7 +2025,7 @@ func (t *Tasks) CloseWithNote(id string, force bool) (*Task, string, error) {
 				}
 				bare := &Lease{ID: lid, Owner: l.Owner, OwnerRef: l.OwnerRef, Pane: l.Pane, Ref: l.Ref, Harness: l.Harness,
 					Label: label, Cwd: l.Cwd, Project: l.Project, Parent: l.Parent, Root: root, Depth: l.Depth, SubDepth: l.SubDepth,
-					TreeMax: l.TreeMax, State: "active", Launched: true, Started: now}
+					TreeMax: l.TreeMax, State: "active", Launched: true, Started: now, Badge: l.Badge}
 				d.Leases[bare.ID] = bare
 			}
 		}

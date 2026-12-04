@@ -327,6 +327,7 @@ type AttachOpts struct {
 	HasTreeMax  bool
 	Notify      bool
 	Force       bool
+	Badge       string // --badge: a name for the pane's job; a rebind without it keeps the scope's
 }
 
 // keepCaps gives a rebind (a name whose scope is not dropped) the limits of the scope's last lease where
@@ -370,6 +371,13 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 	}
 	if o.Stall < 0 {
 		return nil, false, term.UsageErr("--stall must not be negative")
+	}
+	if o.Badge != "" {
+		b, err := CleanBadge(o.Badge, false)
+		if err != nil {
+			return nil, false, err
+		}
+		o.Badge = b
 	}
 	maxDepth, err := envInt("TERMCTL_MAX_DEPTH", defaultMaxDepth)
 	if err != nil {
@@ -641,6 +649,10 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 			}
 			d.Leases[l.ID] = l
 		}
+		if o.Badge != "" {
+			s.Badge = o.Badge
+		}
+		l.Badge = s.Badge
 		s.Lease = l.ID
 		s.Dropped = false
 		outScope, outLease = *s, *l
@@ -651,6 +663,11 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 		return nil, false, err
 	}
 	t.applyRenames(renames)
+	if outLease.Badge != "" { // the pane keeps its own title until a badge is asked for
+		if err := term.SetTitle(b, p, scopeTitle(outLease.Badge, &outLease, outScope.Name)); err != nil {
+			Warn(fmt.Sprintf("could not show the badge: %v", err))
+		}
+	}
 	if takenOver {
 		t.logScope("scope.adopt", &outScope, &outLease, "live", "adopted from "+oldOwner)
 		if _, ferr := t.FlushPending(); ferr != nil {

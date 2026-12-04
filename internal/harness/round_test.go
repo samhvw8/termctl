@@ -684,7 +684,7 @@ func TestAdoptRenamesPaneWhenRoleChanges(t *testing.T) {
 func TestDeferredTaskSendDoesNotRenamePane(t *testing.T) {
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "cleanup", Defer: true, SubDepth: 1})
-	wantTitle := x.ID + " · cleanup"
+	wantTitle := "DEFER · " + x.ID + " · cleanup"
 	if got := r.pane(x).Title; got != wantTitle {
 		t.Fatalf("initial title %q, want %q", got, wantTitle)
 	}

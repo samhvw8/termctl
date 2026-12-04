@@ -132,6 +132,7 @@ type Lease struct {
 	Root     string `json:"root,omitempty"`
 	Depth    int    `json:"depth"`
 	SubDepth int    `json:"sub_depth,omitempty"` // levels below this pane may start (0: a leaf)
+	Badge    string `json:"badge,omitempty"`     // a name for the pane's job, set by badge or --badge; the role word follows it
 	TreeMax  int    `json:"tree_max,omitempty"`  // running jobs allowed in this tree
 
 	Job   string `json:"job,omitempty"`   // d.Jobs[Job]
@@ -192,6 +193,7 @@ type Scope struct {
 	Project    string  `json:"project"`
 	Lease      string  `json:"lease,omitempty"`
 	StallAfter float64 `json:"stall_after,omitempty"`
+	Badge      string  `json:"badge,omitempty"` // kept for a rebind: the new pane shows it again
 	Dropped    bool    `json:"dropped,omitempty"`
 	Created    float64 `json:"created"`
 	Unknown    Unknown `json:"-"`

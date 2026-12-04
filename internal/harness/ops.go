@@ -766,6 +766,7 @@ func Flat(text string) string {
 // SpawnOpts are options of Spawn. OnCreated runs before the wait, so a harness that never gets ready stays closable.
 type SpawnOpts struct {
 	Prompt, PromptFile, Label, Command, Title string
+	Badge                                     string // Tasks.Spawn: kept on the pane's lease; the title shows it
 	Timeout                                   float64
 	OnCreated                                 func(*term.Pane) error
 	Wrap                                      func(string) string   // final form of the command; nil leaves it as is

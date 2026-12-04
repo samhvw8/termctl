@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) attachCmd(rest []string, o *Options) error {
-	p, err := parseArgs(rest, []string{"--notify", "--force"}, []string{"--name", "--about", "--stall", "--sub-depth", "--tree-max"}, -1)
+	p, err := parseArgs(rest, []string{"--notify", "--force"}, []string{"--name", "--about", "--stall", "--sub-depth", "--tree-max", "--badge"}, -1)
 	if err != nil {
 		return err
 	}
@@ -18,7 +18,7 @@ func (a *App) attachCmd(rest []string, o *Options) error {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return term.UsageErr("usage: attach <pane> [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--notify] [--force]")
+		return term.UsageErr("usage: attach <pane> [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--badge TEXT] [--notify] [--force]")
 	}
 	var stall float64
 	_, hasStall := p.vals["--stall"]
@@ -60,6 +60,7 @@ func (a *App) attachCmd(rest []string, o *Options) error {
 		HasTreeMax:  hasTreeMax,
 		Notify:      p.bools["--notify"],
 		Force:       p.bools["--force"],
+		Badge:       p.vals["--badge"],
 	})
 	if err != nil {
 		return err
