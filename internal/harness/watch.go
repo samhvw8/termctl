@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +37,71 @@ type Signal struct {
 	// Idle: a calibrated harness, not working, no dialog, its input line read and empty. Only an idle look
 	// counts toward a stall; any other look ends the idle stretch.
 	Idle bool
+	// Evidence says what the look was decided on, for a stall notice: "status=<state|none>,
+	// screen=<busy|stale-busy|not-busy>, view=<changed|unchanged>". Never screen text: the owner reads it.
+	Evidence string
+	// Disagree: the terminal's status says the program is not working while its screen shows live work.
+	Disagree bool
+	// Tail is the last few lines above the input box of an idle look, for the watcher's own log only.
+	Tail []string
+}
+
+// busyFresh is how long a busy line above the input box counts as work after the screen last changed. A
+// live turn moves its timer or token count every second; a line left by a turn that died never moves.
+const busyFresh = 60.0
+
+// viewSeen is the last screen of a pane, by its stable view's hash, and when that view last changed.
+type viewSeen struct {
+	sum     [32]byte
+	changed float64
+}
+
+// viewFresh reports whether the pane's stable view changed in the last busyFresh seconds. A pane seen for
+// the first time counts as changed now. The record lives as long as the watcher process.
+func (t *Tasks) viewFresh(pane string, prof *Profile, lines []string, at float64) bool {
+	view := lines
+	if prof.StableView != nil {
+		view = prof.StableView(lines)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(view, "\n")))
+	t.viewMu.Lock()
+	defer t.viewMu.Unlock()
+	if t.views == nil {
+		t.views = map[string]viewSeen{}
+	}
+	v, ok := t.views[pane]
+	if !ok || v.sum != sum {
+		v = viewSeen{sum: sum, changed: at}
+		t.views[pane] = v
+	}
+	return at-v.changed < busyFresh
+}
+
+// lookEvidence names what a look was decided on (Signal.Evidence).
+func lookEvidence(state string, footer, above, fresh bool) string {
+	screen := "not-busy"
+	switch {
+	case footer || (above && fresh):
+		screen = "busy"
+	case above:
+		screen = "stale-busy"
+	}
+	view := "unchanged"
+	if fresh {
+		view = "changed"
+	}
+	return "status=" + state + ", screen=" + screen + ", view=" + view
+}
+
+// lastLines returns the last n lines that are not blank.
+func lastLines(lines []string, n int) []string {
+	var out []string
+	for i := len(lines) - 1; i >= 0 && len(out) < n; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			out = append([]string{lines[i]}, out...)
+		}
+	}
+	return out
 }
 
 // Source finds signals for the panes of leases. The screen source reads each worker's screen.
@@ -213,12 +279,22 @@ func (t *Tasks) read(ws []worker, status map[string]term.ProgramStatus) []Signal
 	}
 	var out []Signal
 	for i, w := range ws {
-		working := false
+		// Working by the program's own status, or by its screen: a busy pattern the harness draws from the
+		// input box down, or one above the box while the screen still changes. Both are read whatever the
+		// status says: a status can be stale (2026-12-04: a 50-minute thinking step was told stalled).
+		statusWorking, state := false, "none"
 		if st, ok := status[w.p.ID]; ok && st.State != "" {
-			working = st.State == "working" || st.Blocked()
-		} else if screens[i] != nil {
-			working = w.prof.IsBusy(screens[i])
+			statusWorking, state = st.State == "working" || st.Blocked(), st.State
 		}
+		var footer, above, fresh bool
+		if screens[i] != nil {
+			footer, above = w.prof.busyParts(screens[i])
+			fresh = t.viewFresh(w.p.ID, w.prof, screens[i], ats[i])
+		}
+		screenWorking := footer || (above && fresh)
+		working := statusWorking || screenWorking
+		evidence := lookEvidence(state, footer, above, fresh)
+		disagree := state != "none" && !statusWorking && screenWorking
 		switch {
 		case screens[i] == nil:
 		case dialogs[i] != nil:
@@ -229,9 +305,15 @@ func (t *Tasks) read(ws []worker, status map[string]term.ProgramStatus) []Signal
 			out = append(out, sig)
 		case w.prof.ReadInput(screens[i]) != nil:
 			idle := w.prof.Calibrated && !working && *w.prof.ReadInput(screens[i]) == ""
-			out = append(out, Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "clear", At: ats[i], Working: working, Idle: idle})
+			sig := Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "clear", At: ats[i], Working: working, Idle: idle,
+				Evidence: evidence, Disagree: disagree}
+			if idle {
+				sig.Tail = lastLines(w.prof.StableView(screens[i]), 6)
+			}
+			out = append(out, sig)
 		default: // no dialog and no input line: a turn in progress, or a screen this reader does not know
-			out = append(out, Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "busy", At: ats[i], Working: working})
+			out = append(out, Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "busy", At: ats[i], Working: working,
+				Evidence: evidence, Disagree: disagree})
 		}
 	}
 	return out
@@ -408,7 +490,7 @@ func (t *Tasks) applyOn(d *Data, sigs []Signal, notify bool, now float64) bool {
 			continue
 		}
 		if notify && j.Status == "running" && !j.Closed {
-			if trackLeaseIdle(d, l, s, now) {
+			if t.trackIdle(d, l, s, now) {
 				changed = true
 			}
 		}
@@ -436,6 +518,20 @@ func (t *Tasks) applyOn(d *Data, sigs []Signal, notify bool, now float64) bool {
 
 func trackIdle(d *Data, _ *Job, l *Lease, s Signal, now float64) bool {
 	return trackLeaseIdle(d, l, s, now)
+}
+
+// trackIdle is trackLeaseIdle that writes a new stall to the watcher's log, with the lines above the input
+// box that the owner's notice leaves out (screen text is untrusted: it stays in the log).
+func (t *Tasks) trackIdle(d *Data, l *Lease, s Signal, now float64) bool {
+	had := l.Stall != nil
+	changed := trackLeaseIdle(d, l, s, now)
+	if !had && l.Stall != nil && t.stallSay != nil {
+		t.stallSay(fmt.Sprintf("stall %s (%s): %s", l.ID, l.Pane, s.Evidence))
+		for _, ln := range s.Tail {
+			t.stallSay("  | " + ln)
+		}
+	}
+	return changed
 }
 
 // trackLeaseIdle times a running task or stalled-enabled scope's idle stretch from the watcher's own screen
@@ -486,16 +582,20 @@ func trackLeaseIdle(d *Data, l *Lease, s Signal, now float64) bool {
 	if threshold < 60 {
 		dur = fmt.Sprintf("%ds", int(threshold))
 	}
+	why := "" // what the last look was decided on, so a false stall shows its cause
+	if s.Evidence != "" {
+		why = " (evidence: " + s.Evidence + ")"
+	}
 	var text string
 	if j := d.jobOf(l); j != nil {
-		text = fmt.Sprintf("task %s (%s) looks stalled: idle for %s without task done or progress. read it: harness-ops read %s",
-			j.ID, j.Title, dur, j.ID)
+		text = fmt.Sprintf("task %s (%s) looks stalled: idle for %s without task done or progress%s. read it: harness-ops read %s",
+			j.ID, j.Title, dur, why, j.ID)
 	} else if sc := d.Scopes[l.Scope]; sc != nil {
-		text = fmt.Sprintf("scope %s (%s) looks stalled: idle for %s without report. read it: harness-ops read %s",
-			sc.Name, sc.ID, dur, l.Pane)
+		text = fmt.Sprintf("scope %s (%s) looks stalled: idle for %s without report%s. read it: harness-ops read %s",
+			sc.Name, sc.ID, dur, why, l.Pane)
 	} else {
-		text = fmt.Sprintf("pane %s looks stalled: idle for %s without report. read it: harness-ops read %s",
-			l.Pane, dur, l.Pane)
+		text = fmt.Sprintf("pane %s looks stalled: idle for %s without report%s. read it: harness-ops read %s",
+			l.Pane, dur, why, l.Pane)
 	}
 	if len(stalled) > 0 {
 		text += "; its sub-tasks look stalled too: " + strings.Join(stalled, ", ")
@@ -530,7 +630,7 @@ func (t *Tasks) applyPane(d *Data, s Signal, notify bool, now float64) bool {
 	}
 	changed := false
 	if notify && effectiveStallAfter(d, l) > 0 {
-		if trackLeaseIdle(d, l, s, now) {
+		if t.trackIdle(d, l, s, now) {
 			changed = true
 		}
 	}
@@ -968,9 +1068,10 @@ type watchState struct {
 	ws        []worker
 	seen      map[string]term.ProgramStatus
 	lastErr   string
-	quiet     int  // rounds in a row with no running task and no pane at work
-	worked    bool // a pane of the owner's was seen at work since the watcher started
-	ownerGone bool // said once: the owner pane is gone, the watcher stays for deferred tasks
+	disagree  map[string]bool // by pane: the last look's status and screen disagreed; logged once per stretch
+	quiet     int             // rounds in a row with no running task and no pane at work
+	worked    bool            // a pane of the owner's was seen at work since the watcher started
+	ownerGone bool            // said once: the owner pane is gone, the watcher stays for deferred tasks
 	wake      <-chan struct{}
 	streams   map[string]*statusStream // by streamKey: pushed status, kept across rounds
 	kick      chan struct{}            // a stream reported a blocked pane
@@ -1044,7 +1145,19 @@ func (w *watchState) handle(d *Data, sigs []Signal) {
 			w.say(fmt.Sprintf("%s: dialog %s: %s", what, s.Dialog.Fingerprint, s.Dialog.Question))
 		}
 	}
-	if err := w.t.apply(sigs, true); err != nil {
+	for _, s := range sigs {
+		if s.Disagree && !w.disagree[s.Pane] {
+			w.say(fmt.Sprintf("pane %s: the status says not working, the screen shows work (%s)", s.Pane, s.Evidence))
+		}
+		if w.disagree == nil {
+			w.disagree = map[string]bool{}
+		}
+		w.disagree[s.Pane] = s.Disagree
+	}
+	w.t.stallSay = w.say
+	err := w.t.apply(sigs, true)
+	w.t.stallSay = nil
+	if err != nil {
 		w.say("record: " + err.Error())
 	}
 	w.t.denyDeferred(sigs, w.say)

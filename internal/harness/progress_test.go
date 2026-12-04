@@ -202,7 +202,7 @@ func TestWatcherTellsTheOwnerOfAStalledTaskOncePerIdleStretch(t *testing.T) {
 	}
 	watchFor(r, 10)
 	notes := stallNotes(r)
-	want := "task " + x.ID + " (port) looks stalled: idle for 10 min without task done or progress. read it: harness-ops read " + x.ID
+	want := "task " + x.ID + " (port) looks stalled: idle for 10 min without task done or progress (evidence: status=none, screen=not-busy, view=unchanged). read it: harness-ops read " + x.ID
 	if len(notes) != 1 || !strings.Contains(notes[0], want) {
 		t.Fatalf("notes %q, want one with %q", notes, want)
 	}

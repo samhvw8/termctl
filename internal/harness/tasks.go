@@ -89,6 +89,9 @@ type Tasks struct {
 	Clock     Clock
 
 	memo      *paneMemo // one pane list per backend server while a watch round runs
+	viewMu    sync.Mutex
+	views     map[string]viewSeen // by pane: when its screen last changed (viewFresh)
+	stallSay  func(string)        // the watcher's log while it applies a round: a new stall is written there
 	downMu    sync.Mutex
 	downSeen  map[string]bool  // tasks of other owners whose server this process could not reach, warned once
 	spawnHook func(*term.Pane) // tests

@@ -181,15 +181,18 @@ func same(lines []string) []string { return lines }
 // Calibrated means the input-line parser was checked against real screens. A calibrated
 // harness whose input line cannot be read is refused; an uncalibrated one warns and proceeds.
 type Profile struct {
-	Name              string
-	Processes         []string
-	Command           string
-	Slash             bool
-	Calibrated        bool
-	PromptRequired    bool // idle only when the input line is visible
-	StableSeconds     float64
-	ReadInput         func([]string) *string // the draft, "" for empty, nil when not on screen
-	StableView        func([]string) []string
+	Name           string
+	Processes      []string
+	Command        string
+	Slash          bool
+	Calibrated     bool
+	PromptRequired bool // idle only when the input line is visible
+	StableSeconds  float64
+	ReadInput      func([]string) *string // the draft, "" for empty, nil when not on screen
+	StableView     func([]string) []string
+	// InputTop finds the first line of the input box (its top rule); false when it is not on screen. Nil for
+	// a harness whose box was not calibrated: its busy patterns are then looked for in the last 12 lines.
+	InputTop          func([]string) (int, bool)
 	BusyPatterns      []*regexp.Regexp
 	InterruptKeys     []string
 	InterruptVerified bool                   // the keys were seen to stop a real turn
@@ -208,13 +211,36 @@ type Profile struct {
 	SessionEnv, ResumeFlag string
 }
 
-// IsBusy looks for a busy pattern near the bottom of the screen.
-func (p *Profile) IsBusy(lines []string) bool {
+// busyAbove is how many lines above the input box are searched for a busy line. Claude Code draws its
+// task box between the two: on a real screen (2026-12-04) the busy line sat 13 to 16 lines from the bottom.
+const busyAbove = 12
+
+// busyParts says where a busy pattern shows. footer: from the input box down, lines the harness draws
+// itself, so output in the conversation cannot put one there. above: in the busyAbove lines over the box,
+// where a quoted busy line or the last line of a turn that died can sit, so the watcher believes it only
+// while the screen changes (Tasks.viewFresh). A profile whose box is not found (none known, or a dialog
+// hides it) has only a footer: the last 12 lines.
+func (p *Profile) busyParts(lines []string) (footer, above bool) {
+	if p.InputTop != nil {
+		if top, ok := p.InputTop(lines); ok {
+			return p.matchBusy(lines[top:]), p.matchBusy(lines[max(0, top-busyAbove):top])
+		}
+	}
 	tail := lines
 	if len(tail) > 12 {
 		tail = tail[len(tail)-12:]
 	}
-	text := strings.Join(tail, "\n")
+	return p.matchBusy(tail), false
+}
+
+// IsBusy looks for a busy pattern near the input box: in the box and below it, and in the busyAbove lines over it.
+func (p *Profile) IsBusy(lines []string) bool {
+	footer, above := p.busyParts(lines)
+	return footer || above
+}
+
+func (p *Profile) matchBusy(lines []string) bool {
+	text := strings.Join(lines, "\n")
 	for _, re := range p.BusyPatterns {
 		if re.MatchString(text) {
 			return true
@@ -245,6 +271,7 @@ var Profiles = func() map[string]*Profile {
 	claude := simple("claude")
 	claude.Calibrated, claude.PromptRequired, claude.InterruptVerified = true, true, true
 	claude.ReadInput, claude.StableView = claudeInput, claudeStableView
+	claude.InputTop = func(lines []string) (int, bool) { top, _, ok := claudeBox(lines); return top, ok }
 	// Checked on a real session. dontAsk denies what is not listed, without prompting. User settings are
 	// excluded because their allow rules would re-open writes. Plan mode cannot be used: it stops at a
 	// "ready to execute?" dialog and cannot run the report command, even when that is allowed.
@@ -272,6 +299,7 @@ var Profiles = func() map[string]*Profile {
 	agy := simple("agy")
 	agy.Calibrated, agy.PromptRequired, agy.InterruptVerified = true, true, true
 	agy.ReadInput, agy.StableView = agyInput, agyStableView
+	agy.InputTop = func(lines []string) (int, bool) { top, _, ok := ruledBox(lines, ">", true); return top, ok }
 	agy.BusyPatterns = []*regexp.Regexp{regexp.MustCompile(`esc to cancel`), regexp.MustCompile(`Press up to edit queued messages`),
 		regexp.MustCompile(`(?m)^\s*[\x{2800}-\x{28ff}]\s`)}
 	// Antigravity CLI 1.5.10: "Run this command?", "> 1. Yes, run command". The dialog hides the input box and

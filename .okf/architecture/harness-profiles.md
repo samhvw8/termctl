@@ -3,12 +3,12 @@ type: Architecture
 title: Harness profiles
 description: How harness-ops recognises a harness, reads its input line and its permission dialogs, and decides it is idle.
 tags: [architecture, harness]
-generated: { by: claude-code/opus-5.5, at: '2026-11-27T07:20:00Z' }
+generated: { by: claude-code/opus-5.5, at: '2026-12-04T11:23:00Z' }
 ---
 
 # Profile fields
 
-`Profile` in `internal/harness/profiles.go`: `Processes`, start `Command`, `Slash`, `Calibrated`, `PromptRequired`, `StableSeconds`, `ReadInput`, `StableView`, `BusyPatterns`, `InterruptKeys`, `InterruptVerified`, `ReadOnlyFlags`, `ReadDialog`, `ReadTrust` (the folder-trust prompt; Claude Code only, see [idle rule](#idle-rule)).
+`Profile` in `internal/harness/profiles.go`: `Processes`, start `Command`, `Slash`, `Calibrated`, `PromptRequired`, `StableSeconds`, `ReadInput`, `StableView`, `InputTop`, `BusyPatterns`, `InterruptKeys`, `InterruptVerified`, `ReadOnlyFlags`, `ReadDialog`, `ReadTrust` (the folder-trust prompt; Claude Code only, see [idle rule](#idle-rule)).
 
 `ReadInput` returns the draft, `""` for an empty line, or nil when the input line is not on screen.
 
@@ -49,6 +49,8 @@ agy draws its `↑/↓ Navigate` footer under every numbered picker, a model cho
 Claude shows `✽ Gesticulating… (6s · ↓ 243 tokens)`, and the wording changes; `esc to interrupt` did not appear. The match is a word, `…`, then `(`. omp shows `Working…` or a braille spinner.
 
 agy shows a braille spinner (`⢿  Running command...`, `⣟  Loading...`) and `esc to cancel` on the status line. While a message is queued, the status line says `Press up to edit queued messages` instead. A banner's `esc to dismiss` is not busy.
+
+The patterns are looked for near the input box, not in a fixed number of lines from the bottom. A profile with `InputTop` (Claude Code, agy) splits the screen at the box's top rule: from the box down (`footer`), and the 12 lines above it (`above`). Claude Code's task box sits between its busy line and the input box: on a real screen (2026-12-04) the busy line was 13 to 16 lines from the bottom. A screen with no box found (a dialog hides it) and a profile without `InputTop` use the last 12 lines, as before. `IsBusy` is true on either part; the watcher trusts `above` only while the screen changes (see [tasks](tasks.md#watcher)). Test: `TestClaudeBusyAboveATaskBox`.
 
 # Read-only mode for blind reviewers
 
