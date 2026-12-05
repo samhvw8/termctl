@@ -50,6 +50,10 @@ func TestPlaceIn(t *testing.T) {
 		{"tab full at twelve: new tab beside the caller", cat([]*Pane{me("t1")}, fill("t1", 11, "w")), nil, "tab", "x:me"},
 		{"panes in other tabs do not count", cat([]*Pane{me("t1")}, fill("t2", 11, "o")), nil, "split", "x:me"},
 		{"no caller pane", []*Pane{pane("a", "t1")}, nil, "tab", ""},
+		{"no caller pane, owned tab with room: split owned pane",
+			[]*Pane{pane("a", "t1"), pane("o1", "t2")}, owns("o1"), "split", "x:o1"},
+		{"no caller pane, owned tab full: new tab",
+			cat(fill("t2", 12, "o")), owns("o1"), "tab", ""},
 		{"backend without tabs splits the caller", cat([]*Pane{me("")}, fill("", 13, "w")), nil, "split", "x:me"},
 		{"caller tab full: continue in an owned tab with room",
 			cat([]*Pane{me("t1")}, fill("t1", 11, "w"), []*Pane{pane("o1", "t2")}), owns("o1"), "split", "x:o1"},
@@ -102,15 +106,24 @@ func TestPlaceFallsBackToTabWhenListingFails(t *testing.T) {
 	}
 }
 
-func TestPlaceOnHcIsTab(t *testing.T) {
-	if where, err := Place(hcNamed{}, "auto"); err != nil || where != "tab" {
-		t.Fatalf("Place = %s, %v", where, err)
+func TestPlaceForOnHcQueriesPanes(t *testing.T) {
+	b := &hcListStub{panes: []*Pane{
+		{ID: "hc:t1", Backend: "hc", Native: "t1", Tab: "tb1", IsSelf: true},
+		{ID: "hc:t2", Backend: "hc", Native: "t2", Tab: "tb2"},
+	}}
+	where, anchor := PlaceFor(b, "auto", nil)
+	if where != "split" || anchor == nil || anchor.ID != "hc:t1" {
+		t.Fatalf("PlaceFor = %s at %+v; want split at hc:t1", where, anchor)
 	}
 }
 
-type hcNamed struct{ Backend }
+type hcListStub struct {
+	Backend
+	panes []*Pane
+}
 
-func (hcNamed) Name() string { return "hc" }
+func (hcListStub) Name() string               { return "hc" }
+func (h hcListStub) ListPanes() ([]*Pane, error) { return h.panes, nil }
 
 func TestPlacePassesExplicitWhere(t *testing.T) {
 	for _, w := range []string{"tab", "split", "window"} {

@@ -3,6 +3,7 @@ package term
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -89,7 +90,7 @@ func TestHcListPanesFromCapturedJSON(t *testing.T) {
 		t.Fatal(panes)
 	}
 	a := panes[0]
-	if a.ID != "hc:t1" || a.Native != "t1" || a.Backend != "hc" || a.Label != "worker7" || a.Process != "fakeharness" || a.Rows != 120 {
+	if a.ID != "hc:t1" || a.Native != "t1" || a.Backend != "hc" || a.Label != "worker7" || a.Process != "fakeharness" || a.Rows != 120 || a.Width != 200 || a.Height != 120 {
 		t.Fatalf("%+v", a)
 	}
 	if a.Title != "fix1" { // get has an empty title: the name stands in
@@ -276,7 +277,12 @@ func TestHcSpawnArgvAndAddress(t *testing.T) {
 	if nameAt < 0 || !regexp.MustCompile(`^[a-z0-9_-]{1,32}$`).MatchString(run[nameAt]) || !strings.HasPrefix(run[nameAt], "my-worker-2-") {
 		t.Fatal(run)
 	}
-	want := []string{"run", "--bg", "--json", "--name", run[nameAt], "--no-parent", "--outlive-parent", "--no-notify", "--label", "herdr.space=" + hcSpaceOf(t, run), "--cwd", "/w", "--",
+	tab := hcLabelOf(t, run, "herdr.tab")
+	if !regexp.MustCompile(`^tb[0-9a-f]{32}$`).MatchString(tab) {
+		t.Fatalf("tab %q", tab)
+	}
+	want := []string{"run", "--bg", "--json", "--name", run[nameAt], "--no-parent", "--outlive-parent", "--no-notify",
+		"--label", "herdr.space=" + hcSpaceOf(t, run), "--label", "herdr.tab=" + tab, "--cwd", "/w", "--",
 		"/bin/zsh", "-lic", "unset " + hcTerminalVars + "; omp --flag"}
 	if !reflect.DeepEqual(run, want) {
 		t.Fatalf("%q", run)
@@ -285,6 +291,7 @@ func TestHcSpawnArgvAndAddress(t *testing.T) {
 
 func TestHcSpawnWithoutCommandAndValidatesWhere(t *testing.T) {
 	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("HC_TERMINAL_ID", "")
 	s := &hcStub{route: func(args []string) hcReply {
 		if args[0] == "run" {
 			return hcReply{out: fixture(t, "run.json")}
@@ -295,10 +302,13 @@ func TestHcSpawnWithoutCommandAndValidatesWhere(t *testing.T) {
 	if _, err := b.Spawn("nowhere", "x", "", ""); err == nil {
 		t.Fatal("bad where must be refused")
 	}
+	if _, err := b.Spawn("split", "x", "", ""); code(err) != CodeUsage {
+		t.Fatalf("split with no caller must be refused with usage error, got %v", err)
+	}
 	if len(s.calls) != 0 {
 		t.Fatal(s.calls)
 	}
-	if _, err := b.Spawn("split", "", "", ""); err != nil {
+	if _, err := b.Spawn("tab", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	run := hcRunCall(t, s)
@@ -649,19 +659,26 @@ func hcRunCall(t *testing.T, s *hcStub) []string {
 	return nil
 }
 
-// hcSpaceOf is the herdr.space label on an `hc run` call.
-func hcSpaceOf(t *testing.T, run []string) string {
+// hcLabelOf is the value of a --label key=val flag on an `hc run` call.
+func hcLabelOf(t *testing.T, run []string, key string) string {
 	t.Helper()
+	prefix := key + "="
 	for i, a := range run {
 		if a == "--" {
 			break
 		}
-		if a == "--label" && strings.HasPrefix(run[i+1], "herdr.space=") {
-			return strings.TrimPrefix(run[i+1], "herdr.space=")
+		if a == "--label" && strings.HasPrefix(run[i+1], prefix) {
+			return strings.TrimPrefix(run[i+1], prefix)
 		}
 	}
-	t.Fatalf("no herdr.space label in %q", run)
+	t.Fatalf("no %s label in %q", key, run)
 	return ""
+}
+
+// hcSpaceOf is the herdr.space label on an `hc run` call.
+func hcSpaceOf(t *testing.T, run []string) string {
+	t.Helper()
+	return hcLabelOf(t, run, "herdr.space")
 }
 
 // hcSpaceStub answers a spawn. terminals is the `hc ls` result; labels gives each address's labels.
@@ -694,8 +711,113 @@ func TestHcSpawnJoinsTheCallersSpace(t *testing.T) {
 	if got := hcSpaceOf(t, run); got != "spCaller" {
 		t.Fatalf("space %q", got)
 	}
-	if strings.Contains(strings.Join(run, " "), "herdr.tab=") {
-		t.Fatalf("a herdr.tab label would stack it onto the caller's tab: %q", run)
+	tab := hcLabelOf(t, run, "herdr.tab")
+	if tab == "tbCaller" || !regexp.MustCompile(`^tb[0-9a-f]{32}$`).MatchString(tab) {
+		t.Fatalf("tab spawn must get a fresh herdr.tab, got %q", tab)
+	}
+}
+
+func TestHcListPanesPopulatesTabAndSize(t *testing.T) {
+	t.Setenv("HC_TERMINAL_ID", "")
+	t.Setenv("HC_TERMINAL_SOCKET", "")
+	s := &hcStub{route: func(args []string) hcReply {
+		switch args[0] {
+		case "ls":
+			return hcReply{out: `{"terminals":[{"address":"t9","agent":"sh","cwd":"/w"}]}`}
+		case "get":
+			return hcReply{out: `{"address":"t9","cols":160,"rows":48,"labels":{"herdr.space":"sp1","herdr.tab":"tb1"}}`}
+		}
+		return hcReply{}
+	}}
+	panes, err := hcBackend(s, true).ListPanes()
+	if err != nil || len(panes) != 1 {
+		t.Fatalf("panes=%v err=%v", panes, err)
+	}
+	if panes[0].Tab != "tb1" || panes[0].Width != 160 || panes[0].Height != 48 || panes[0].Rows != 48 {
+		t.Fatalf("got %+v", panes[0])
+	}
+}
+
+func TestHcSpawnSplitAndAutoJoinCallersTab(t *testing.T) {
+	t.Setenv("HC_SOCKET", "")
+	t.Setenv("HC_TERMINAL_ID", "t9")
+	t.Setenv("HC_TERMINAL_SOCKET", "/run/core.sock")
+	for _, where := range []string{"split", "auto"} {
+		s := hcSpaceStub(t, `{"address":"t9","agent":"sh","cwd":"/w"}`, map[string]string{
+			"t9": `"herdr.space":"spCaller","herdr.tab":"tbCaller"`,
+		})
+		if _, err := hcBackend(s, true).Spawn(where, "x", "/w", "w"); err != nil {
+			t.Fatalf("%s: %v", where, err)
+		}
+		run := hcRunCall(t, s)
+		if got := hcSpaceOf(t, run); got != "spCaller" {
+			t.Fatalf("%s: space %q", where, got)
+		}
+		if got := hcLabelOf(t, run, "herdr.tab"); got != "tbCaller" {
+			t.Fatalf("%s: tab %q, want tbCaller", where, got)
+		}
+	}
+}
+
+func TestHcSpawnAtOwnedAnchorJoinsAnchorTab(t *testing.T) {
+	t.Setenv("HC_TERMINAL_ID", "")
+	s := hcSpaceStub(t, "", map[string]string{
+		"t5": `"herdr.space":"spJob","herdr.tab":"tbJob"`,
+	})
+	anchor := &Pane{ID: "hc:t5", Backend: "hc", Native: "t5", Tab: "tbJob"}
+	if _, err := hcBackend(s, true).SpawnAt(anchor, "split", "x", "/w", "w"); err != nil {
+		t.Fatal(err)
+	}
+	run := hcRunCall(t, s)
+	if got := hcSpaceOf(t, run); got != "spJob" {
+		t.Fatalf("space %q", got)
+	}
+	if got := hcLabelOf(t, run, "herdr.tab"); got != "tbJob" {
+		t.Fatalf("tab %q, want tbJob", got)
+	}
+}
+
+func TestHcSpawnAutoOpensNewTabWhenCallerTabFull(t *testing.T) {
+	t.Setenv("HC_SOCKET", "")
+	t.Setenv("HC_TERMINAL_ID", "t0")
+	t.Setenv("HC_TERMINAL_SOCKET", "/run/core.sock")
+	var entries []string
+	labels := map[string]string{}
+	for i := 0; i < MaxSplit; i++ {
+		addr := fmt.Sprintf("t%d", i)
+		entries = append(entries, fmt.Sprintf(`{"address":%q,"agent":"sh","cwd":"/w"}`, addr))
+		labels[addr] = `"herdr.space":"spCaller","herdr.tab":"tbCaller"`
+	}
+	s := hcSpaceStub(t, strings.Join(entries, ","), labels)
+	if _, err := hcBackend(s, true).Spawn("auto", "x", "/w", "w"); err != nil {
+		t.Fatal(err)
+	}
+	run := hcRunCall(t, s)
+	if got := hcSpaceOf(t, run); got != "spCaller" {
+		t.Fatalf("space %q", got)
+	}
+	tab := hcLabelOf(t, run, "herdr.tab")
+	if tab == "tbCaller" || !regexp.MustCompile(`^tb[0-9a-f]{32}$`).MatchString(tab) {
+		t.Fatalf("full tab must open a fresh herdr.tab, got %q", tab)
+	}
+}
+
+func TestHcSpawnWindowGetsFreshSpaceAndTab(t *testing.T) {
+	t.Setenv("HC_SOCKET", "")
+	t.Setenv("HC_TERMINAL_ID", "t9")
+	t.Setenv("HC_TERMINAL_SOCKET", "/run/core.sock")
+	s := hcSpaceStub(t, "", map[string]string{"t9": `"herdr.space":"spCaller","herdr.tab":"tbCaller"`})
+	if _, err := hcBackend(s, true).Spawn("window", "x", "/w", "w"); err != nil {
+		t.Fatal(err)
+	}
+	run := hcRunCall(t, s)
+	sp := hcSpaceOf(t, run)
+	tab := hcLabelOf(t, run, "herdr.tab")
+	if sp == "spCaller" || !regexp.MustCompile(`^sp[0-9a-f]{32}$`).MatchString(sp) {
+		t.Fatalf("window must open a fresh space, got %q", sp)
+	}
+	if tab == "tbCaller" || !regexp.MustCompile(`^tb[0-9a-f]{32}$`).MatchString(tab) {
+		t.Fatalf("window must open a fresh tab, got %q", tab)
 	}
 }
 

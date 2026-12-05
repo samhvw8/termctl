@@ -11,7 +11,7 @@ import (
 const MaxSplit = 12
 
 // Place turns --where auto into tab or split for a new pane, splitting in the caller's tab; see PlaceIn.
-// Other values pass through. hc ignores --where, so it is never asked for its panes.
+// Other values pass through.
 // Placement is cosmetic: a pane list that fails gives a tab and a warning, never a failed spawn.
 func Place(b Backend, where string) (string, error) {
 	where, _ = PlaceFor(b, where, nil)
@@ -23,9 +23,6 @@ func Place(b Backend, where string) (string, error) {
 func PlaceFor(b Backend, where string, owned func(*Pane) bool) (string, *Pane) {
 	if where != "auto" {
 		return where, nil
-	}
-	if b.Name() == "hc" {
-		return "tab", nil
 	}
 	panes, err := b.ListPanes()
 	if err != nil {
@@ -49,17 +46,24 @@ func PlaceIn(panes []*Pane, owned func(*Pane) bool) (string, *Pane) {
 			me = p
 		}
 	}
-	if me == nil {
-		return "tab", nil
-	}
-	if me.Tab == "" {
+	if me != nil && me.Tab == "" {
 		return "split", me
 	}
-	tabs := []string{me.Tab}
+	var tabs []string
+	seen := map[string]bool{}
+	addTab := func(tab string) {
+		if tab != "" && !seen[tab] {
+			seen[tab] = true
+			tabs = append(tabs, tab)
+		}
+	}
+	if me != nil {
+		addTab(me.Tab)
+	}
 	if owned != nil {
 		for _, p := range panes {
-			if p.Tab != "" && !p.IsSelf && owned(p) {
-				tabs = append(tabs, p.Tab)
+			if !p.IsSelf && owned(p) {
+				addTab(p.Tab)
 			}
 		}
 	}

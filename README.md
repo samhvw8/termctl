@@ -48,7 +48,7 @@ harness-ops task adopt <id>|<pane> [--force]         # become the owner of a tas
 harness-ops resume <id>|<dir> [--tree]               # --tree: one line per task under it
 ```
 
-`--where auto` is the default. A new agent splits the caller's tab, whatever its folder, or a tab of an agent the caller started when the caller's tab is full. It splits the largest pane there along its long side and evens out the pane sizes, up to 12 panes per tab. Otherwise it opens a new tab right after the caller's tab. Herdr ignores `--where`.
+`--where auto` is the default. A new agent splits the caller's tab, whatever its folder, or a tab of an agent the caller started when the caller's tab is full. It splits the largest pane there along its long side and evens out the pane sizes, up to 12 panes per tab. Otherwise it opens a new tab right after the caller's tab. Herdr places panes into tabs via `herdr.space` and `herdr.tab` labels.
 
 ## Moving panes
 
@@ -142,7 +142,7 @@ Exit codes: 0 ok, 1 backend error, 2 refused target or usage, 4 draft on input l
 |---|---|
 | iterm2 | Tested. termctl's own Go client for the iTerm2 API over one websocket; program status through iTerm2's built-in `get_session_status`, no `it2` process. |
 | tmux | Tested on a private socket. |
-| hc | Tested on a real private herdr-core with the fake harness (`mise run test:hc`). `termctl send-text` is refused: `hc send` always submits; use `harness-ops msg` or `slash`. `--where` is ignored: a spawned agent opens as a tab in the Herdr app. A blocked program cannot be messaged, and there is no `--force` for it. |
+| hc | Tested on a real private herdr-core with the fake harness (`mise run test:hc`). `termctl send-text` is refused: `hc send` always submits; use `harness-ops msg` or `slash`. Placement uses `herdr.space` and `herdr.tab` labels (`auto`/`split` joins the caller's or job's tab up to 12 panes, `tab` opens a new tab in that space, `window` opens a new space). A blocked program cannot be messaged, and there is no `--force` for it. |
 | rex | Tested on a real private Rex server, 0.1.0-preview.19 (`mise run test:rex`). The CLI is found through `REX_BIN_DIR`, then `PATH`, then the Rex app bundle. The server is `REX_SERVER` when set, else the local socket whose server holds `REX_SESSION`; termctl never starts a server. A Rex window is a tab; `--where window` opens a new session. Blocks move and swap only within their session. |
 | ghostty | Unsupported: raises "not supported". Ghostty 1.4's AppleScript can type and split but has no screen read and no status or notification event, so termctl could not see a prompt or a dialog there. |
 

@@ -42,12 +42,15 @@ type HcBackend struct {
 const (
 	hcLabelKey     = "termctl_label"
 	hcSpaceLabel   = "herdr.space"
+	hcTabLabel     = "herdr.tab"
 	hcExitNotFound = 3
 	hcExitBlocked  = 9
 	hcExitFinished = 11
 	hcDialTimeout  = 500 * time.Millisecond
 	hcSendTimeout  = SendTimeout // a send waits until nobody has typed for ~3 s; other hc runs get CallTimeout
 )
+
+var _ Anchored = (*HcBackend)(nil)
 
 var hcKeys = map[string]string{"escape": "esc"}
 
@@ -283,6 +286,7 @@ type hcTerminal struct {
 	Name       string            `json:"name"`
 	Title      string            `json:"title"`
 	Cwd        string            `json:"cwd"`
+	Cols       int               `json:"cols"`
 	Rows       int               `json:"rows"`
 	Labels     map[string]string `json:"labels"`
 	Foreground *hcForeground     `json:"foreground"`
@@ -375,7 +379,8 @@ func (b *HcBackend) pane(e hcListEntry, t *hcTerminal, me string) *Pane {
 	}
 	return &Pane{
 		ID: "hc:" + t.Address, Backend: "hc", Native: t.Address, Title: title, Label: t.Labels[hcLabelKey],
-		Process: hcProcess(fg, e.Agent), Folder: Tilde(folder), Rows: t.Rows, IsSelf: me != "" && t.Address == me,
+		Process: hcProcess(fg, e.Agent), Folder: Tilde(folder), Rows: t.Rows, Width: t.Cols, Height: t.Rows,
+		Tab: t.Labels[hcTabLabel], IsSelf: me != "" && t.Address == me,
 	}
 }
 
@@ -501,20 +506,31 @@ func hcFolder(cwd string) string {
 	return cwd
 }
 
-// spaceFor picks the Herdr space for a new terminal: the caller's when it has one, else one for
-// the folder. The app shows a terminal only when it has a herdr.space label, and an id it does
-// not know becomes a new space named after that folder. So this needs no app commands and works
-// with the app closed: the terminal appears when the app next shows that core.
-func (b *HcBackend) spaceFor(cwd string) (string, error) {
-	if me := b.selfNative(); me != "" {
-		t, err := b.get(me)
-		if err != nil && !hcGone(err) {
-			return "", err
-		}
-		if err == nil && t.Labels[hcSpaceLabel] != "" {
-			return t.Labels[hcSpaceLabel], nil
-		}
+func hcRandID(prefix string) string {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return fmt.Sprintf("%s%d", prefix, time.Now().UnixNano())
 	}
+	return prefix + hex.EncodeToString(buf[:])
+}
+
+func (b *HcBackend) labelsOf(addr string) (space, tab string, err error) {
+	if addr == "" || strings.Contains(addr, "/") {
+		return "", "", nil
+	}
+	t, err := b.get(addr)
+	if err != nil {
+		if hcGone(err) {
+			return "", "", nil
+		}
+		return "", "", err
+	}
+	return t.Labels[hcSpaceLabel], t.Labels[hcTabLabel], nil
+}
+
+// folderSpace picks the Herdr space for cwd: an existing local terminal in that folder with a
+// herdr.space label, else a deterministic ID hashed from the folder.
+func (b *HcBackend) folderSpace(cwd string) (string, error) {
 	folder := hcFolder(cwd)
 	entries, err := b.list()
 	if err != nil {
@@ -539,13 +555,68 @@ func (b *HcBackend) spaceFor(cwd string) (string, error) {
 	return "sp" + hex.EncodeToString(sum[:16]), nil
 }
 
-// Spawn starts a worker that outlives whoever started it, as a new tab of a space in the Herdr app.
-// where is validated and ignored: the app decides where a tab goes.
+// placeLabels picks the herdr.space and herdr.tab labels for a spawn. The Herdr app shows a
+// terminal only when it has a herdr.space label, and groups terminals sharing herdr.tab into one
+// tab. An ID the app does not know becomes a new space (named after cwd) or a new tab in that space.
+func (b *HcBackend) placeLabels(at *Pane, where, cwd string) (space, tab string, err error) {
+	anchorAddr := b.selfNative()
+	if at != nil {
+		anchorAddr = at.Native
+	}
+	switch where {
+	case "window":
+		return hcRandID("sp"), hcRandID("tb"), nil
+	case "split":
+		if anchorAddr == "" {
+			return "", "", UsageErr("split needs a pane to split: run inside Herdr")
+		}
+		space, tab, err = b.labelsOf(anchorAddr)
+		if err != nil {
+			return "", "", err
+		}
+		if tab == "" && at != nil {
+			tab = at.Tab
+		}
+		if space == "" {
+			space, err = b.folderSpace(cwd)
+			if err != nil {
+				return "", "", err
+			}
+		}
+		if tab == "" {
+			tab = hcRandID("tb")
+		}
+		return space, tab, nil
+	default:
+		space, _, err = b.labelsOf(anchorAddr)
+		if err != nil {
+			return "", "", err
+		}
+		if space == "" {
+			space, err = b.folderSpace(cwd)
+			if err != nil {
+				return "", "", err
+			}
+		}
+		return space, hcRandID("tb"), nil
+	}
+}
+
+// Spawn starts a worker that outlives whoever started it, placed in the Herdr app via labels.
 func (b *HcBackend) Spawn(where, cmd, cwd, title string) (*Pane, error) {
+	return b.SpawnAt(nil, where, cmd, cwd, title)
+}
+
+// SpawnAt splits anchor's tab, opens a new tab in anchor's space, or opens a new space ("window").
+// A nil anchor means the caller's terminal.
+func (b *HcBackend) SpawnAt(at *Pane, where, cmd, cwd, title string) (*Pane, error) {
 	if err := CheckWhere(where); err != nil {
 		return nil, err
 	}
-	space, err := b.spaceFor(cwd)
+	if where == "auto" {
+		where, at = PlaceFor(b, where, nil)
+	}
+	space, tab, err := b.placeLabels(at, where, cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -554,6 +625,9 @@ func (b *HcBackend) Spawn(where, cmd, cwd, title string) (*Pane, error) {
 		shell = "/bin/sh"
 	}
 	argv := []string{"run", "--bg", "--json", "--name", hcName(title), "--no-parent", "--outlive-parent", "--no-notify", "--label", hcSpaceLabel + "=" + space}
+	if tab != "" {
+		argv = append(argv, "--label", hcTabLabel+"="+tab)
+	}
 	if cwd != "" {
 		argv = append(argv, "--cwd", cwd)
 	}

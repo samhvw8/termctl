@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-05
+* 21:39 **Update**: hc backend now joins the caller's or owned job tab via herdr.tab and implements Anchored.SpawnAt -- see [backends](architecture/backends.md). Runs: nothing new.
+
 ## 2026-12-04
 * 18:23 **Feature**: Badges and fewer false stalls. harness-ops badge (and --badge on task new, spawn, attach) names a pane's job; the real role word follows it (UAT LEAD · t1), role words are refused on supervised panes, and only the pane, its owner or a lead above it may set it. The watcher now reads the screen whatever the status says: busy below the input box, or busy in the 12 lines above it while the screen changed in the last 60 s; a stall notice names its evidence. Asked by Sam after task t68126d got a stall notice during a 50-minute thinking step. Design brainstormed with an agy (Gemini 4 Neon) pair. See [tasks](architecture/tasks.md#badges). Runs: nothing new; one registry field, one in-memory map per watcher.
 

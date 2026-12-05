@@ -145,8 +145,8 @@ func (r *hcRig) termctl(args ...string) (int, string, string) {
 }
 
 type hcRow struct {
-	ID, Harness, Label, Status string
-	Self                       bool
+	ID, Harness, Label, Status, Tab string
+	Self                            bool
 }
 
 func (r *hcRig) ls(sender string) []hcRow {
@@ -533,4 +533,86 @@ func TestHcSubscribeSendsHeartbeats(t *testing.T) {
 		}
 	}
 	t.Fatalf("no heartbeat within 25 s on a plain subscription (%v): the 60 s quiet limit in hc_events.go would end quiet streams", sc.Err())
+}
+
+// TestHcSpawnPlacement checks that --where auto/split joins the caller's tab (herdr.space and herdr.tab),
+// --where tab opens a new tab in the caller's space, and --where window opens a new space and tab.
+func TestHcSpawnPlacement(t *testing.T) {
+	r := newHcRig(t)
+	r.startCore()
+	ownerOut := r.mustHc("run", "--bg", "--json", "--name", "owner", "--no-notify", "--no-parent", "--outlive-parent",
+		"--cwd", r.tmp, "--label", "herdr.space=spJob", "--label", "herdr.tab=tbLead",
+		"--", "/bin/sh", "-c", "FAKE_OSC7501=1 FAKE_TRAP_INT=1 "+fakeCmd(filepath.Join(r.tmp, "owner.log")))
+	var ownerRun struct {
+		Address string `json:"address"`
+	}
+	if err := json.Unmarshal([]byte(ownerOut), &ownerRun); err != nil || ownerRun.Address == "" {
+		t.Fatalf("owner run: %v %s", err, ownerOut)
+	}
+	r.waitScreen(ownerRun.Address, "fake harness ready")
+
+	labelsOf := func(addr string) map[string]string {
+		t.Helper()
+		var d struct {
+			Labels map[string]string `json:"labels"`
+		}
+		if err := json.Unmarshal([]byte(r.mustHc("get", addr, "--json")), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.Labels
+	}
+
+	// Default --where auto from owner joins spJob / tbLead.
+	code, out, stderr := r.ops(ownerRun.Address, "--backend", "hc", "spawn", "generic", "--cwd", r.tmp, "--command", fakeCmd(filepath.Join(r.tmp, "w1.log")), "--timeout", "30")
+	if code != 0 {
+		t.Fatalf("spawn auto: %d %s %s", code, out, stderr)
+	}
+	w1 := strings.TrimPrefix(strings.Fields(strings.TrimSpace(out))[0], "hc:")
+	if l := labelsOf(w1); l["herdr.space"] != "spJob" || l["herdr.tab"] != "tbLead" {
+		t.Fatalf("spawn auto labels=%+v, want spJob/tbLead", l)
+	}
+	if row := r.row(ownerRun.Address, "hc:"+w1); row == nil || row.Tab != "tbLead" {
+		t.Fatalf("ls row=%+v, want Tab=tbLead", row)
+	}
+
+	// task new (default --where auto) also lands in spJob / tbLead.
+	code, out, stderr = r.ops(ownerRun.Address, "--backend", "hc", "task", "new", "generic", "--title", "placed", "--brief", "stay", "--cwd", r.tmp, "--command", fakeCmd(filepath.Join(r.tmp, "w2.log")), "--timeout", "30")
+	if code != 0 {
+		t.Fatalf("task new: %d %s %s", code, out, stderr)
+	}
+	id := strings.TrimSpace(out[strings.LastIndex(strings.TrimSpace(out), "\n")+1:])
+	code, shown, stderr := r.ops(ownerRun.Address, "--backend", "hc", "task", "show", id, "--json")
+	if code != 0 {
+		t.Fatalf("task show: %d %s %s", code, shown, stderr)
+	}
+	var task struct {
+		Pane string `json:"pane"`
+	}
+	if err := json.Unmarshal([]byte(shown), &task); err != nil || !strings.HasPrefix(task.Pane, "hc:") {
+		t.Fatalf("task show: %v %s", err, shown)
+	}
+	if l := labelsOf(strings.TrimPrefix(task.Pane, "hc:")); l["herdr.space"] != "spJob" || l["herdr.tab"] != "tbLead" {
+		t.Fatalf("task new labels=%+v, want spJob/tbLead", l)
+	}
+	_, _, _ = r.ops(ownerRun.Address, "--backend", "hc", "task", "close", "--force", id)
+
+	// --where tab stays in spJob with a new tab ID.
+	code, out, stderr = r.ops(ownerRun.Address, "--backend", "hc", "spawn", "generic", "--where", "tab", "--cwd", r.tmp, "--command", fakeCmd(filepath.Join(r.tmp, "w3.log")), "--timeout", "30")
+	if code != 0 {
+		t.Fatalf("spawn tab: %d %s %s", code, out, stderr)
+	}
+	w3 := strings.TrimPrefix(strings.Fields(strings.TrimSpace(out))[0], "hc:")
+	if l := labelsOf(w3); l["herdr.space"] != "spJob" || l["herdr.tab"] == "" || l["herdr.tab"] == "tbLead" {
+		t.Fatalf("spawn tab labels=%+v, want spJob and a new herdr.tab", l)
+	}
+
+	// --where window opens a fresh space and tab.
+	code, out, stderr = r.ops(ownerRun.Address, "--backend", "hc", "spawn", "generic", "--where", "window", "--cwd", r.tmp, "--command", fakeCmd(filepath.Join(r.tmp, "w4.log")), "--timeout", "30")
+	if code != 0 {
+		t.Fatalf("spawn window: %d %s %s", code, out, stderr)
+	}
+	w4 := strings.TrimPrefix(strings.Fields(strings.TrimSpace(out))[0], "hc:")
+	if l := labelsOf(w4); l["herdr.space"] == "" || l["herdr.space"] == "spJob" || l["herdr.tab"] == "" || l["herdr.tab"] == "tbLead" {
+		t.Fatalf("spawn window labels=%+v, want fresh space and tab", l)
+	}
 }
