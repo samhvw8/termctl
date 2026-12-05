@@ -616,3 +616,72 @@ func TestHcSpawnPlacement(t *testing.T) {
 		t.Fatalf("spawn window labels=%+v, want fresh space and tab", l)
 	}
 }
+
+// TestHcDecorateMark checks that task new, mark --clear, and mark self write and clear structured
+// termctl_* labels on Herdr terminals.
+func TestHcDecorateMark(t *testing.T) {
+	r := newHcRig(t)
+	r.startCore()
+	owner := r.startFake("owner", filepath.Join(r.tmp, "owner.log"), "")
+
+	labelsOf := func(addr string) map[string]string {
+		t.Helper()
+		var d struct {
+			Labels map[string]string `json:"labels"`
+		}
+		if err := json.Unmarshal([]byte(r.mustHc("get", addr, "--json")), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.Labels
+	}
+
+	code, out, stderr := r.ops(owner, "--backend", "hc", "task", "new", "generic",
+		"--title", "auth fix", "--brief", "check it", "--mark", "QA",
+		"--cwd", r.tmp, "--command", fakeCmd(filepath.Join(r.tmp, "w.log")), "--timeout", "30")
+	if code != 0 {
+		t.Fatalf("task new: %d %s %s", code, out, stderr)
+	}
+	id := strings.TrimSpace(out[strings.LastIndex(strings.TrimSpace(out), "\n")+1:])
+	code, shown, stderr := r.ops(owner, "--backend", "hc", "task", "show", id, "--json")
+	if code != 0 {
+		t.Fatalf("task show: %d %s %s", code, shown, stderr)
+	}
+	var task struct {
+		Pane string `json:"pane"`
+	}
+	if err := json.Unmarshal([]byte(shown), &task); err != nil || !strings.HasPrefix(task.Pane, "hc:") {
+		t.Fatalf("task show: %v %s", err, shown)
+	}
+	worker := strings.TrimPrefix(task.Pane, "hc:")
+	if l := labelsOf(worker); l["termctl_job"] != "QA" || l["termctl_role"] != "" || l["termctl_task"] != id || l["termctl_title"] != "auth fix" {
+		t.Fatalf("initial labels=%+v", l)
+	}
+
+	if code, out, stderr := r.ops(owner, "--backend", "hc", "mark", id, "UAT"); code != 0 {
+		t.Fatalf("mark UAT: %d %s %s", code, out, stderr)
+	}
+	if l := labelsOf(worker); l["termctl_job"] != "UAT" || l["termctl_task"] != id || l["termctl_title"] != "auth fix" {
+		t.Fatalf("updated labels=%+v", l)
+	}
+
+	if code, out, stderr := r.ops(owner, "--backend", "hc", "mark", id, "--clear"); code != 0 {
+		t.Fatalf("mark --clear: %d %s %s", code, out, stderr)
+	}
+	if l := labelsOf(worker); l["termctl_job"] != "" || l["termctl_role"] != "WORKER" || l["termctl_task"] != id || l["termctl_title"] != "auth fix" {
+		t.Fatalf("cleared labels=%+v", l)
+	}
+
+	if code, out, stderr := r.ops(owner, "--backend", "hc", "mark", "self", "SUPERAGENT"); code != 0 {
+		t.Fatalf("mark self: %d %s %s", code, out, stderr)
+	}
+	if l := labelsOf(owner); l["termctl_job"] != "SUPERAGENT" {
+		t.Fatalf("mark self labels=%+v", l)
+	}
+	if code, out, stderr := r.ops(owner, "--backend", "hc", "mark", "self", "--clear"); code != 0 {
+		t.Fatalf("mark self --clear: %d %s %s", code, out, stderr)
+	}
+	if l := labelsOf(owner); l["termctl_job"] != "" {
+		t.Fatalf("mark self clear labels=%+v", l)
+	}
+	_, _, _ = r.ops(owner, "--backend", "hc", "task", "close", "--force", id)
+}

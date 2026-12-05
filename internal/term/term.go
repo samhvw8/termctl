@@ -190,6 +190,49 @@ func SetTitle(b Backend, p *Pane, title string) error {
 	return nil
 }
 
+// PaneDecor describes how a pane is marked for a person: its job mark, registry role, task/scope ID,
+// and short title, or raw Text for an unmarked rename. Backends that implement Decorator render these
+// fields natively; others fall back to SetTitle with Format().
+type PaneDecor struct {
+	Job, Role, ID, Title string
+	Text                 string
+}
+
+// Format renders PaneDecor as a single title string.
+func (d PaneDecor) Format() string {
+	if d.Text != "" {
+		return d.Text
+	}
+	var headParts []string
+	if d.Job != "" {
+		headParts = append(headParts, d.Job)
+	}
+	if d.Role != "" {
+		headParts = append(headParts, d.Role)
+	}
+	head := strings.Join(headParts, " ")
+	var parts []string
+	for _, s := range []string{head, d.ID, d.Title} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// Decorator is an optional backend interface for marking a pane with structured decoration.
+type Decorator interface {
+	Decorate(p *Pane, d PaneDecor) error
+}
+
+// Decorate marks a pane using the backend's Decorator if supported, else falls back to SetTitle.
+func Decorate(b Backend, p *Pane, d PaneDecor) error {
+	if dec, ok := b.(Decorator); ok {
+		return dec.Decorate(p, d)
+	}
+	return SetTitle(b, p, d.Format())
+}
+
 // Where lists the --where values. "auto" is resolved by Place before a backend sees it.
 var Where = []string{"auto", "tab", "split", "window"}
 

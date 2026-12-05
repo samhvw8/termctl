@@ -548,7 +548,7 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 						}
 						if yj != nil && y.Pane != "" && open(yj.Status) && !yj.Closed {
 							if afterTitle := paneTitle(yj, y); afterTitle != beforeTitle {
-								renames = append(renames, titleUpdate{y.Pane, y.Ref, afterTitle})
+								renames = append(renames, titleUpdate{y.Pane, y.Ref, paneDecor(yj, y)})
 							}
 						}
 					}
@@ -664,7 +664,7 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 	}
 	t.applyRenames(renames)
 	if outLease.Badge != "" { // the pane keeps its own title until a badge is asked for
-		if err := term.SetTitle(b, p, scopeTitle(outLease.Badge, &outLease, outScope.Name)); err != nil {
+		if err := term.Decorate(b, p, scopeDecor(outLease.Badge, &outLease, outScope.Name)); err != nil {
 			Warn(fmt.Sprintf("could not show the badge: %v", err))
 		}
 	}

@@ -25,16 +25,17 @@ harness-ops ack <id> [note...]               # the one reply to a deferred task 
 harness-ops slash [--force] [--wait] <target> </command>
 harness-ops clear [--force] <target>         # /clear alone, then wait for idle
 harness-ops wait-idle [--timeout S] <target>
-harness-ops spawn <harness> [--where auto|tab|split|window] --cwd D [--prompt T | --prompt-file F] [--label L] [--command CMD]
+harness-ops spawn <harness> [--where auto|tab|split|window] --cwd D [--prompt T | --prompt-file F] [--label L] [--mark TEXT] [--command CMD]
 harness-ops close [--force] <target>         # only panes made by spawn/task new; never your own
 harness-ops interrupt [--key K] <target>     # stop the current turn (Esc on claude, omp and agy)
 harness-ops move|pull|swap|arrange ...       # as termctl; a moved pane keeps its label and task
 harness-ops read [-n 40] [--squeeze] [--image [--gray] [--px N]] <target>   # the screen as text, or the path of a PNG
+harness-ops mark (<target> | self) (TEXT... | --clear)   # mark a pane's job (alias: badge); --mark on spawn/attach/task new
 harness-ops which|name|whoami                # as agent-ops; send = msg
 harness-ops config [get KEY | set KEY VALUE | unset KEY]   # settings (spawn-backend); termctl config is the same
 
 harness-ops task new <harness> --title T (--brief TEXT | --brief-file F) --cwd D [--where auto|tab|split|window] [--reuse <target>] [--max N]
-                     [--sub-depth K] [--tree-max M] [--defer [--wait-ack [S]]]
+                     [--sub-depth K] [--tree-max M] [--mark TEXT] [--defer [--wait-ack [S]]]
 harness-ops task ls [--all] [--tree] [--json]       # --tree: sub-tasks nested under the task they came from
 harness-ops task show <id> [--json]
 harness-ops task send [--force] <id> <text...>       # on a ready task: opens the next round
@@ -142,7 +143,7 @@ Exit codes: 0 ok, 1 backend error, 2 refused target or usage, 4 draft on input l
 |---|---|
 | iterm2 | Tested. termctl's own Go client for the iTerm2 API over one websocket; program status through iTerm2's built-in `get_session_status`, no `it2` process. |
 | tmux | Tested on a private socket. |
-| hc | Tested on a real private herdr-core with the fake harness (`mise run test:hc`). `termctl send-text` is refused: `hc send` always submits; use `harness-ops msg` or `slash`. Placement uses `herdr.space` and `herdr.tab` labels (`auto`/`split` joins the caller's or job's tab up to 12 panes, `tab` opens a new tab in that space, `window` opens a new space). A blocked program cannot be messaged, and there is no `--force` for it. |
+| hc | Tested on a real private herdr-core with the fake harness (`mise run test:hc`). `termctl send-text` is refused: `hc send` always submits; use `harness-ops msg` or `slash`. Placement uses `herdr.space` and `herdr.tab` labels (`auto`/`split` joins the caller's or job's tab up to 12 panes, `tab` opens a new tab in that space, `window` opens a new space). `mark` / `--mark` decorates terminals via `termctl_*` labels (`hc label`) for Herdr header mods. A blocked program cannot be messaged, and there is no `--force` for it. |
 | rex | Tested on a real private Rex server, 0.1.0-preview.19 (`mise run test:rex`). The CLI is found through `REX_BIN_DIR`, then `PATH`, then the Rex app bundle. The server is `REX_SERVER` when set, else the local socket whose server holds `REX_SESSION`; termctl never starts a server. A Rex window is a tab; `--where window` opens a new session. Blocks move and swap only within their session. |
 | ghostty | Unsupported: raises "not supported". Ghostty 1.4's AppleScript can type and split but has no screen read and no status or notification event, so termctl could not see a prompt or a dialog there. |
 

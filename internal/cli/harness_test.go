@@ -743,3 +743,25 @@ func TestCwdOrIsAbsolute(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkCommandAndBadgeAlias(t *testing.T) {
+	e := newEnv(t)
+	if code, out, stderr := e.run("mark", "self", "QA", "LEAD"); code != 0 || !strings.Contains(out, "fake:9: QA LEAD") {
+		t.Fatalf("mark self: %d %q %q", code, out, stderr)
+	}
+	if code, out, stderr := e.run("badge", "self", "REVIEWER"); code != 0 || !strings.Contains(out, "fake:9: REVIEWER") {
+		t.Fatalf("badge alias: %d %q %q", code, out, stderr)
+	}
+	if code, out, stderr := e.run("mark", "self", "--clear"); code != 0 || !strings.Contains(out, "fake:9:") {
+		t.Fatalf("mark --clear: %d %q %q", code, out, stderr)
+	}
+	if code, _, stderr := e.run("spawn", "generic", "--mark", "QA", "--cwd", "/w", "--command", "fake-cmd"); code != 0 {
+		t.Fatalf("spawn --mark: %d %s", code, stderr)
+	}
+	if code, _, stderr := e.run("spawn", "generic", "--badge", "UAT", "--cwd", "/w", "--command", "fake-cmd"); code != 0 {
+		t.Fatalf("spawn --badge: %d %s", code, stderr)
+	}
+	if code, _, stderr := e.run("spawn", "generic", "--mark", "QA", "--badge", "UAT", "--cwd", "/w", "--command", "fake-cmd"); code != term.CodeUsage || !strings.Contains(stderr, "not both") {
+		t.Fatalf("both --mark and --badge must fail usage: %d %s", code, stderr)
+	}
+}

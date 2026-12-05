@@ -138,22 +138,28 @@ func roleName(j *Job, l *Lease) string {
 	return "WORKER"
 }
 
-// paneTitle names a task's pane: role, ID and title, so a tab or a badge says what it is at a glance. A
-// badge takes the place of the role name and the real role word follows it (badgeRole). A deferred task
-// stands alone (it reports to no one): without a badge it shows DEFER.
-func paneTitle(j *Job, l *Lease) string {
+// paneDecor returns the structured decoration for a task's pane: job mark, role, ID and title. A
+// mark takes the place of the role name and the real role word follows it (badgeRoleWord). A
+// deferred task stands alone (it reports to no one): without a mark it shows DEFER.
+func paneDecor(j *Job, l *Lease) term.PaneDecor {
+	if l.Badge != "" {
+		return term.PaneDecor{
+			Job:   l.Badge,
+			Role:  badgeRoleWord(j.ReviewOf != "", l.SubDepth),
+			ID:    j.ID,
+			Title: j.Title,
+		}
+	}
 	role := roleName(j, l)
-	switch {
-	case l.Badge != "":
-		role = badgeRole(l.Badge, j.ReviewOf != "", l.SubDepth)
-	case j.Defer:
+	if j.Defer {
 		role = "DEFER"
 	}
-	s := role + " · " + j.ID
-	if j.Title != "" {
-		s += " · " + j.Title
-	}
-	return s
+	return term.PaneDecor{Role: role, ID: j.ID, Title: j.Title}
+}
+
+// paneTitle names a task's pane: role, ID and title, so a tab or a mark says what it is at a glance.
+func paneTitle(j *Job, l *Lease) string {
+	return paneDecor(j, l).Format()
 }
 
 // roleCard is the capability card in a task's brief footer.

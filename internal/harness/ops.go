@@ -767,6 +767,7 @@ func Flat(text string) string {
 type SpawnOpts struct {
 	Prompt, PromptFile, Label, Command, Title string
 	Badge                                     string // Tasks.Spawn: kept on the pane's lease; the title shows it
+	Decor                                     *term.PaneDecor
 	Timeout                                   float64
 	OnCreated                                 func(*term.Pane) error
 	Wrap                                      func(string) string   // final form of the command; nil leaves it as is
@@ -844,6 +845,13 @@ func (o *Ops) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, err
 	if opts.Label != "" {
 		if err := o.Backend.SetLabel(p, opts.Label); err != nil {
 			return p, err
+		}
+	}
+	if opts.Decor != nil {
+		if dec, ok := o.Backend.(term.Decorator); ok {
+			if err := dec.Decorate(p, *opts.Decor); err != nil {
+				return p, err
+			}
 		}
 	}
 	e := o.entry("spawn", p)

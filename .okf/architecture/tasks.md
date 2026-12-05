@@ -3,7 +3,7 @@ type: Architecture
 title: Tasks and pane safety
 description: How harness-ops tracks a job given to another harness session, tells its owner of a permission dialog, and what stops it closing or spawning the wrong thing.
 tags: [architecture, harness, tasks, safety]
-generated: { by: claude-code/opus-5.5, at: '2026-12-04T11:23:00Z' }
+generated: { by: antigravity/gemini, at: '2026-12-05T16:25:00Z' }
 ---
 
 # Overview
@@ -85,13 +85,13 @@ Tests: `TestDepthLimit`, `TestSubDepthTreeMaxAndTheRoleCard`, `TestTreeMaxCounts
 
 ## Badges
 
-`harness-ops badge (TARGET | self) (TEXT... | --clear)` names a pane's job (code: `internal/harness/badge.go`). It sets `badge` on the pane's active lease, and on its scope so a rebind by name shows it again, then renames the pane. `--badge TEXT` does the same at `task new`, `spawn` and `attach`; `attach` never renames a pane without it. The badge takes the place of the role word, and the registry adds the real role after it: `QA · t1 · port` (a leaf), `UAT LEAD · t1`, `RELEASE LEAD+ · t1` (sub-depth 2 or more), `SECURITY REVIEWER · t1`, `API · backend` (a scope). Without a badge a task shows `WORKER`, `LEAD`, `LEAD OF LEADS` or `REVIEWER`, and a deferred task `DEFER` (before 2026-12-04, no role). A lead that loses its depth on `task adopt` or a narrower `attach` loses `LEAD` with the rename that already runs there.
+`harness-ops mark (TARGET | self) (TEXT... | --clear)` (alias `badge`) marks a pane's job (code: `internal/harness/badge.go`). It sets `badge` on the pane's active lease, and on its scope so a rebind by name shows it again, then marks the pane through `term.Decorate` (`Decorator` on `hc` via `termctl_job`/`termctl_role`/`termctl_task`/`termctl_title` labels, falling back to `SetTitle` on iTerm2 and tmux). `--mark TEXT` (alias `--badge`) does the same at `task new`, `spawn` and `attach`; `attach` never marks a pane without it. The mark takes the place of the role word, and the registry adds the real role after it: `QA · t1 · port` (a leaf), `UAT LEAD · t1`, `RELEASE LEAD+ · t1` (sub-depth 2 or more), `SECURITY REVIEWER · t1`, `API · backend` (a scope). Without a mark a task shows `WORKER`, `LEAD`, `LEAD OF LEADS` or `REVIEWER`, and a deferred task `DEFER` (before 2026-12-04, no role). A lead that loses its depth on `task adopt` or a narrower `attach` loses `LEAD` with the update that already runs there.
 
 - **Who.** The pane itself, its owner, or the pane or owner of a lease above it in the tree. Never its lead or a sibling: a worker asks its lead in a message (exit 2).
-- **What.** Control characters and `·` are removed (the iTerm2 corner badge is cut at ` · `), spaces collapsed, at most 24 characters. On a supervised pane the role words LEAD, LEADS, REVIEWER, SUPERAGENT and WORKER are refused (exit 2), so a leaf cannot pose as a lead. `badge self` on a pane no lease holds (the user's lead, a superagent) takes any text and changes only its title.
+- **What.** Control characters and `·` are removed (the iTerm2 corner badge is cut at ` · `), spaces collapsed, at most 24 characters. On a supervised pane the role words LEAD, LEADS, REVIEWER, SUPERAGENT and WORKER are refused (exit 2), so a leaf cannot pose as a lead. `mark self` on a pane no lease holds (the user's lead, a superagent) takes any text and changes only its pane mark/title.
 - **Targets.** A task ID, a scope name or ID, a lease ID, or a pane as other commands take it (label, title, folder, ID).
 
-Tests: `TestOwnerBadgesItsTask`, `TestBadgeRefusesRoleWords`, `TestBadgeOnALeadShowsTheRole`, `TestWhoMayBadge`, `TestBadgeASpawnedPaneByLabel`, `TestBadgeSelfOnAPaneNoLeaseHolds`, `TestAttachBadgeSurvivesARebind`, `TestPaneTitleAndRoleNameReadSplitJobAndLease`. Checked on a real iTerm2 tab (2026-12-04): spawn `--badge`, rename, a refused role word, a refused 30-character badge, `--clear`.
+Tests: `TestOwnerBadgesItsTask`, `TestBadgeRefusesRoleWords`, `TestBadgeOnALeadShowsTheRole`, `TestWhoMayBadge`, `TestBadgeASpawnedPaneByLabel`, `TestBadgeSelfOnAPaneNoLeaseHolds`, `TestAttachBadgeSurvivesARebind`, `TestPaneTitleAndRoleNameReadSplitJobAndLease`, `TestMarkCommandAndBadgeAlias`, `TestHcDecorateMark`. Checked on a real iTerm2 tab (2026-12-04) and live Herdr `termctl-pane` header mod (2026-12-05).
 
 ## task adopt
 

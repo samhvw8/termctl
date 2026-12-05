@@ -851,8 +851,9 @@ func (t *Tasks) start(ops *Ops, owner *term.Pane, o NewOpts, j *Job, l *Lease, b
 	spawned := pane == nil
 	if pane == nil {
 		ref := t.Backend.ServerRef()
+		decor := paneDecor(j, l)
 		pane, err = ops.Spawn(o.Harness, o.Where, o.Cwd, SpawnOpts{
-			Label: id, Title: paneTitle(j, l), Command: o.Command, Timeout: o.Timeout, Owned: t.owned(), Trust: o.Trust,
+			Label: id, Title: decor.Format(), Decor: &decor, Command: o.Command, Timeout: o.Timeout, Owned: t.owned(), Trust: o.Trust,
 			Wrap: func(cmd string) string { return SurvivingCommand(cmd, t.exitHook(id)) },
 			OnCreated: func(p *term.Pane) error {
 				if t.spawnHook != nil {
@@ -873,7 +874,7 @@ func (t *Tasks) start(ops *Ops, owner *term.Pane, o NewOpts, j *Job, l *Lease, b
 		if err := t.Backend.SetLabel(pane, id); err != nil { // teammates address a task by its ID
 			return err
 		}
-		if err := term.SetTitle(t.Backend, pane, paneTitle(j, l)); err != nil {
+		if err := term.Decorate(t.Backend, pane, paneDecor(j, l)); err != nil {
 			return err
 		}
 		if err := ops.Clear(pane, false, o.Timeout); err != nil {
@@ -975,7 +976,8 @@ func (t *Tasks) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, e
 		if err != nil {
 			return nil, err
 		}
-		opts.Badge, opts.Title = b, b
+		decor := term.PaneDecor{Job: b}
+		opts.Badge, opts.Title, opts.Decor = b, decor.Format(), &decor
 	}
 	ref := t.Backend.ServerRef()
 	opts.Owned = t.owned()

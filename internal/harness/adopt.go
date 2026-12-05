@@ -106,7 +106,7 @@ func (t *Tasks) ownerAlive(owner string, ref map[string]string) bool {
 type titleUpdate struct {
 	pane  string
 	ref   map[string]string
-	title string
+	decor term.PaneDecor
 }
 
 func adoptNoticeText(d *Data, l *Lease, by string) string {
@@ -165,7 +165,7 @@ func (t *Tasks) reparentLease(d *Data, cl *Lease, me *term.Pane, meRef map[strin
 	shift := depth - cl.Depth
 	cl.Owner, cl.OwnerRef, cl.Depth, cl.Root, cl.SubDepth, cl.TreeMax = me.ID, meRef, depth, root, sub, treeMax
 	if j := d.jobOf(cl); j != nil && cl.Pane != "" && renames != nil {
-		*renames = append(*renames, titleUpdate{cl.Pane, cl.Ref, paneTitle(j, cl)})
+		*renames = append(*renames, titleUpdate{cl.Pane, cl.Ref, paneDecor(j, cl)})
 	}
 	for _, y := range below {
 		yj := d.jobOf(y)
@@ -185,7 +185,7 @@ func (t *Tasks) reparentLease(d *Data, cl *Lease, me *term.Pane, meRef map[strin
 		y.SubDepth = max(0, min(y.SubDepth, maxDepth-y.Depth))
 		if yj != nil && renames != nil {
 			if afterTitle := paneTitle(yj, y); afterTitle != beforeTitle && y.Pane != "" && open(yj.Status) && !yj.Closed {
-				*renames = append(*renames, titleUpdate{y.Pane, y.Ref, afterTitle})
+				*renames = append(*renames, titleUpdate{y.Pane, y.Ref, paneDecor(yj, y)})
 			}
 		}
 	}
@@ -364,7 +364,7 @@ func (t *Tasks) applyRenames(renames []titleUpdate) {
 		if b, p, err := t.paneByID(u.pane, u.ref); err != nil {
 			Warn(fmt.Sprintf("could not rename pane %s: %v", u.pane, err))
 		} else if p != nil {
-			if err := term.SetTitle(b, p, u.title); err != nil {
+			if err := term.Decorate(b, p, u.decor); err != nil {
 				Warn(fmt.Sprintf("could not rename pane %s: %v", u.pane, err))
 			}
 		}
@@ -422,7 +422,7 @@ func (t *Tasks) adoptPane(me *term.Pane, b term.Backend, p *term.Pane, force boo
 	}
 	j := d.Jobs[id]
 	l := d.leaseOf(j)
-	if err := term.SetTitle(b, p, paneTitle(j, l)); err != nil {
+	if err := term.Decorate(b, p, paneDecor(j, l)); err != nil {
 		Warn(fmt.Sprintf("could not rename pane %s: %v", p.Address(), err))
 	}
 	name := me.Label

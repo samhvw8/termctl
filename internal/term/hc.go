@@ -43,6 +43,10 @@ const (
 	hcLabelKey     = "termctl_label"
 	hcSpaceLabel   = "herdr.space"
 	hcTabLabel     = "herdr.tab"
+	hcJobLabel     = "termctl_job"
+	hcRoleLabel    = "termctl_role"
+	hcTaskLabel    = "termctl_task"
+	hcTitleLabel   = "termctl_title"
 	hcExitNotFound = 3
 	hcExitBlocked  = 9
 	hcExitFinished = 11
@@ -50,7 +54,10 @@ const (
 	hcSendTimeout  = SendTimeout // a send waits until nobody has typed for ~3 s; other hc runs get CallTimeout
 )
 
-var _ Anchored = (*HcBackend)(nil)
+var (
+	_ Anchored  = (*HcBackend)(nil)
+	_ Decorator = (*HcBackend)(nil)
+)
 
 var hcKeys = map[string]string{"escape": "esc"}
 
@@ -366,6 +373,14 @@ func (b *HcBackend) get(native string) (*hcTerminal, error) {
 
 func (b *HcBackend) pane(e hcListEntry, t *hcTerminal, me string) *Pane {
 	title := CleanTitle(t.Title)
+	if title == "" {
+		title = PaneDecor{
+			Job:   t.Labels[hcJobLabel],
+			Role:  t.Labels[hcRoleLabel],
+			ID:    t.Labels[hcTaskLabel],
+			Title: t.Labels[hcTitleLabel],
+		}.Format()
+	}
 	if title == "" {
 		title = t.Name
 	}
@@ -778,6 +793,22 @@ func (b *HcBackend) Close(p *Pane) error {
 
 func (b *HcBackend) SetLabel(p *Pane, label string) error {
 	_, err := b.call("label", "--json", p.Native, hcLabelKey+"="+label)
+	return err
+}
+
+// Decorate stores structured pane decoration in Herdr terminal labels so the Herdr app can render
+// it natively; empty values remove the corresponding labels.
+func (b *HcBackend) Decorate(p *Pane, d PaneDecor) error {
+	title := d.Title
+	if title == "" && d.Job == "" && d.Role == "" && d.ID == "" {
+		title = d.Text
+	}
+	_, err := b.call("label", "--json", p.Native,
+		hcJobLabel+"="+d.Job,
+		hcRoleLabel+"="+d.Role,
+		hcTaskLabel+"="+d.ID,
+		hcTitleLabel+"="+title,
+	)
 	return err
 }
 

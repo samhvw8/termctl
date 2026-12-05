@@ -3,7 +3,7 @@ type: Architecture
 title: Backends
 description: The Backend interface and the state of each terminal backend.
 tags: [architecture, backends]
-generated: { by: antigravity/gemini, at: '2026-12-05T14:38:00Z' }
+generated: { by: antigravity/gemini, at: '2026-12-05T16:25:00Z' }
 sources:
   - id: iterm2-status
     resource: https://github.com/gnachman/iTerm2/blob/master/sources/Language/BuiltInFunctions/SetStatusBuiltInFunction.swift
@@ -40,19 +40,19 @@ sources:
 
 `StatusReader` is optional: `ProgramStatuses(panes)` gives many panes' program status in one call; its cost per backend is in the table below, and `FreeStatus` marks the backends whose read starts no process. `StatusStreamer` is optional too: `StreamStatus(ctx)` pushes status changes as `StatusEvent{PaneID, Status, Err}` until the server goes away. See [program status](#program-status).
 
-`Titler` is optional: `SetTitle(p, title)` renames a running pane. `term.SetTitle(b, p, title)` calls it when `b` implements `Titler` and skips backends without it silently (returning `nil`). See [pane titles](#pane-titles).
+`Titler` is optional: `SetTitle(p, title)` renames a running pane. `term.SetTitle(b, p, title)` calls it when `b` implements `Titler` and skips backends without it silently (returning `nil`). `Decorator` is optional too: `Decorate(p, PaneDecor{Job, Role, ID, Title, Text})` marks a pane natively per backend, and `term.Decorate(b, p, d)` falls back to `SetTitle` with `d.Format()` when `b` does not implement `Decorator`. See [pane titles](#pane-titles).
 
 # Pane titles
 
-At spawn, iTerm2 sets `"Title Components"` to `1` (`iTermTitleComponentsSessionName = 1 << 0`, Session Name only)[^iterm2-titles] beside `"Name"` and `"Badge Text"`, so a split pane's title bar shows the session name rather than the process command. Live renames (`term.SetTitle`, used by `task new --reuse`, `task adopt` on task or pane, and `harness-ops name`) update only backends that can rename a single pane without clobbering its label:
+At spawn, iTerm2 sets `"Title Components"` to `1` (`iTermTitleComponentsSessionName = 1 << 0`, Session Name only)[^iterm2-titles] beside `"Name"` and `"Badge Text"`, so a split pane's title bar shows the session name rather than the process command. Live marks and renames (`term.Decorate`, used by `mark`, `task new`, `spawn --mark`, `attach --mark`, `task adopt`, and `harness-ops name`) route per backend:
 
-| Backend | `Titler` | Mechanism and notes |
+| Backend | `Titler` / `Decorator` | Mechanism and notes |
 |---|---|---|
-| iTerm2 | yes | `SetProfilePropertyRequest` (`api.proto` field 105)[^iterm2-proto] sets `"Name"`, `"Badge Text"` (role and ID), and `"Title Components": 1` on the session's copy of the profile, then `iterm2.set_name`. OSC 2 (`agy`) sets `windowName` only and leaves `Title Components = 1` intact; OSC 0 (`claude`) and OSC 1 also call `setIconName`, which overwrites `autoNameFormat` unless `"Allow Title Setting"` is off. |
-| tmux | yes | `select-pane -t <pane> -T <title>` (sets `pane_title`, shown when `pane-border-status` is on). |
-| Rex | no | `rex block rename` is `SetLabel` (calling it would overwrite task ID labels) and `rex window rename` renames the whole tab/window; skipped silently. |
-| hc | no | `herdr-core` 0.1.19 names a terminal only at `hc run --name` and has no rename command or RPC (`hc label` sets labels); skipped silently. |
-| Ghostty | no | Unsupported; skipped silently. |
+| iTerm2 | `Titler` | `SetProfilePropertyRequest` (`api.proto` field 105)[^iterm2-proto] sets `"Name"`, `"Badge Text"` (role and ID), and `"Title Components": 1` on the session's copy of the profile, then `iterm2.set_name`. OSC 2 (`agy`) sets `windowName` only and leaves `Title Components = 1` intact; OSC 0 (`claude`) and OSC 1 also call `setIconName`, which overwrites `autoNameFormat` unless `"Allow Title Setting"` is off. |
+| tmux | `Titler` | `select-pane -t <pane> -T <title>` (sets `pane_title`, shown when `pane-border-status` is on). |
+| Rex | neither | `rex block rename` is `SetLabel` (calling it would overwrite task ID labels) and `rex window rename` renames the whole tab/window; skipped silently. |
+| hc | `Decorator` | `herdr-core` has no terminal rename command, so `Decorate` writes structured labels (`termctl_job`, `termctl_role`, `termctl_task`, `termctl_title`) via `hc label`. `ListPanes` reconstructs `Pane.Title` from those labels when `title` is empty, and the Herdr `termctl-pane` header mod renders them as native role/job pills. |
+| Ghostty | neither | Unsupported; skipped silently. |
 
 # Program status
 

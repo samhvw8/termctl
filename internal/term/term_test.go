@@ -210,3 +210,67 @@ func TestSetTitleSkipsBackendsWithoutTitler(t *testing.T) {
 		}
 	}
 }
+
+type fakeDecorator struct {
+	Backend
+	called int
+	pane   *Pane
+	decor  PaneDecor
+}
+
+func (d *fakeDecorator) Decorate(p *Pane, dec PaneDecor) error {
+	d.called++
+	d.pane = p
+	d.decor = dec
+	return nil
+}
+
+type fakeTitler struct {
+	Backend
+	called int
+	title  string
+}
+
+func (f *fakeTitler) SetTitle(_ *Pane, title string) error {
+	f.called++
+	f.title = title
+	return nil
+}
+
+func TestPaneDecorFormatAndDispatch(t *testing.T) {
+	cases := []struct {
+		d    PaneDecor
+		want string
+	}{
+		{PaneDecor{Job: "QA", Role: "LEAD", ID: "t1", Title: "port"}, "QA LEAD · t1 · port"},
+		{PaneDecor{Job: "QA", ID: "t1", Title: "port"}, "QA · t1 · port"},
+		{PaneDecor{Role: "WORKER", ID: "t1", Title: "port"}, "WORKER · t1 · port"},
+		{PaneDecor{Role: "DEFER", ID: "t2"}, "DEFER · t2"},
+		{PaneDecor{Job: "SUPERAGENT"}, "SUPERAGENT"},
+		{PaneDecor{Text: "plain name"}, "plain name"},
+		{PaneDecor{}, ""},
+	}
+	for _, c := range cases {
+		if got := c.d.Format(); got != c.want {
+			t.Errorf("%+v.Format() = %q, want %q", c.d, got, c.want)
+		}
+	}
+
+	pane := &Pane{ID: "x:1", Native: "1"}
+	dec := &fakeDecorator{}
+	d := PaneDecor{Job: "QA", Role: "LEAD", ID: "t1", Title: "port"}
+	if err := Decorate(dec, pane, d); err != nil {
+		t.Fatal(err)
+	}
+	if dec.called != 1 || dec.decor != d {
+		t.Fatalf("decorator called=%d decor=%+v", dec.called, dec.decor)
+	}
+
+	tit := &fakeTitler{}
+	if err := Decorate(tit, pane, d); err != nil {
+		t.Fatal(err)
+	}
+	if tit.called != 1 || tit.title != "QA LEAD · t1 · port" {
+		t.Fatalf("titler called=%d title=%q", tit.called, tit.title)
+	}
+}

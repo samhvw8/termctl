@@ -40,37 +40,52 @@ func CleanBadge(text string, reserved bool) (string, error) {
 	return text, nil
 }
 
+func badgeRoleWord(review bool, subDepth int) string {
+	switch {
+	case review:
+		return "REVIEWER"
+	case subDepth >= 2:
+		return "LEAD+"
+	case subDepth == 1:
+		return "LEAD"
+	}
+	return ""
+}
+
 // badgeRole is a badge with the real role after it: a badge names the job, the registry names what the
 // pane may do. A leaf shows its badge alone.
 func badgeRole(badge string, review bool, subDepth int) string {
-	switch {
-	case review:
-		return badge + " REVIEWER"
-	case subDepth >= 2:
-		return badge + " LEAD+"
-	case subDepth == 1:
-		return badge + " LEAD"
+	if role := badgeRoleWord(review, subDepth); role != "" {
+		return badge + " " + role
 	}
 	return badge
 }
 
+func scopeDecor(badge string, l *Lease, name string) term.PaneDecor {
+	return term.PaneDecor{Job: badge, Role: badgeRoleWord(false, l.SubDepth), ID: name}
+}
+
 // scopeTitle names an attached pane that has a badge: badge, role and scope name.
 func scopeTitle(badge string, l *Lease, name string) string {
-	return badgeRole(badge, false, l.SubDepth) + " · " + name
+	return scopeDecor(badge, l, name).Format()
+}
+
+func leaseDecor(d *Data, l *Lease) term.PaneDecor {
+	if j := d.jobOf(l); j != nil {
+		return paneDecor(j, l)
+	}
+	if s := d.Scopes[l.Scope]; s != nil && l.Badge != "" {
+		return scopeDecor(l.Badge, l, s.Name)
+	}
+	if l.Badge != "" {
+		return term.PaneDecor{Job: l.Badge, Role: badgeRoleWord(false, l.SubDepth)}
+	}
+	return term.PaneDecor{Text: l.Label}
 }
 
 // leaseTitle is the title a badged lease's pane shows, by what the lease holds.
 func leaseTitle(d *Data, l *Lease) string {
-	if j := d.jobOf(l); j != nil {
-		return paneTitle(j, l)
-	}
-	if s := d.Scopes[l.Scope]; s != nil && l.Badge != "" {
-		return scopeTitle(l.Badge, l, s.Name)
-	}
-	if l.Badge != "" {
-		return badgeRole(l.Badge, false, l.SubDepth)
-	}
-	return l.Label
+	return leaseDecor(d, l).Format()
 }
 
 // BadgeResult says what a badge command changed.
@@ -79,9 +94,14 @@ type BadgeResult struct {
 	Title string
 }
 
-// Badge sets (or, with clear, removes) the badge of a task, scope or pane: the caller's own pane ("self"),
+// Mark is Badge under its CLI name.
+func (t *Tasks) Mark(target, text string, clear bool) (*BadgeResult, error) {
+	return t.Badge(target, text, clear)
+}
+
+// Badge sets (or, with clear, removes) the mark of a task, scope or pane: the caller's own pane ("self"),
 // one it leads, or one anywhere below it in its tree. Never a pane above it or beside it: a worker asks its
-// lead in a message. The badge only names; the role word after it comes from the registry.
+// lead in a message. The mark only names; the role word after it comes from the registry.
 func (t *Tasks) Badge(target, text string, clear bool) (*BadgeResult, error) {
 	me, err := t.owner()
 	if err != nil {
@@ -97,17 +117,19 @@ func (t *Tasks) Badge(target, text string, clear bool) (*BadgeResult, error) {
 	var l *Lease
 	if target == "self" {
 		l = activeLeaseForPane(d, me.ID, t.callerRef())
-		if l == nil { // a pane no lease holds (the user's lead, a superagent): only its title changes
-			title := ""
+		if l == nil { // a pane no lease holds (the user's lead, a superagent): only its mark/title changes
+			var decor term.PaneDecor
 			if !clear {
-				if title, err = CleanBadge(text, true); err != nil {
+				title, err := CleanBadge(text, true)
+				if err != nil {
 					return nil, err
 				}
+				decor = term.PaneDecor{Job: title}
 			}
-			if err := term.SetTitle(t.Backend, me, title); err != nil {
+			if err := term.Decorate(t.Backend, me, decor); err != nil {
 				return nil, err
 			}
-			return &BadgeResult{Pane: me.ID, Title: title}, nil
+			return &BadgeResult{Pane: me.ID, Title: decor.Format()}, nil
 		}
 	} else if l, err = t.badgeLease(d, target); err != nil {
 		return nil, err
@@ -121,7 +143,7 @@ func (t *Tasks) Badge(target, text string, clear bool) (*BadgeResult, error) {
 			return nil, err
 		}
 	}
-	var title string
+	var decor term.PaneDecor
 	if err := t.Reg.Update(func(d *Data) error {
 		x := d.Leases[l.ID]
 		if x == nil || x.State != "active" {
@@ -131,7 +153,7 @@ func (t *Tasks) Badge(target, text string, clear bool) (*BadgeResult, error) {
 		if s := d.Scopes[x.Scope]; s != nil {
 			s.Badge = badge
 		}
-		title = leaseTitle(d, x)
+		decor = leaseDecor(d, x)
 		return nil
 	}); err != nil {
 		return nil, err
@@ -143,10 +165,10 @@ func (t *Tasks) Badge(target, text string, clear bool) (*BadgeResult, error) {
 	if p == nil {
 		return nil, term.UsageErr("%s: its pane is gone", target)
 	}
-	if err := term.SetTitle(b, p, title); err != nil {
+	if err := term.Decorate(b, p, decor); err != nil {
 		return nil, err
 	}
-	return &BadgeResult{Pane: p.ID, Title: title}, nil
+	return &BadgeResult{Pane: p.ID, Title: decor.Format()}, nil
 }
 
 // badgeLease resolves a task ID, scope name or ID, lease ID or pane to its active lease.

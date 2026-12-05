@@ -940,3 +940,46 @@ func TestHcHistoryIsSafeOnlyWhileTheProgramReportsBusy(t *testing.T) {
 		}
 	}
 }
+
+func TestHcDecorateSetsAndClearsLabels(t *testing.T) {
+	s := &hcStub{}
+	b := hcBackend(s, true)
+	if err := b.Decorate(hcPane(), PaneDecor{Job: "QA", Role: "LEAD", ID: "t1", Title: "port"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Decorate(hcPane(), PaneDecor{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Decorate(hcPane(), PaneDecor{Text: "custom"}); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"label", "--json", "t1", "termctl_job=QA", "termctl_role=LEAD", "termctl_task=t1", "termctl_title=port"},
+		{"label", "--json", "t1", "termctl_job=", "termctl_role=", "termctl_task=", "termctl_title="},
+		{"label", "--json", "t1", "termctl_job=", "termctl_role=", "termctl_task=", "termctl_title=custom"},
+	}
+	if !reflect.DeepEqual(s.calls, want) {
+		t.Fatalf("calls = %q, want %q", s.calls, want)
+	}
+}
+
+func TestHcListPanesReconstructsTitleFromDecorLabels(t *testing.T) {
+	t.Setenv("HC_TERMINAL_ID", "")
+	t.Setenv("HC_TERMINAL_SOCKET", "")
+	s := &hcStub{route: func(args []string) hcReply {
+		switch args[0] {
+		case "ls":
+			return hcReply{out: `{"terminals":[{"address":"t1","agent":"sh","cwd":"/w"}]}`}
+		case "get":
+			return hcReply{out: `{"address":"t1","name":"termctl-x","cols":120,"rows":40,"labels":{"termctl_job":"QA","termctl_role":"LEAD","termctl_task":"t1","termctl_title":"port"}}`}
+		}
+		return hcReply{}
+	}}
+	panes, err := hcBackend(s, true).ListPanes()
+	if err != nil || len(panes) != 1 {
+		t.Fatalf("panes=%v err=%v", panes, err)
+	}
+	if panes[0].Title != "QA LEAD · t1 · port" {
+		t.Fatalf("title = %q, want %q", panes[0].Title, "QA LEAD · t1 · port")
+	}
+}
