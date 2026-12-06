@@ -191,11 +191,11 @@ func SetTitle(b Backend, p *Pane, title string) error {
 }
 
 // PaneDecor describes how a pane is marked for a person: its job mark, registry role, task/scope ID,
-// and short title, or raw Text for an unmarked rename. Backends that implement Decorator render these
-// fields natively; others fall back to SetTitle with Format().
+// short title, and folder, or raw Text for an unmarked rename. Backends that implement Decorator render
+// these fields natively; others fall back to SetTitle with Format().
 type PaneDecor struct {
-	Job, Role, ID, Title string
-	Text                 string
+	Job, Role, ID, Title, Folder string
+	Text                         string
 }
 
 // Format renders PaneDecor as a single title string.
@@ -288,6 +288,49 @@ func Tilde(p string) string {
 		return "~" + p[len(home):]
 	}
 	return p
+}
+
+// ShortFolder compacts a path to a short location for tab and pane labels
+// (e.g. "~/workspace/tools/termctl" -> "tools/termctl", "~/.dotfiles" -> "~/.dotfiles").
+func ShortFolder(folder string) string {
+	s := strings.TrimSpace(folder)
+	if s == "" || s == "-" {
+		return ""
+	}
+	s = Tilde(s)
+	for len(s) > 1 && strings.HasSuffix(s, "/") {
+		s = strings.TrimSuffix(s, "/")
+	}
+	if s == "~" || s == "/" {
+		return s
+	}
+	parts := strings.Split(s, "/")
+	if parts[0] == "~" && len(parts) == 2 && parts[1] != "" {
+		return s
+	}
+	var segs []string
+	for _, p := range parts {
+		if p != "" {
+			segs = append(segs, p)
+		}
+	}
+	if strings.HasPrefix(s, "/") && len(segs) == 1 {
+		return "/" + segs[0]
+	}
+	if len(segs) >= 2 {
+		return segs[len(segs)-2] + "/" + segs[len(segs)-1]
+	}
+	return s
+}
+
+func joinNonEmpty(sep string, parts ...string) string {
+	var nonEmpty []string
+	for _, s := range parts {
+		if s != "" {
+			nonEmpty = append(nonEmpty, s)
+		}
+	}
+	return strings.Join(nonEmpty, sep)
 }
 
 // ShellQuote quotes one word for a POSIX shell.

@@ -534,3 +534,77 @@ func TestRexCaptureReadsTheScrollback(t *testing.T) {
 		t.Fatal("rex capture reads the server's copy: the history is safe")
 	}
 }
+
+func TestRexSanitizeAndParseLabel(t *testing.T) {
+	if got := rexSanitizeLabel("QA\nLEAD\t·\x00t1"); got != "QA LEAD · t1" {
+		t.Fatalf("sanitize control = %q", got)
+	}
+	long := strings.Repeat("a", 140)
+	if got := rexSanitizeLabel(long); len([]rune(got)) != 128 {
+		t.Fatalf("sanitize len = %d, want 128", len([]rune(got)))
+	}
+
+	label, decor := rexParseLabel("QA LEAD · t1a2b3c · tools/termctl · auth fix")
+	if label != "t1a2b3c" || decor != "QA LEAD · t1a2b3c · tools/termctl · auth fix" {
+		t.Fatalf("parse decorated task = (%q, %q)", label, decor)
+	}
+	label, decor = rexParseLabel("partner")
+	if label != "partner" || decor != "" {
+		t.Fatalf("parse custom label = (%q, %q)", label, decor)
+	}
+}
+
+func TestRexDecorateAndListRoundTrip(t *testing.T) {
+	s := &rexStub{replies: []rexReply{
+		{out: ""}, // Decorate LEAD
+		{out: ""}, // Decorate WORKER
+		{out: ""}, // Decorate self mark
+		{out: ""}, // Decorate clear
+		{out: `[{"session":"session:s1","window":"window:w1","block":"block:b1","label":"QA LEAD · t1a2b3c · tools/termctl · auth fix","title":"","name":"claude","path":"/bin/claude","argv0":"claude","cwd":"/w","pid":10,"cols":80,"rows":24}]`},
+	}}
+	b := newRexStub(s)
+	b.blocks = map[string]string{"b1": "session:s1"}
+	p := &Pane{ID: "rex:b1", Backend: "rex", Native: "b1", Folder: "~/workspace/tools/termctl"}
+
+	if err := Decorate(b, p, PaneDecor{Job: "QA", Role: "LEAD", ID: "t1a2b3c", Title: "auth fix", Folder: "/tmp/proj/api"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Decorate(b, p, PaneDecor{Role: "WORKER", ID: "t765432", Title: "tests"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Decorate(b, p, PaneDecor{Job: "QA"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Decorate(b, p, PaneDecor{}); err != nil {
+		t.Fatal(err)
+	}
+
+	cmds := s.cmds(t)
+	if len(cmds) != 4 || cmds[0][0] != "do" || cmds[0][1] != "-e" {
+		t.Fatalf("unexpected cmds: %+v", cmds)
+	}
+	leadLua := cmds[0][2]
+	if !strings.Contains(leadLua, `"QA LEAD · t1a2b3c · proj/api · auth fix"`) || !strings.Contains(leadLua, "local forceBlock, updateWin = true, true") {
+		t.Fatalf("lead lua = %s", leadLua)
+	}
+	workerLua := cmds[1][2]
+	if !strings.Contains(workerLua, `"WORKER · t765432 · tools/termctl · tests"`) || !strings.Contains(workerLua, "local forceBlock, updateWin = true, false") {
+		t.Fatalf("worker lua = %s", workerLua)
+	}
+	markLua := cmds[2][2]
+	if !strings.Contains(markLua, `"QA · tools/termctl"`) || !strings.Contains(markLua, "local forceBlock, updateWin = false, true") {
+		t.Fatalf("mark lua = %s", markLua)
+	}
+	clearLua := cmds[3][2]
+	if !strings.Contains(clearLua, `local blockText, winText = "", ""`) || !strings.Contains(clearLua, "local forceBlock, updateWin = true, false") {
+		t.Fatalf("clear lua = %s", clearLua)
+	}
+
+	panes, err := b.ListPanes()
+	if err != nil || len(panes) != 1 {
+		t.Fatalf("ListPanes = %+v, %v", panes, err)
+	}
+	if panes[0].Label != "t1a2b3c" || panes[0].Title != "QA LEAD · t1a2b3c · tools/termctl · auth fix" {
+		t.Fatalf("round-trip pane = %+v", panes[0])
+	}
+}

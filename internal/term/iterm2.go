@@ -79,6 +79,8 @@ type ITerm2Backend struct {
 	connect func(ctx context.Context) (itermConn, error) // tests; nil connects to iTerm2
 }
 
+var _ Decorator = (*ITerm2Backend)(nil)
+
 var (
 	itermOnce sync.Once
 	itermInst *ITerm2Backend
@@ -302,6 +304,74 @@ func itermTitleProperties(title string) []*api.ProfileProperty {
 	}
 }
 
+func itermColor(r, g, b, a float64) map[string]any {
+	return map[string]any{
+		"Red Component":   r / 255.0,
+		"Green Component": g / 255.0,
+		"Blue Component":  b / 255.0,
+		"Alpha Component": a,
+		"Color Space":     "sRGB",
+	}
+}
+
+func itermRoleColors(d PaneDecor) (badgeColor, tabColor map[string]any, useTabColor bool) {
+	switch d.Role {
+	case "LEAD", "LEAD+", "LEAD OF LEADS":
+		return itermColor(94, 168, 255, 0.42), itermColor(94, 168, 255, 1.0), true
+	case "REVIEWER":
+		return itermColor(192, 132, 252, 0.42), itermColor(192, 132, 252, 1.0), true
+	case "DEFER", "WORKER":
+		return itermColor(168, 182, 200, 0.38), itermColor(0, 0, 0, 1.0), false
+	}
+	if d.Job != "" {
+		return itermColor(45, 212, 191, 0.40), itermColor(45, 212, 191, 1.0), true
+	}
+	return itermColor(168, 182, 200, 0.36), itermColor(0, 0, 0, 1.0), false
+}
+
+func itermDecorProperties(d PaneDecor, fallbackFolder string) (string, []*api.ProfileProperty) {
+	folder := d.Folder
+	if folder == "" {
+		folder = fallbackFolder
+	}
+	loc := ShortFolder(folder)
+
+	var name, subtitle, badgeText string
+	if d.Text != "" {
+		name, badgeText = d.Text, d.Text
+	} else {
+		head := joinNonEmpty(" ", d.Job, d.Role)
+		switch {
+		case head != "":
+			name = joinNonEmpty(" · ", head, loc)
+			subtitle = joinNonEmpty(" · ", d.ID, d.Title)
+		case d.ID != "":
+			name = joinNonEmpty(" · ", d.ID, loc)
+			subtitle = d.Title
+		case d.Title != "":
+			name = joinNonEmpty(" · ", d.Title, loc)
+		}
+		badgeText = joinNonEmpty(" · ", head, d.ID)
+	}
+	badgeColor, tabColor, useTabColor := itermRoleColors(d)
+	props := []*api.ProfileProperty{
+		{Key: proto.String("Name"), JsonValue: proto.String(jsonValue(name))},
+		{Key: proto.String("Subtitle"), JsonValue: proto.String(jsonValue(subtitle))},
+		{Key: proto.String("Badge Text"), JsonValue: proto.String(jsonValue(badgeText))},
+		{Key: proto.String("Title Components"), JsonValue: proto.String(jsonValue(itermTitleComponentSessionName))},
+		{Key: proto.String("Badge Color"), JsonValue: proto.String(jsonValue(badgeColor))},
+		{Key: proto.String("Badge Color (Light)"), JsonValue: proto.String(jsonValue(badgeColor))},
+		{Key: proto.String("Badge Color (Dark)"), JsonValue: proto.String(jsonValue(badgeColor))},
+		{Key: proto.String("Tab Color"), JsonValue: proto.String(jsonValue(tabColor))},
+		{Key: proto.String("Tab Color (Light)"), JsonValue: proto.String(jsonValue(tabColor))},
+		{Key: proto.String("Tab Color (Dark)"), JsonValue: proto.String(jsonValue(tabColor))},
+		{Key: proto.String("Use Tab Color"), JsonValue: proto.String(jsonValue(useTabColor))},
+		{Key: proto.String("Use Tab Color (Light)"), JsonValue: proto.String(jsonValue(useTabColor))},
+		{Key: proto.String("Use Tab Color (Dark)"), JsonValue: proto.String(jsonValue(useTabColor))},
+	}
+	return name, props
+}
+
 func (b *ITerm2Backend) Spawn(where, cmd, cwd, title string) (*Pane, error) {
 	if err := CheckWhere(where); err != nil {
 		return nil, err
@@ -397,7 +467,7 @@ func (b *ITerm2Backend) SpawnAt(at *Pane, where, cmd, cwd, title string) (*Pane,
 			return nil, err
 		}
 	}
-	return &Pane{ID: "iterm2:" + sid, Backend: "iterm2", Native: sid, Title: title}, nil
+	return &Pane{ID: "iterm2:" + sid, Backend: "iterm2", Native: sid, Title: title, Folder: Tilde(cwd)}, nil
 }
 
 func (b *ITerm2Backend) createTab(window *string, index *uint32, props []*api.ProfileProperty) (string, error) {
@@ -654,25 +724,36 @@ func (b *ITerm2Backend) SetLabel(p *Pane, label string) error {
 	return nil
 }
 
-// SetTitle renames a running session's Name, Badge Text and Title Components (Session Name only)
-// without modifying the underlying profile, and updates its session name so the title bar shows it.
-func (b *ITerm2Backend) SetTitle(p *Pane, title string) error {
-	props := itermTitleProperties(title)
+func (b *ITerm2Backend) applyProfileProperties(session string, props []*api.ProfileProperty, name string) error {
 	assignments := make([]*api.SetProfilePropertyRequest_Assignment, len(props))
 	for i, prop := range props {
 		assignments[i] = &api.SetProfilePropertyRequest_Assignment{Key: prop.Key, JsonValue: prop.JsonValue}
 	}
 	resp, err := b.call(&api.ClientOriginatedMessage{SetProfilePropertyRequest: &api.SetProfilePropertyRequest{
-		Session:     proto.String(p.Native),
+		Session:     proto.String(session),
 		Assignments: assignments,
 	}})
 	if err != nil {
 		return err
 	}
 	if s := resp.GetSetProfilePropertyResponse().GetStatus(); s != api.SetProfilePropertyResponse_OK {
-		return BackendErr("iTerm2 set title on %s: %s", p.Native, s)
+		return BackendErr("iTerm2 set title on %s: %s", session, s)
 	}
-	return b.setName(p.Native, title)
+	return b.setName(session, name)
+}
+
+// SetTitle renames a running session's Name, Badge Text and Title Components (Session Name only)
+// without modifying the underlying profile, and updates its session name so the title bar shows it.
+func (b *ITerm2Backend) SetTitle(p *Pane, title string) error {
+	return b.applyProfileProperties(p.Native, itermTitleProperties(title), title)
+}
+
+// Decorate renders PaneDecor natively on an iTerm2 session: Name (job + role + short folder),
+// Subtitle (ID + title), role-tinted Badge Text/Color, and role-tinted Tab Color for leads,
+// reviewers, and custom marks.
+func (b *ITerm2Backend) Decorate(p *Pane, d PaneDecor) error {
+	name, props := itermDecorProperties(d, p.Folder)
+	return b.applyProfileProperties(p.Native, props, name)
 }
 
 // itermStatus is what iTerm2's built-in get_session_status answers: what the session's program set with

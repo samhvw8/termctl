@@ -40,6 +40,17 @@ func rexCLI() string {
 			return filepath.Join(home, rexAppCLI)
 		}
 	}
+	for _, pat := range []string{
+		"/Applications/Rex.app/Contents/Helpers/Rex Server*/Contents/MacOS/rex",
+		"/Applications/Rex*.app/Contents/Helpers/Rex Server*/Contents/MacOS/rex",
+	} {
+		matches, _ := filepath.Glob(pat)
+		for _, p := range matches {
+			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
+				return p
+			}
+		}
+	}
 	return ""
 }
 
@@ -433,4 +444,124 @@ func TestRexBackend(t *testing.T) {
 	delete(pids, w2)
 	waitFor(t, "w2 to close", func() bool { _, out, _ := r.run("termctl", "ls"); return !strings.Contains(out, w2) })
 	check("close")
+}
+
+func (r *rexRig) labelsOf(winID, blockID string) (winLabel, blockLabel string) {
+	r.t.Helper()
+	var v struct {
+		Windows []struct {
+			WindowID string `json:"window_id"`
+			Label    string `json:"label"`
+			Layers   []struct {
+				Blocks []struct {
+					BlockID string `json:"block_id"`
+					Label   string `json:"label"`
+				} `json:"blocks"`
+			} `json:"layers"`
+		} `json:"windows"`
+	}
+	args, _ := json.Marshal(map[string]string{"session_id": r.session})
+	if err := json.Unmarshal([]byte(r.rex("api", "call", "session.view", string(args))), &v); err != nil {
+		r.t.Fatal(err)
+	}
+	for _, w := range v.Windows {
+		if uuid(w.WindowID) == winID {
+			winLabel = w.Label
+		}
+		for _, l := range w.Layers {
+			for _, b := range l.Blocks {
+				if uuid(b.BlockID) == blockID {
+					blockLabel = b.Label
+				}
+			}
+		}
+	}
+	return winLabel, blockLabel
+}
+
+func TestRexDecorateAndMark(t *testing.T) {
+	r := newRexRig(t)
+	projDir := filepath.Join(r.dir, "proj", "api")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	leadLog := filepath.Join(r.dir, "lead.log")
+	out := r.ok("harness-ops", "task", "new", "generic", "--where", "split", "--title", "auth fix", "--mark", "QA", "--sub-depth", "1",
+		"--brief", "lead work", "--cwd", projDir, "--command", fakeCmd(leadLog), "--timeout", "30")
+	lead := strings.TrimSpace(out[strings.LastIndex(strings.TrimSpace(out), "\n")+1:])
+	waitFor(t, "lead brief", func() bool { return len(readLog(leadLog)) > 0 })
+
+	var rows []struct {
+		Native string `json:"native"`
+		Label  string `json:"label"`
+	}
+	if err := json.Unmarshal([]byte(r.ok("termctl", "ls", "--json")), &rows); err != nil {
+		t.Fatal(err)
+	}
+	var leadNative string
+	for _, row := range rows {
+		if row.Label == lead {
+			leadNative = row.Native
+			break
+		}
+	}
+	if leadNative == "" {
+		t.Fatalf("termctl ls did not recover label %q: %+v", lead, rows)
+	}
+
+	wantQA := "QA LEAD · " + lead + " · proj/api · auth fix"
+	winLbl, blkLbl := r.labelsOf(r.callerWin, leadNative)
+	if blkLbl != wantQA || winLbl != wantQA {
+		t.Fatalf("after task new --mark QA: win=%q block=%q, want %q", winLbl, blkLbl, wantQA)
+	}
+
+	r.ok("harness-ops", "msg", lead, "check", "mark")
+	waitFor(t, "lead msg", func() bool {
+		lines := readLog(leadLog)
+		return len(lines) > 1 && strings.HasPrefix(lines[len(lines)-1], "check mark — ")
+	})
+
+	r.ok("harness-ops", "mark", lead, "UAT")
+	wantUAT := "UAT LEAD · " + lead + " · proj/api · auth fix"
+	winLbl, blkLbl = r.labelsOf(r.callerWin, leadNative)
+	if blkLbl != wantUAT || winLbl != wantUAT {
+		t.Fatalf("after mark UAT: win=%q block=%q, want %q", winLbl, blkLbl, wantUAT)
+	}
+
+	workerLog := filepath.Join(r.dir, "worker-mark.log")
+	out = r.ok("harness-ops", "task", "new", "generic", "--where", "split", "--title", "tests",
+		"--brief", "write tests", "--cwd", projDir, "--command", fakeCmd(workerLog), "--timeout", "30")
+	worker := strings.TrimSpace(out[strings.LastIndex(strings.TrimSpace(out), "\n")+1:])
+	waitFor(t, "worker brief", func() bool { return len(readLog(workerLog)) > 0 })
+
+	rows = nil
+	if err := json.Unmarshal([]byte(r.ok("termctl", "ls", "--json")), &rows); err != nil {
+		t.Fatal(err)
+	}
+	var workerNative string
+	for _, row := range rows {
+		if row.Label == worker {
+			workerNative = row.Native
+			break
+		}
+	}
+	if workerNative == "" {
+		t.Fatalf("termctl ls did not recover worker label %q: %+v", worker, rows)
+	}
+	wantWorker := "WORKER · " + worker + " · proj/api · tests"
+	winLbl, blkLbl = r.labelsOf(r.callerWin, workerNative)
+	if blkLbl != wantWorker || winLbl != wantUAT {
+		t.Fatalf("after worker split: win=%q (want %q) block=%q (want %q)", winLbl, wantUAT, blkLbl, wantWorker)
+	}
+
+	r.ok("harness-ops", "mark", lead, "--clear")
+	wantCleared := "LEAD · " + lead + " · proj/api · auth fix"
+	winLbl, blkLbl = r.labelsOf(r.callerWin, leadNative)
+	if blkLbl != wantCleared || winLbl != wantCleared {
+		t.Fatalf("after mark --clear: win=%q block=%q, want %q", winLbl, blkLbl, wantCleared)
+	}
+
+	r.ok("termctl", "close", worker)
+	r.ok("termctl", "close", lead)
 }

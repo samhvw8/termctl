@@ -1,6 +1,11 @@
 # Update Log
 
+## 2026-12-06
+* 08:05 **Feature**: RexBackend now implements Decorator (block and tab labels with role, short location, task ID recovery in ListPanes) -- see [backends](architecture/backends.md#pane-titles). Runs: nothing new.
+* 07:28 **Update**: ITerm2Backend.Decorate now appends short project location (`parent/project`, via `PaneDecor.Folder` / `p.Folder`) to tab/pane `Name` and brightens `WORKER`/`DEFER` slate badge contrast -- see [backends](architecture/backends.md#pane-titles). Runs: nothing new.
+
 ## 2026-12-05
+* 23:45 **Feature**: ITerm2Backend now implements Decorator (Name + Subtitle two-line pane title, role-tinted Badge Color and Tab Color) -- see [backends](architecture/backends.md#pane-titles). Runs: nothing new.
 * 23:17 **Feature**: Added term.Decorator (PaneDecor) for backend-specific pane marking, renamed CLI to mark/--mark (badge/--badge aliases), and added hc termctl_* label decoration -- see [backends](architecture/backends.md#pane-titles) and [tasks](architecture/tasks.md#badges). Runs: nothing new.
 * 21:39 **Update**: hc backend now joins the caller's or owned job tab via herdr.tab and implements Anchored.SpawnAt -- see [backends](architecture/backends.md). Runs: nothing new.
 

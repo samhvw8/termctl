@@ -138,23 +138,35 @@ func roleName(j *Job, l *Lease) string {
 	return "WORKER"
 }
 
+func leaseFolder(l *Lease) string {
+	if l == nil {
+		return ""
+	}
+	if l.Cwd != "" {
+		return l.Cwd
+	}
+	return l.Project
+}
+
 // paneDecor returns the structured decoration for a task's pane: job mark, role, ID and title. A
 // mark takes the place of the role name and the real role word follows it (badgeRoleWord). A
 // deferred task stands alone (it reports to no one): without a mark it shows DEFER.
 func paneDecor(j *Job, l *Lease) term.PaneDecor {
+	folder := leaseFolder(l)
 	if l.Badge != "" {
 		return term.PaneDecor{
-			Job:   l.Badge,
-			Role:  badgeRoleWord(j.ReviewOf != "", l.SubDepth),
-			ID:    j.ID,
-			Title: j.Title,
+			Job:    l.Badge,
+			Role:   badgeRoleWord(j.ReviewOf != "", l.SubDepth),
+			ID:     j.ID,
+			Title:  j.Title,
+			Folder: folder,
 		}
 	}
 	role := roleName(j, l)
 	if j.Defer {
 		role = "DEFER"
 	}
-	return term.PaneDecor{Role: role, ID: j.ID, Title: j.Title}
+	return term.PaneDecor{Role: role, ID: j.ID, Title: j.Title, Folder: folder}
 }
 
 // paneTitle names a task's pane: role, ID and title, so a tab or a mark says what it is at a glance.

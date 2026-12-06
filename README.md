@@ -141,10 +141,10 @@ Exit codes: 0 ok, 1 backend error, 2 refused target or usage, 4 draft on input l
 
 | Backend | State |
 |---|---|
-| iterm2 | Tested. termctl's own Go client for the iTerm2 API over one websocket; program status through iTerm2's built-in `get_session_status`, no `it2` process. |
+| iterm2 | Tested. termctl's own Go client for the iTerm2 API over one websocket; program status through iTerm2's built-in `get_session_status`, no `it2` process. `mark` / `--mark` renders a two-line title (`Name` with job, role, and short `parent/project` location + `Subtitle`), role-tinted `Badge Color`, and `Tab Color`. |
 | tmux | Tested on a private socket. |
 | hc | Tested on a real private herdr-core with the fake harness (`mise run test:hc`). `termctl send-text` is refused: `hc send` always submits; use `harness-ops msg` or `slash`. Placement uses `herdr.space` and `herdr.tab` labels (`auto`/`split` joins the caller's or job's tab up to 12 panes, `tab` opens a new tab in that space, `window` opens a new space). `mark` / `--mark` decorates terminals via `termctl_*` labels (`hc label`) for Herdr header mods. A blocked program cannot be messaged, and there is no `--force` for it. |
-| rex | Tested on a real private Rex server, 0.1.0-preview.19 (`mise run test:rex`). The CLI is found through `REX_BIN_DIR`, then `PATH`, then the Rex app bundle. The server is `REX_SERVER` when set, else the local socket whose server holds `REX_SESSION`; termctl never starts a server. A Rex window is a tab; `--where window` opens a new session. Blocks move and swap only within their session. |
+| rex | Tested on a real private Rex server (`mise run test:rex`). The CLI is found through `REX_BIN_DIR`, then `PATH`, then the Rex app bundle. The server is `REX_SERVER` when set, else the local socket whose server holds `REX_SESSION`; termctl never starts a server. `mark` / `--mark` updates pane (`block.label`) and tab (`window.label`) names with role, task ID, short location, and title while keeping task ID targeting intact. A Rex window is a tab; `--where window` opens a new session. Blocks move and swap only within their session. |
 | ghostty | Unsupported: raises "not supported". Ghostty 1.4's AppleScript can type and split but has no screen read and no status or notification event, so termctl could not see a prompt or a dialog there. |
 
 ## Install

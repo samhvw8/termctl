@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // RexBackend drives Rex (superlogical.com/rex) through its CLI. Checked against Rex 0.1.0-preview.19
@@ -32,9 +34,14 @@ type RexBackend struct {
 	blocks map[string]string // block UUID -> session ID, from the last ListPanes
 }
 
+var _ Decorator = (*RexBackend)(nil)
+
+var rexTaskID = regexp.MustCompile(`^t[0-9a-f]{6}$`)
+
 const (
 	rexExitTarget   = 3 // a block, window or session target that does not exist
 	rexExitNoServer = 4
+	rexLabelMax     = 128
 	rexTerminal     = "com.superlogical.terminal"
 	// rexAppCLI is where the Rex app keeps its CLI, below the home directory.
 	rexAppCLI = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
@@ -388,8 +395,13 @@ func (b *RexBackend) ListPanes() ([]*Pane, error) {
 	for _, r := range rows {
 		native := rexID(r.Block)
 		b.blocks[native] = r.Session
+		label, decorTitle := rexParseLabel(r.Label)
+		title := CleanTitle(r.Title)
+		if title == "" {
+			title = decorTitle
+		}
 		panes = append(panes, &Pane{
-			ID: "rex:" + native, Backend: "rex", Native: native, Title: CleanTitle(r.Title), Label: r.Label,
+			ID: "rex:" + native, Backend: "rex", Native: native, Title: title, Label: label,
 			Process: rexAgent(r, below), Folder: Tilde(r.Cwd), IsSelf: me != "" && native == me,
 			Rows: r.Rows, Width: r.Cols, Height: r.Rows, Tab: tabs[r.Window],
 		})
@@ -531,7 +543,7 @@ func (b *RexBackend) SpawnAt(at *Pane, where, cmd, cwd, title string) (*Pane, er
 	if native == "" {
 		return nil, BackendErr("rex %s: the result names no block: %s", argv[0], strings.TrimSpace(out))
 	}
-	p := &Pane{ID: "rex:" + native, Backend: "rex", Native: native, Title: title, Tab: c.window()}
+	p := &Pane{ID: "rex:" + native, Backend: "rex", Native: native, Title: title, Tab: c.window(), Folder: Tilde(cwd)}
 	if title != "" {
 		if err := b.SetLabel(p, title); err != nil {
 			return p, err
@@ -630,6 +642,103 @@ func (b *RexBackend) Close(p *Pane) error {
 
 func (b *RexBackend) SetLabel(p *Pane, label string) error {
 	_, err := b.call("block", "rename", p.Native, "--", label)
+	return err
+}
+
+func rexSanitizeLabel(s string) string {
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	return Cut(s, rexLabelMax)
+}
+
+func rexParseLabel(raw string) (label, decorTitle string) {
+	if !strings.Contains(raw, " · ") {
+		return raw, ""
+	}
+	for _, seg := range strings.Split(raw, " · ") {
+		if rexTaskID.MatchString(seg) {
+			return seg, raw
+		}
+	}
+	return raw, ""
+}
+
+func rexFormatDecor(d PaneDecor, fallbackFolder string) (blockText, windowText string, isTask, updateWindow bool) {
+	if d.Text != "" {
+		t := rexSanitizeLabel(d.Text)
+		return t, t, false, false
+	}
+	if d.Job == "" && d.Role == "" && d.ID == "" && d.Title == "" {
+		return "", "", false, false
+	}
+	folder := d.Folder
+	if folder == "" {
+		folder = fallbackFolder
+	}
+	loc := ShortFolder(folder)
+	head := joinNonEmpty(" ", d.Job, d.Role)
+	text := rexSanitizeLabel(joinNonEmpty(" · ", head, d.ID, loc, d.Title))
+	isTask = rexTaskID.MatchString(d.ID)
+	updateWindow = d.Role == "LEAD" || d.Role == "LEAD+" || d.Role == "LEAD OF LEADS" || (d.Job != "" && d.Role == "")
+	return text, text, isTask, updateWindow
+}
+
+func rexDecorateLua(session, block, blockText, windowText string, forceBlock, updateWindow bool) string {
+	return fmt.Sprintf(`local sid, bid = %s, %s
+local blockText, winText = %s, %s
+local forceBlock, updateWin = %v, %v
+local _, err = rex.call("session.attach", {session_id = sid})
+if err ~= nil then error(err, 0) end
+local v, verr = rex.call("session.view", {session_id = sid})
+if verr ~= nil then error(verr, 0) end
+v = v or {}
+local foundWin, winCount, curLabel = nil, 0, ""
+for _, w in ipairs(v.windows or {}) do
+  local cnt, inWin = 0, false
+  for _, layer in ipairs(w.layers or {}) do
+    for _, b in ipairs(layer.blocks or {}) do
+      cnt = cnt + 1
+      if b.block_id == bid then
+        inWin = true
+        curLabel = b.label or ""
+      end
+    end
+  end
+  if inWin then
+    foundWin = w.window_id
+    winCount = cnt
+    break
+  end
+end
+local isDefault = curLabel == "" or string.find(curLabel, " · ", 1, true) ~= nil or string.match(curLabel, "^Block %%x+$") ~= nil or curLabel == "Shell" or curLabel == "Terminal"
+if forceBlock or isDefault then
+  local _, berr = rex.call("session.set_block_label", {session_id = sid, block_id = bid, label = blockText})
+  if berr ~= nil then error(berr, 0) end
+end
+if foundWin ~= nil and (winCount == 1 or updateWin) then
+  local _, werr = rex.call("session.set_window_label", {session_id = sid, window_id = foundWin, label = winText})
+  if werr ~= nil then error(werr, 0) end
+end
+return {window = foundWin or "", count = winCount}
+`, strconv.Quote(session), strconv.Quote(block), strconv.Quote(blockText), strconv.Quote(windowText), forceBlock, updateWindow)
+}
+
+// Decorate renders PaneDecor natively on Rex via block and window labels while keeping task IDs
+// recoverable for label resolution.
+func (b *RexBackend) Decorate(p *Pane, d PaneDecor) error {
+	sid, err := b.session(p.Native)
+	if err != nil {
+		return err
+	}
+	blockText, windowText, isTask, updateWindow := rexFormatDecor(d, p.Folder)
+	forceBlock := isTask || d.Text != "" || (d.Job == "" && d.Role == "" && d.ID == "" && d.Title == "")
+	_, err = b.call("do", "-e", rexDecorateLua(sid, "block:"+p.Native, blockText, windowText, forceBlock, updateWindow))
 	return err
 }
 

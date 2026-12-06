@@ -3,6 +3,8 @@ package term
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -158,5 +160,92 @@ func TestITerm2SetTitleSendsProfilePropertiesAndSetName(t *testing.T) {
 	status = api.SetProfilePropertyResponse_SESSION_NOT_FOUND
 	if err := titler.SetTitle(&Pane{ID: "iterm2:S1", Native: "S1"}, "x"); err == nil {
 		t.Fatal("expected error on SESSION_NOT_FOUND")
+	}
+}
+
+func TestITerm2DecorateSetsSubtitleBadgeColorTabColorAndName(t *testing.T) {
+	var setReqs []*api.SetProfilePropertyRequest
+	var invoked []*api.InvokeFunctionRequest
+	status := api.SetProfilePropertyResponse_OK
+	conn := &fakeConn{handle: func(r *api.ClientOriginatedMessage) *api.ServerOriginatedMessage {
+		switch {
+		case r.SetProfilePropertyRequest != nil:
+			setReqs = append(setReqs, r.SetProfilePropertyRequest)
+			return &api.ServerOriginatedMessage{SetProfilePropertyResponse: &api.SetProfilePropertyResponse{Status: &status}}
+		case r.InvokeFunctionRequest != nil:
+			invoked = append(invoked, r.InvokeFunctionRequest)
+			return &api.ServerOriginatedMessage{InvokeFunctionResponse: &api.InvokeFunctionResponse{
+				Success: &api.InvokeFunctionResponse_Success{JsonResult: proto.String("null")},
+			}}
+		}
+		return &api.ServerOriginatedMessage{}
+	}}
+	b := &ITerm2Backend{connect: func(context.Context) (itermConn, error) { return conn, nil }}
+	var dec Decorator = b
+	p := &Pane{ID: "iterm2:S1", Native: "S1", Folder: "~/workspace/tools/termctl"}
+
+	if err := dec.Decorate(p, PaneDecor{Job: "QA", Role: "LEAD", ID: "t1", Title: "auth fix", Folder: "/tmp/proj/api"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dec.Decorate(p, PaneDecor{Role: "WORKER", ID: "t2", Title: "tests"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dec.Decorate(p, PaneDecor{}); err != nil {
+		t.Fatal(err)
+	}
+
+	props := func(req *api.SetProfilePropertyRequest) map[string]string {
+		got := map[string]string{}
+		for _, a := range req.GetAssignments() {
+			got[a.GetKey()] = a.GetJsonValue()
+		}
+		return got
+	}
+	lead := props(setReqs[0])
+	if lead["Name"] != `"QA LEAD · proj/api"` || lead["Subtitle"] != `"t1 · auth fix"` || lead["Badge Text"] != `"QA LEAD · t1"` || lead["Title Components"] != "1" || lead["Use Tab Color"] != "true" {
+		t.Fatalf("lead props = %v", lead)
+	}
+	if !strings.Contains(lead["Badge Color"], `"Color Space":"sRGB"`) || !strings.Contains(lead["Tab Color"], `"Color Space":"sRGB"`) {
+		t.Fatalf("lead colors missing: %v", lead)
+	}
+	worker := props(setReqs[1])
+	if worker["Name"] != `"WORKER · tools/termctl"` || worker["Subtitle"] != `"t2 · tests"` || worker["Badge Text"] != `"WORKER · t2"` || worker["Use Tab Color"] != "false" {
+		t.Fatalf("worker props = %v", worker)
+	}
+	cleared := props(setReqs[2])
+	if cleared["Name"] != `""` || cleared["Subtitle"] != `""` || cleared["Badge Text"] != `""` || cleared["Use Tab Color"] != "false" {
+		t.Fatalf("cleared props = %v", cleared)
+	}
+	if len(invoked) != 3 || !strings.Contains(invoked[0].GetInvocation(), `iterm2.set_name(name: "QA LEAD · proj/api")`) || !strings.Contains(invoked[2].GetInvocation(), `iterm2.set_name(name: "")`) {
+		t.Fatalf("set_name calls = %+v", invoked)
+	}
+}
+
+func TestShortFolder(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{" - ", ""},
+		{"~", "~"},
+		{"/", "/"},
+		{"/tmp", "/tmp"},
+		{"/tmp/", "/tmp"},
+		{"~/.dotfiles", "~/.dotfiles"},
+		{"~/workspace/tools/termctl", "tools/termctl"},
+		{"~/workspace/tools/termctl/", "tools/termctl"},
+		{home, "~"},
+		{filepath.Join(home, ".dotfiles"), "~/.dotfiles"},
+		{filepath.Join(home, "workspace", "tools", "termctl"), "tools/termctl"},
+	}
+	for _, c := range cases {
+		if got := ShortFolder(c.in); got != c.want {
+			t.Errorf("ShortFolder(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }

@@ -976,7 +976,7 @@ func (t *Tasks) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, e
 		if err != nil {
 			return nil, err
 		}
-		decor := term.PaneDecor{Job: b}
+		decor := term.PaneDecor{Job: b, Folder: cwd}
 		opts.Badge, opts.Title, opts.Decor = b, decor.Format(), &decor
 	}
 	ref := t.Backend.ServerRef()

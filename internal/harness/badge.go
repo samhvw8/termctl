@@ -62,7 +62,7 @@ func badgeRole(badge string, review bool, subDepth int) string {
 }
 
 func scopeDecor(badge string, l *Lease, name string) term.PaneDecor {
-	return term.PaneDecor{Job: badge, Role: badgeRoleWord(false, l.SubDepth), ID: name}
+	return term.PaneDecor{Job: badge, Role: badgeRoleWord(false, l.SubDepth), ID: name, Folder: leaseFolder(l)}
 }
 
 // scopeTitle names an attached pane that has a badge: badge, role and scope name.
@@ -78,7 +78,7 @@ func leaseDecor(d *Data, l *Lease) term.PaneDecor {
 		return scopeDecor(l.Badge, l, s.Name)
 	}
 	if l.Badge != "" {
-		return term.PaneDecor{Job: l.Badge, Role: badgeRoleWord(false, l.SubDepth)}
+		return term.PaneDecor{Job: l.Badge, Role: badgeRoleWord(false, l.SubDepth), Folder: leaseFolder(l)}
 	}
 	return term.PaneDecor{Text: l.Label}
 }
@@ -124,7 +124,7 @@ func (t *Tasks) Badge(target, text string, clear bool) (*BadgeResult, error) {
 				if err != nil {
 					return nil, err
 				}
-				decor = term.PaneDecor{Job: title}
+				decor = term.PaneDecor{Job: title, Folder: me.Folder}
 			}
 			if err := term.Decorate(t.Backend, me, decor); err != nil {
 				return nil, err

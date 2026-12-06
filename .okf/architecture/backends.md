@@ -3,7 +3,7 @@ type: Architecture
 title: Backends
 description: The Backend interface and the state of each terminal backend.
 tags: [architecture, backends]
-generated: { by: antigravity/gemini, at: '2026-12-05T16:25:00Z' }
+generated: { by: antigravity/gemini, at: '2026-12-05T16:48:00Z' }
 sources:
   - id: iterm2-status
     resource: https://github.com/gnachman/iTerm2/blob/master/sources/Language/BuiltInFunctions/SetStatusBuiltInFunction.swift
@@ -40,7 +40,7 @@ sources:
 
 `StatusReader` is optional: `ProgramStatuses(panes)` gives many panes' program status in one call; its cost per backend is in the table below, and `FreeStatus` marks the backends whose read starts no process. `StatusStreamer` is optional too: `StreamStatus(ctx)` pushes status changes as `StatusEvent{PaneID, Status, Err}` until the server goes away. See [program status](#program-status).
 
-`Titler` is optional: `SetTitle(p, title)` renames a running pane. `term.SetTitle(b, p, title)` calls it when `b` implements `Titler` and skips backends without it silently (returning `nil`). `Decorator` is optional too: `Decorate(p, PaneDecor{Job, Role, ID, Title, Text})` marks a pane natively per backend, and `term.Decorate(b, p, d)` falls back to `SetTitle` with `d.Format()` when `b` does not implement `Decorator`. See [pane titles](#pane-titles).
+`Titler` is optional: `SetTitle(p, title)` renames a running pane. `term.SetTitle(b, p, title)` calls it when `b` implements `Titler` and skips backends without it silently (returning `nil`). `Decorator` is optional too: `Decorate(p, PaneDecor{Job, Role, ID, Title, Folder, Text})` marks a pane natively per backend, and `term.Decorate(b, p, d)` falls back to `SetTitle` with `d.Format()` when `b` does not implement `Decorator`. See [pane titles](#pane-titles).
 
 # Pane titles
 
@@ -48,9 +48,9 @@ At spawn, iTerm2 sets `"Title Components"` to `1` (`iTermTitleComponentsSessionN
 
 | Backend | `Titler` / `Decorator` | Mechanism and notes |
 |---|---|---|
-| iTerm2 | `Titler` | `SetProfilePropertyRequest` (`api.proto` field 105)[^iterm2-proto] sets `"Name"`, `"Badge Text"` (role and ID), and `"Title Components": 1` on the session's copy of the profile, then `iterm2.set_name`. OSC 2 (`agy`) sets `windowName` only and leaves `Title Components = 1` intact; OSC 0 (`claude`) and OSC 1 also call `setIconName`, which overwrites `autoNameFormat` unless `"Allow Title Setting"` is off. |
+| iTerm2 | `Titler`, `Decorator` | `SetProfilePropertyRequest` (`api.proto` field 105)[^iterm2-proto] + `iterm2.set_name`. `Decorate` splits the header into two lines (`"Name"` = job + role + short `parent/project` location such as `QA LEAD · tools/termctl`, `"Subtitle"` = ID + title), sets `"Title Components": 1`, role-tints `"Badge Color"` (Light/Dark), and sets `"Tab Color"` / `"Use Tab Color"` for leads, reviewers, and custom marks (`false` for workers and `--clear`). Measured on iTerm2 3.7.9 (2026-12-05): `"Badge Max Width/Height/Margins"` return `REQUEST_MALFORMED` and are omitted. OSC 2 (`agy`) sets `windowName` only and leaves `Title Components = 1` intact; OSC 0 (`claude`) and OSC 1 also call `setIconName`, which overwrites `autoNameFormat` unless `"Allow Title Setting"` is off. |
 | tmux | `Titler` | `select-pane -t <pane> -T <title>` (sets `pane_title`, shown when `pane-border-status` is on). |
-| Rex | neither | `rex block rename` is `SetLabel` (calling it would overwrite task ID labels) and `rex window rename` renames the whole tab/window; skipped silently. |
+| Rex | `Decorator` | One `rex do -e` call sets `session.set_block_label` (pane header, clipped to 128 chars with control characters stripped: `QA LEAD · t1a2b3c · tools/termctl · auth fix`) when the pane is a task, cleared/explicit `Text`, or currently has an empty/default/decorated label (custom labels on non-task `spawn --label` panes stay intact), and updates `session.set_window_label` (tab title) when the pane is alone in its tab or is a lead or custom mark. `ListPanes` parses any `t<6 hex>` segment back into `Pane.Label` so label targeting continues to resolve tasks. |
 | hc | `Decorator` | `herdr-core` has no terminal rename command, so `Decorate` writes structured labels (`termctl_job`, `termctl_role`, `termctl_task`, `termctl_title`) via `hc label`. `ListPanes` reconstructs `Pane.Title` from those labels when `title` is empty, and the Herdr `termctl-pane` header mod renders them as native role/job pills. |
 | Ghostty | neither | Unsupported; skipped silently. |
 
