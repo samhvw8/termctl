@@ -1,0 +1,35 @@
+processes = ["agy"]
+command = "agy"
+slash = true
+calibrated = true
+prompt_required = true
+stable_seconds = 1.5
+interrupt_keys = ["escape"]
+interrupt_verified = true
+busy_patterns = [
+  'esc to cancel',
+  'Press up to edit queued messages',
+  '(?m)^\s*[\x{2800}-\x{28ff}]\s',
+]
+
+[input]
+kind = "ruled_box"
+mark = ">"
+widest = true
+placeholder = '\(shift\+tab to cycle\)$'
+
+[trust]
+yes_line = '^\s*(>\s*)?(\d+\.\s*)?Yes, I trust this folder\s*$'
+no_line = '^\s*(>\s*)?(\d+\.\s*)?No, exit\s*$'
+order = "yes_above_no"
+marker = ">"
+footer = "enter Confirm"
+
+[dialog]
+footer = '^↑/↓ Navigate'
+question = '(?i)^(run this command|allow\b.*|.*\b(permission|access)\b.*)\?$'
+asks = '(?i)requesting permission'
+hidden = '^⋯|(\.\.\.|…)$'
+wrapped = false
+indented = false
+scrollback = false

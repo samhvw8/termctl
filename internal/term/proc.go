@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -50,6 +51,67 @@ func cliCommand(name string, args ...string) (cmd *exec.Cmd, finish func(error) 
 // MainProcesses are programs that own a pane: a pane running one of these is that program,
 // even when it has child shells. Layer 2 profiles must cover every name here.
 var MainProcesses = []string{"claude", "omp", "opencode", "codex", "gemini", "agy", "aider", "pi"}
+
+var (
+	mainMu  sync.RWMutex
+	mainSet = func() map[string]bool {
+		m := make(map[string]bool, len(MainProcesses))
+		for _, n := range MainProcesses {
+			m[n] = true
+		}
+		return m
+	}()
+)
+
+// RegisterMainProcesses registers additional process names that own a pane.
+// Empty names are ignored and duplicates are deduplicated.
+func RegisterMainProcesses(names ...string) {
+	mainMu.Lock()
+	defer mainMu.Unlock()
+	for _, n := range names {
+		if n == "" || mainSet[n] {
+			continue
+		}
+		mainSet[n] = true
+		MainProcesses = append(MainProcesses, n)
+	}
+}
+
+// ResetMainProcesses replaces the registered main process names with names.
+func ResetMainProcesses(names []string) {
+	mainMu.Lock()
+	defer mainMu.Unlock()
+	nextSet := make(map[string]bool, len(names))
+	nextList := make([]string, 0, len(names))
+	for _, n := range names {
+		if n == "" || nextSet[n] {
+			continue
+		}
+		nextSet[n] = true
+		nextList = append(nextList, n)
+	}
+	mainSet = nextSet
+	MainProcesses = nextList
+}
+
+// IsMainProcess reports whether name is a registered main process.
+func IsMainProcess(name string) bool {
+	if name == "" {
+		return false
+	}
+	mainMu.RLock()
+	defer mainMu.RUnlock()
+	return mainSet[name]
+}
+
+// ListMainProcesses returns a snapshot copy of registered main process names.
+func ListMainProcesses() []string {
+	mainMu.RLock()
+	defer mainMu.RUnlock()
+	out := make([]string, len(MainProcesses))
+	copy(out, MainProcesses)
+	return out
+}
 
 // Launchers are programs that run an agent as their child and stay its parent (ccp run -- claude).
 // Only a pane whose foreground is a launcher is named after an agent found in its argv after "--"

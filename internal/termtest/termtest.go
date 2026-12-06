@@ -38,12 +38,13 @@ type Screen struct {
 // Trust is Claude Code's folder-trust prompt, drawn in place of the input box at startup (real screen of
 // 2026-11-18): "No, exit" selected, "Yes, I trust this folder" below it.
 type Trust struct {
-	Yes      bool // the selection is on "Yes, I trust this folder"
-	Accepted bool // Enter on Yes: the prompt is gone, the input line shows
-	Exited   bool // Enter on No, or Esc
-	Lag      int  // this many captures after an arrow key still show the old selection
-	shownYes bool
-	wait     int
+	Yes        bool // the selection is on "Yes, I trust this folder"
+	YesAboveNo bool // agy puts "Yes" above "No" with ">" and "enter Confirm"
+	Accepted   bool // Enter on Yes: the prompt is gone, the input line shows
+	Exited     bool // Enter on No, or Esc
+	Lag        int  // this many captures after an arrow key still show the old selection
+	shownYes   bool
+	wait       int
 }
 
 // Waiting reports whether the prompt is on screen.
@@ -54,6 +55,26 @@ func (t *Trust) lines() []string {
 		t.wait--
 	} else {
 		t.shownYes = t.Yes
+	}
+	if t.YesAboveNo {
+		yes, no := "  Yes, I trust this folder", "> No, exit"
+		if t.shownYes {
+			yes, no = "> Yes, I trust this folder", "  No, exit"
+		}
+		return []string{
+			"Accessing workspace:",
+			"",
+			"/tmp/project",
+			"",
+			"Do you trust the contents of this project?",
+			"",
+			"Antigravity CLI requires permission to read, edit, and execute files here.",
+			"",
+			yes,
+			no,
+			"",
+			"  ↑/↓ Navigate · enter Confirm",
+		}
 	}
 	no, yes := " ❯ No, exit", "   Yes, I trust this folder"
 	if t.shownYes {
@@ -231,7 +252,12 @@ func (f *Fake) SendKey(p *term.Pane, key string) error {
 	if tr := st.Trust; tr.Waiting() {
 		switch key {
 		case "up", "down":
-			tr.Yes, tr.wait = key == "down", tr.Lag
+			if tr.YesAboveNo {
+				tr.Yes = key == "up"
+			} else {
+				tr.Yes = key == "down"
+			}
+			tr.wait = tr.Lag
 		case "enter":
 			tr.Accepted, tr.Exited = tr.Yes, !tr.Yes
 		case "escape":
@@ -333,6 +359,15 @@ func (f *Fake) capture(p *term.Pane) []string {
 	}
 	if p.Process == "omp" { // omp's input line, with what is typed on it
 		return append(screen, "╰─ "+input)
+	}
+	if (st.Trust != nil && st.Trust.YesAboveNo) || p.Process == "agy" {
+		rule := strings.Repeat("─", 40)
+		in := strings.Split(input, "\n")
+		screen = append(screen, rule, "> "+in[0])
+		for _, ln := range in[1:] {
+			screen = append(screen, "  "+ln)
+		}
+		return append(screen, rule)
 	}
 	if p.Process == "fakeagent" || p.Process == "claude" { // spawned panes pass every profile's input-line check
 		rule := strings.Repeat("─", 40)

@@ -1,0 +1,8 @@
+processes = ["cursor-agent"]
+command = "cursor-agent"
+slash = true
+stable_seconds = 1.5
+interrupt_keys = ["escape"]
+
+[input]
+kind = "generic"

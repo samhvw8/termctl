@@ -1,0 +1,9 @@
+processes = []
+command = ""
+slash = true
+prompt_required = true
+stable_seconds = 1.5
+interrupt_keys = ["ctrl-c"]
+
+[input]
+kind = "generic"

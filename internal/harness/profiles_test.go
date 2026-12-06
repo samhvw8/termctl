@@ -665,3 +665,54 @@ func TestAgyExpandedRequestIsNoDialog(t *testing.T) {
 		t.Fatalf("a request shown whole is not hidden: %+v", d)
 	}
 }
+
+// Verbatim capture of Antigravity CLI 1.5.25 folder-trust prompt in an untrusted directory on tmux.
+func TestAgyTrustScreenCaptureAndNewHarnesses(t *testing.T) {
+	realAgyTrust := []string{
+		"Accessing workspace:",
+		"",
+		"/tmp/agy-untrusted.w6ezsi",
+		"",
+		"Do you trust the contents of this project?",
+		"",
+		"Antigravity CLI requires permission to read, edit, and execute files here.",
+		"",
+		"> Yes, I trust this folder",
+		"  No, exit",
+		"",
+		"  ↑/↓ Navigate · enter Confirm",
+		"◆ Orchestrator (Neon) | ✻ auth                              ⚒ sandbox | v 1.5.25",
+		"▣ agy-untrusted.w6ezsi",
+		"◔ ▱▱▱▱▱▱▱▱▱▱▱▱ 0% · 0 left",
+	}
+	agy := Profiles["agy"]
+	s := agy.ReadTrust(realAgyTrust)
+	if s == nil || !s.YesSelected || s.No != s.Yes+1 {
+		t.Fatalf("real agy trust capture: %+v", s)
+	}
+	if got := startupPrompt("", realAgyTrust, agy); got != "trust this folder" {
+		t.Fatalf("startupPrompt = %q, want %q", got, "trust this folder")
+	}
+
+	movedToNo := append([]string{}, realAgyTrust...)
+	movedToNo[8], movedToNo[9] = "  Yes, I trust this folder", "> No, exit"
+	if s := agy.ReadTrust(movedToNo); s == nil || s.YesSelected {
+		t.Fatalf("moved to No: %+v", s)
+	}
+
+	for name, lines := range map[string][]string{
+		"missing footer": realAgyTrust[:10],
+		"two marks":      append(append([]string{}, realAgyTrust[:8]...), "> Yes, I trust this folder", "> No, exit", realAgyTrust[11]),
+		"swapped":        append(append([]string{}, realAgyTrust[:8]...), "  No, exit", "> Yes, I trust this folder", realAgyTrust[11]),
+	} {
+		if s := agy.ReadTrust(lines); s != nil {
+			t.Errorf("%s: read as trust screen: %+v", name, s)
+		}
+	}
+
+	for _, name := range []string{"cursor-agent", "copilot", "kiro-cli", "goose", "vibe"} {
+		if got := ForProcess(name).Name; got != name {
+			t.Errorf("ForProcess(%q) = %q, want %q", name, got, name)
+		}
+	}
+}

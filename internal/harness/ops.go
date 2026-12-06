@@ -410,7 +410,7 @@ func (o *Ops) WaitIdle(p *term.Pane, timeout float64, prof *Profile) error {
 var startAsk = 2.0
 
 // trustPrompt is the folder-trust question Claude Code and agy ask before their first start in a folder.
-var trustPrompt = regexp.MustCompile(`(?i)\btrust (this folder|the files in this folder)\b`)
+var trustPrompt = regexp.MustCompile(`(?i)\btrust (this folder|the files in this folder|the contents of this project)\b`)
 
 // startupPrompt names what a starting harness waits on, or "": the terminal's "waiting" or "blocked"
 // report (iTerm2, Rex, hc) while the profile finds no input line on screen, else the trust question on
@@ -425,6 +425,9 @@ func startupPrompt(native string, lines []string, prof *Profile) string {
 			}
 			return prefix
 		}
+	}
+	if prof != nil && prof.ReadTrust != nil && prof.ReadTrust(lines) != nil {
+		return "trust this folder"
 	}
 	tail := lines
 	if len(tail) > 12 {
@@ -797,7 +800,7 @@ func (o *Ops) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, err
 	prof, known := Profiles[harness]
 	if !known {
 		if opts.Command == "" {
-			return nil, term.UsageErr("unknown harness '%s'. Known: claude, omp, opencode, codex, gemini, agy, aider, pi, generic; or pass --command", harness)
+			return nil, term.UsageErr("unknown harness '%s'. Known: %s; or pass --command", harness, strings.Join(KnownProfileNames(), ", "))
 		}
 		prof = Profiles["generic"]
 	}

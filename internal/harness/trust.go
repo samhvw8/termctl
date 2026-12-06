@@ -115,10 +115,35 @@ var (
 	trustYesLine = regexp.MustCompile(`^\s*(❯\s*)?(\d+\.\s*)?Yes, I trust this folder\s*$`)
 )
 
-// readClaudeTrust reads Claude Code's folder-trust prompt (real screen: TestStartupPromptReadsTheRealTrustScreen):
-// "No, exit" directly above "Yes, I trust this folder", the selection mark on exactly one of them, and the
-// footer "Enter to confirm" below. Anything else is no trust screen, so no key is pressed.
+// trustSpec describes a folder-trust prompt declaratively: the choice line patterns, their order
+// ("no_above_yes" or "yes_above_no"), the selection mark prefix, and a substring on the footer line.
+type trustSpec struct {
+	yesLine *regexp.Regexp
+	noLine  *regexp.Regexp
+	order   string
+	marker  string
+	footer  string
+}
+
+var claudeTrustSpec = trustSpec{
+	yesLine: trustYesLine,
+	noLine:  trustNoLine,
+	order:   "no_above_yes",
+	marker:  "❯",
+	footer:  "Enter to confirm",
+}
+
+// readClaudeTrust reads Claude Code's folder-trust prompt (real screen: TestStartupPromptReadsTheRealTrustScreen).
 func readClaudeTrust(lines []string) *TrustScreen {
+	return readTrustScreen(lines, claudeTrustSpec)
+}
+
+// readTrustScreen parses a folder-trust prompt from the tail of lines according to spec.
+// Anything else returns nil so no key is pressed.
+func readTrustScreen(lines []string, spec trustSpec) *TrustScreen {
+	if spec.yesLine == nil || spec.noLine == nil || spec.marker == "" || spec.footer == "" {
+		return nil
+	}
 	tail := lines
 	if len(tail) > 20 {
 		tail = tail[len(tail)-20:]
@@ -126,30 +151,48 @@ func readClaudeTrust(lines []string) *TrustScreen {
 	no, yes, footer := -1, -1, -1
 	for i, ln := range tail {
 		switch {
-		case trustNoLine.MatchString(ln):
+		case spec.noLine.MatchString(ln):
 			if no >= 0 {
 				return nil
 			}
 			no = i
-		case trustYesLine.MatchString(ln):
+		case spec.yesLine.MatchString(ln):
 			if yes >= 0 {
 				return nil
 			}
 			yes = i
-		case strings.Contains(ln, "Enter to confirm"):
+		case strings.Contains(ln, spec.footer):
 			footer = i
 		}
 	}
-	if no < 0 || yes != no+1 || footer < yes {
+	top, bottom := no, yes
+	switch spec.order {
+	case "", "no_above_yes":
+		if no < 0 || yes != no+1 {
+			return nil
+		}
+		top, bottom = no, yes
+	case "yes_above_no":
+		if yes < 0 || no != yes+1 {
+			return nil
+		}
+		top, bottom = yes, no
+	default:
 		return nil
 	}
+	if footer < bottom {
+		return nil
+	}
+	hasMark := func(ln string) bool {
+		return strings.HasPrefix(strings.TrimLeft(ln, " \t"), spec.marker)
+	}
 	marks := 0
-	for _, ln := range tail {
-		if strings.Contains(ln, "❯") {
+	for i := top; i <= footer && i < len(tail); i++ {
+		if hasMark(tail[i]) {
 			marks++
 		}
 	}
-	noSel, yesSel := strings.Contains(tail[no], "❯"), strings.Contains(tail[yes], "❯")
+	noSel, yesSel := hasMark(tail[no]), hasMark(tail[yes])
 	if marks != 1 || noSel == yesSel {
 		return nil
 	}

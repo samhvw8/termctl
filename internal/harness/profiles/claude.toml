@@ -1,0 +1,36 @@
+processes = ["claude"]
+command = "claude"
+slash = true
+calibrated = true
+prompt_required = true
+stable_seconds = 1.5
+interrupt_keys = ["escape"]
+interrupt_verified = true
+read_only_flags = "--setting-sources project --permission-mode dontAsk --disallowedTools Edit Write MultiEdit NotebookEdit --allowedTools Read Grep Glob 'Bash(git status *)' 'Bash(git diff *)' 'Bash(git log *)' 'Bash(git show *)' 'Bash(harness-ops task done *)'"
+session_env = "CLAUDE_CODE_SESSION_ID"
+resume_flag = "--resume"
+busy_patterns = [
+  '(?i)esc to interrupt',
+  '(?m)^\s*\S\s+\S+…\s*\(',
+]
+
+[input]
+kind = "ruled_box"
+mark = "❯"
+widest = false
+ends_blank = true
+placeholder = '^(?:Try ".*"|Resend your message to try again)$'
+
+[trust]
+yes_line = '^\s*(❯\s*)?(\d+\.\s*)?Yes, I trust this folder\s*$'
+no_line = '^\s*(❯\s*)?(\d+\.\s*)?No, exit\s*$'
+order = "no_above_yes"
+marker = "❯"
+footer = "Enter to confirm"
+
+[dialog]
+footer = '(?i)^esc to cancel'
+skip = '^Tip: '
+wrapped = true
+indented = true
+scrollback = true

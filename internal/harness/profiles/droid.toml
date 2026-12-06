@@ -1,0 +1,8 @@
+processes = ["droid"]
+command = "droid"
+slash = true
+stable_seconds = 1.5
+interrupt_keys = ["escape"]
+
+[input]
+kind = "generic"

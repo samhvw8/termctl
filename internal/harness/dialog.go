@@ -94,26 +94,9 @@ var (
 	oneShotRe = regexp.MustCompile(`(?i)^(yes|yes, (run (this |the )?command|proceed|allow( access)?( once)?|allow (this )?once)|allow( once)?|(no|cancel|deny|reject|exit)\b.*)$`)
 
 	claudeDialog = dialogSpec{footer: regexp.MustCompile(`(?i)^esc to cancel`), skip: regexp.MustCompile(`^Tip: `), wrapped: true, indented: true}
-	// agy's "↑/↓ Navigate" footer is under every numbered picker (a model choice too), so only a question
-	// that asks for permission is a known dialog: "Run this command?", "Allow access to this file?". Any
-	// other is reported as Unrecognized, never dropped: a dialog nobody hears of stalls the worker silently.
-	agyDialog = dialogSpec{footer: regexp.MustCompile(`^↑/↓ Navigate`),
-		question: regexp.MustCompile(`(?i)^(run this command|allow\b.*|.*\b(permission|access)\b.*)\?$`),
-		asks:     regexp.MustCompile(`(?i)requesting permission`),
-		// Antigravity CLI 1.5.10 shows 3 lines of a long command and "⋯ (78 lines hidden)", and cuts a long
-		// line after 12 rows (5 in a 20-row pane) with "..." (testdata/agy-*). Any request line that starts
-		// with ⋯ or ends with an ellipsis counts, so a command that merely ends in "..." is refused too: a
-		// refusal costs a workaround, a missed marker an approval of text nobody read.
-		hidden: regexp.MustCompile(`^⋯|(\.\.\.|…)$`)}
 )
 
 func claudeReadDialog(lines []string) *Dialog { return readDialog(lines, claudeDialog, false) }
-func agyReadDialog(lines []string) *Dialog    { return readDialog(lines, agyDialog, false) }
-
-// claudeReadScrollbackDialog reads a Claude Code dialog from the screen and the scrollback above it. Claude
-// Code draws on the main screen, so the top of a dialog taller than the pane scrolls into the history, and
-// so does the top of every earlier tall dialog: the dialog's rule is the lowest full-width rule.
-func claudeReadScrollbackDialog(lines []string) *Dialog { return readDialog(lines, claudeDialog, true) }
 
 const footerReach = 6 // the footer is among the last lines of the screen
 

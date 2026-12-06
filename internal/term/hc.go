@@ -351,12 +351,7 @@ func hcProcess(fg *hcForeground, agent string) string {
 }
 
 func hasMain(name string) bool {
-	for _, n := range MainProcesses {
-		if n == name {
-			return true
-		}
-	}
-	return false
+	return IsMainProcess(name)
 }
 
 func (b *HcBackend) get(native string) (*hcTerminal, error) {

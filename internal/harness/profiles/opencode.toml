@@ -1,0 +1,14 @@
+processes = ["opencode"]
+command = "opencode"
+slash = true
+calibrated = false
+prompt_required = false
+stable_seconds = 1.5
+interrupt_keys = ["escape"]
+
+[input]
+kind = "bordered_box"
+bottom_prefix = "╹▀"
+left_mark = "┃"
+drop_last_line = true
+placeholder = '^Ask anything….*$'

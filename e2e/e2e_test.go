@@ -98,6 +98,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("TERMCTL_STATE_DIR", state)
 	// and the user's own config (spawn-backend) must not move the tests' panes to another backend
 	os.Setenv("TERMCTL_CONFIG", filepath.Join(state, "config"))
+	os.Setenv("TERMCTL_HARNESS_DIR", filepath.Join(state, "harnesses"))
 	os.Unsetenv("TERMCTL_SPAWN_BACKEND")
 	code := m.Run()
 	os.RemoveAll(state)
@@ -717,4 +718,72 @@ func TestTmuxStatusFallbackCLI(t *testing.T) {
 	if got := byID["tmux:"+r.sender]; got.source != "none" || got.state != "" {
 		t.Fatalf("sender fallback = %+v, want none/empty", got)
 	}
+}
+
+func TestExternalTomlHarnessSpawnAndProfileTest(t *testing.T) {
+	r := newRig(t)
+	customDir := filepath.Join(r.tmp, "harnesses")
+	if err := os.MkdirAll(customDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	customBin := filepath.Join(r.tmp, "custombot")
+	copyBin(filepath.Join(binDir, "fakeharness"), customBin)
+	botLog := filepath.Join(r.tmp, "custombot.log")
+	tomlBody := fmt.Sprintf(`processes = ["custombot"]
+command = %q
+calibrated = true
+prompt_required = true
+stable_seconds = 0.5
+interrupt_keys = ["ctrl-c"]
+
+[input]
+kind = "generic"
+pattern = '^\s*>\s?(.*)$'
+`, customBin+" "+botLog)
+	if err := os.WriteFile(filepath.Join(customDir, "custombot.toml"), []byte(tomlBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.extraEnv = []string{"TERMCTL_HARNESS_DIR=" + customDir}
+
+	code, lsOut, stderr := r.ops(r.sender, "profile", "ls", "--json")
+	if code != 0 || !strings.Contains(lsOut, `"custombot"`) {
+		t.Fatalf("profile ls exit %d: %s / %s", code, lsOut, stderr)
+	}
+
+	code, showOut, stderr := r.ops(r.sender, "profile", "show", "custombot", "--json")
+	if code != 0 || !strings.Contains(showOut, `"custombot"`) {
+		t.Fatalf("profile show exit %d: %s / %s", code, showOut, stderr)
+	}
+
+	code, spawned, stderr := r.ops(r.sender, "spawn", "custombot", "--cwd", r.tmp, "--label", "extbot", "--prompt", "hello from external toml", "--timeout", "15")
+	if code != 0 {
+		t.Fatalf("spawn custombot exit %d: %s / %s", code, spawned, stderr)
+	}
+	paneID := strings.TrimSpace(spawned)
+	defer func() { r.ops(r.sender, "close", "--force", paneID) }()
+
+	waitFor(t, "external harness prompt received", func() bool {
+		return len(readLog(botLog)) >= 1
+	})
+	if !strings.Contains(strings.Join(readLog(botLog), "\n"), "hello from external toml") {
+		t.Fatalf("custombot log missing prompt: %v", readLog(botLog))
+	}
+
+	code, lsPanes, stderr := r.ops(r.sender, "ls", "--json")
+	if code != 0 || !strings.Contains(lsPanes, `"harness": "custombot"`) {
+		t.Fatalf("ls should recognize custombot process as custombot harness (exit %d): %s / %s", code, lsPanes, stderr)
+	}
+
+	code, testOut, stderr := r.ops(r.sender, "profile", "test", "custombot", "--pane", "extbot", "--json")
+	if code != 0 || !strings.Contains(testOut, `"input_found": true`) {
+		t.Fatalf("profile test --pane exit %d: %s / %s", code, testOut, stderr)
+	}
+
+	code, _, stderr = r.ops(r.sender, "msg", "extbot", "second external message")
+	if code != 0 {
+		t.Fatalf("msg extbot exit %d: %s", code, stderr)
+	}
+	waitFor(t, "external harness second message", func() bool {
+		return strings.Contains(strings.Join(readLog(botLog), "\n"), "second external message")
+	})
 }

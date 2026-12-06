@@ -33,6 +33,9 @@ harness-ops read [-n 40] [--squeeze] [--image [--gray] [--px N]] <target>   # th
 harness-ops mark (<target> | self) (TEXT... | --clear)   # mark a pane's job (alias: badge); --mark on spawn/attach/task new
 harness-ops which|name|whoami                # as agent-ops; send = msg
 harness-ops config [get KEY | set KEY VALUE | unset KEY]   # settings (spawn-backend); termctl config is the same
+harness-ops profile ls [--json]                              # list embedded + external TOML harness profiles
+harness-ops profile show <name> [--json]                     # show resolved profile configuration
+harness-ops profile test <name> (--pane P | --file F) [--json]   # test input, busy, dialog and trust parsers on a screen
 
 harness-ops task new <harness> --title T (--brief TEXT | --brief-file F) --cwd D [--where auto|tab|split|window] [--reuse <target>] [--max N]
                      [--sub-depth K] [--tree-max M] [--mark TEXT] [--defer [--wait-ack [S]]]
@@ -127,6 +130,8 @@ No match, several matches, or your own pane exits 2 and lists candidates. It nev
 ## Rules of harness-ops
 
 - `msg` and `slash` refuse (exit 4) when the target's input line holds a draft, unless `--force`.
+- `spawn` and `task new` take `--accept-trust`: answers folder-trust prompts (Claude Code, agy, or any profile with `[trust]`) when `--cwd` is under a root in `~/.config/termctl/trust-roots` (`$TERMCTL_TRUST_FILE`, else `$XDG_CONFIG_HOME/termctl/trust-roots`); outside the roots, with no file, or without `--accept-trust` it refuses and leaves the pane for the user.
+- Built-in harness profiles (`claude`, `agy`, `omp`, `opencode`, `codex`, `gemini`, `aider`, `pi`, `generic`, plus uncalibrated stubs for `cursor-agent`, `copilot`, `kiro-cli`, `droid`, `amp`, `goose`, `crush`, `kilo`, `cline`, `qwen`, `kimi`, `vibe`) are embedded TOML definitions. Drop `<name>.toml` into `~/.config/termctl/harnesses` (or `$TERMCTL_HARNESS_DIR`) to override settings or register a new harness without recompiling, and test it with `harness-ops profile test`.
 - A calibrated harness (claude, omp, agy) whose input line cannot be read also refuses. Others warn and proceed.
 - `--force` wipes the draft with ctrl-u, then sends (`msg`, `send`, `task send`, `slash`). It never joins a draft to the message. When the input line cannot be read, it warns and sends.
 - `msg --clear-first` sends `/clear` alone, waits for idle, re-checks the input line, then sends.

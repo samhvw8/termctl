@@ -45,7 +45,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   spawn HARNESS [--where auto|tab|split|window] [--cwd D] [--prompt T | --prompt-file F] [--label L] [--command CMD] [--timeout S]
         [--mark TEXT] [--accept-trust] [--transfer]
                                               refused (exit 6) from a leaf task (--sub-depth 0). --accept-trust (spawn and task new):
-                                              answer Claude Code's folder-trust prompt at startup when the folder is under a root
+                                              answer a harness's folder-trust prompt (e.g. Claude Code, agy) at startup when the folder is under a root
                                               in ~/.config/termctl/trust-roots (the user's file; none: exit 6); otherwise it stays.
                                               --transfer: standalone session for the user (no parent lease, no watcher, no notices to sender)
   attach TARGET [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--mark TEXT] [--notify] [--force]
@@ -112,6 +112,9 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               --tree: one line per scope/task under it: status, latest report/progress, open dialog
   note WHAT (TEXT... | --file F | stdin)      file a text (a job brief, a plan) in your project's journal folder; prints its path
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
+  profile ls [--json]                         list harness profiles (embedded built-ins + ~/.config/termctl/harnesses/*.toml)
+  profile show NAME [--json]                  show one harness profile's resolved settings
+  profile test NAME (--pane P | --file F) [--json]   run a profile's parsers against a live pane or screen capture file
   config [get KEY | set KEY VALUE | unset KEY]   settings in ~/.config/termctl/config (TERMCTL_CONFIG moves it), shared with
                                               termctl. spawn-backend: where spawn, task new and task review open a new pane
                                               when no --backend is given (TERMCTL_SPAWN_BACKEND wins over the file); ls --mine
@@ -467,6 +470,13 @@ func (a *App) harness(argv []string) error {
 	case "-h", "--help", "help":
 		fmt.Fprint(a.Out, harnessUsage)
 		return nil
+	}
+	if err := a.loadProfiles(); err != nil {
+		return err
+	}
+	switch cmd {
+	case "profile":
+		return a.profileCmd(rest, o)
 	case "task":
 		return a.task(rest, tail, dashed, o)
 	case "config":

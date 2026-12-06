@@ -1,0 +1,8 @@
+processes = ["aider"]
+command = "aider"
+slash = true
+stable_seconds = 1.5
+interrupt_keys = ["ctrl-c"]
+
+[input]
+kind = "generic"

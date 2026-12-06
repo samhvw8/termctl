@@ -117,6 +117,11 @@ func (a *App) termctl(argv []string) error {
 	case "--version":
 		fmt.Fprintln(a.Out, Version)
 		return nil
+	}
+	if err := a.loadProfiles(); err != nil {
+		return err
+	}
+	switch cmd {
 	case "config":
 		return a.configCmd(rest)
 	case "ls":

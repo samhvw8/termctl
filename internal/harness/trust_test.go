@@ -169,7 +169,7 @@ func TestAcceptTrustRefusesOutsideTheRoots(t *testing.T) {
 	}{
 		"cwd outside":         {"/other", "claude", "", term.CodeGuard},
 		"pane folder differs": {"/w", "claude", "/elsewhere", term.CodeGuard},
-		"no reader (agy)":     {"/w", "agy", "", term.CodeTimeout},
+		"no reader (omp)":     {"/w", "omp", "", term.CodeTimeout},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, roots := trustRig(t, c.roots)
@@ -245,7 +245,11 @@ func TestTrustHintNamesTheNextStep(t *testing.T) {
 	stuck := term.Errf(term.CodeTimeout, "X waits on a prompt at startup (trust this folder) and cannot get idle by itself.")
 	under := TrustHint(stuck, "claude", "/u/workspace/apps/a", roots, roots.File)
 	if !strings.Contains(under.Error(), "under your trust root") || !strings.Contains(under.Error(), "--accept-trust") || errCode(under) != term.CodeTimeout {
-		t.Fatalf("under a root: %v", under)
+		t.Fatalf("under a root (claude): %v", under)
+	}
+	underAgy := TrustHint(stuck, "agy", "/u/workspace/apps/a", roots, roots.File)
+	if !strings.Contains(underAgy.Error(), "under your trust root") || !strings.Contains(underAgy.Error(), "--accept-trust") || errCode(underAgy) != term.CodeTimeout {
+		t.Fatalf("under a root (agy): %v", underAgy)
 	}
 	outside := TrustHint(stuck, "claude", "/u/.dotfiles", roots, roots.File)
 	if !strings.Contains(outside.Error(), "outside the trust roots") || strings.Contains(outside.Error(), "start it again") {
@@ -258,11 +262,65 @@ func TestTrustHintNamesTheNextStep(t *testing.T) {
 	}{
 		"another error":         {term.Errf(term.CodeTimeout, "still not idle after 120s"), "claude", roots},
 		"another code":          {term.Errf(term.CodeGuard, "trust roots refused"), "claude", roots},
-		"no trust reader (agy)": {stuck, "agy", roots},
+		"no trust reader (omp)": {stuck, "omp", roots},
 		"no roots file":         {stuck, "claude", nil},
 	} {
 		if got := TrustHint(c.err, c.harness, "/u/workspace/apps/a", c.roots, "f"); got != c.err {
 			t.Errorf("%s: changed the error: %v", name, got)
 		}
 	}
+}
+
+func TestAgyAcceptTrustYesSelectedAndMoved(t *testing.T) {
+	t.Run("yes already selected", func(t *testing.T) {
+		r, roots := trustRig(t, "/w")
+		var pane *term.Pane
+		r.tasks.spawnHook = func(p *term.Pane) {
+			pane = p
+			r.b.State[p.ID].Trust = &termtest.Trust{YesAboveNo: true, Yes: true}
+		}
+		x, err := r.new(t, nil, NewOpts{Harness: "agy", Trust: roots})
+		if err != nil || x.Status != "running" {
+			t.Fatalf("%+v %v", x, err)
+		}
+		if !r.b.State[pane.ID].Trust.Accepted {
+			t.Fatal("the agy trust prompt was not accepted")
+		}
+		if got := strings.Join(keysOn(r, pane.ID), " "); !strings.HasPrefix(got, "enter") || strings.Contains(got, "up") || strings.Contains(got, "down") {
+			t.Fatalf("expected only enter when Yes already selected, got keys %q", got)
+		}
+	})
+
+	t.Run("moved to no then up to yes", func(t *testing.T) {
+		r, roots := trustRig(t, "/w")
+		var pane *term.Pane
+		r.tasks.spawnHook = func(p *term.Pane) {
+			pane = p
+			r.b.State[p.ID].Trust = &termtest.Trust{YesAboveNo: true, Yes: false, Lag: 2}
+		}
+		x, err := r.new(t, nil, NewOpts{Harness: "agy", Trust: roots})
+		if err != nil || x.Status != "running" {
+			t.Fatalf("%+v %v", x, err)
+		}
+		if !r.b.State[pane.ID].Trust.Accepted {
+			t.Fatal("the agy trust prompt was not accepted")
+		}
+		if got := strings.Join(keysOn(r, pane.ID), " "); !strings.HasPrefix(got, "up enter") {
+			t.Fatalf("expected up enter for agy when No selected, got keys %q", got)
+		}
+	})
+
+	t.Run("outside root refused", func(t *testing.T) {
+		r, roots := trustRig(t, "/other")
+		var pane *term.Pane
+		r.tasks.spawnHook = func(p *term.Pane) {
+			pane = p
+			r.b.State[p.ID].Trust = &termtest.Trust{YesAboveNo: true, Yes: true}
+		}
+		_, err := r.new(t, nil, NewOpts{Harness: "agy", Trust: roots})
+		wantCode(t, err, term.CodeGuard)
+		if k := keysOn(r, pane.ID); len(k) != 0 || !r.b.State[pane.ID].Trust.Waiting() {
+			t.Fatalf("pressed %q or exited unexpectedly", k)
+		}
+	})
 }

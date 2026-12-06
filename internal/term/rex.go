@@ -333,7 +333,7 @@ func rexTabs(rows []rexRow) map[string]string {
 // rexProcess names the program on a block: the foreground name, or a known agent that an
 // interpreter runs, by its path or argv[0].
 func rexProcess(r rexRow) string {
-	for _, n := range MainProcesses {
+	for _, n := range ListMainProcesses() {
 		for _, s := range []string{r.Name, filepath.Base(r.Path), filepath.Base(strings.TrimPrefix(r.Argv0, "-"))} {
 			if s == n {
 				return n

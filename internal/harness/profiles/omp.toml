@@ -1,0 +1,18 @@
+processes = ["omp"]
+command = "omp"
+slash = true
+calibrated = true
+prompt_required = true
+stable_seconds = 1.5
+interrupt_keys = ["escape"]
+interrupt_verified = true
+busy_patterns = [
+  '(?m)^\s*[\x{2800}-\x{28ff}]\s',
+  'Working…',
+]
+
+[input]
+kind = "prompt_line"
+pattern = '^\s*╰─\s?(.*)$'
+placeholder = '^[\x{e000}-\x{f8ff}\x{f0000}-\x{10ffff}\s]+to \S'
+drop_bottom = 3
