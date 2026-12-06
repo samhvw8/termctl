@@ -50,7 +50,7 @@ func effectiveStallAfter(d *Data, l *Lease) float64 {
 		return 0
 	}
 	if l.Job != "" {
-		if j := d.Jobs[l.Job]; j != nil && j.Status == "running" && !j.Closed {
+		if j := d.Jobs[l.Job]; j != nil && j.Status == "running" && !j.Closed && !d.silentLease(l) {
 			return stallAfter
 		}
 		return 0
@@ -827,30 +827,33 @@ func (t *Tasks) Detach(o DetachOpts) (*ScopeView, error) {
 }
 
 // recordProgress updates l.Progress, clears idle/stall marks, and optionally queues a deduped "progress" notice.
-func (t *Tasks) recordProgress(d *Data, l *Lease, tag, noticeText string, text string, notify bool, now float64) error {
+func (t *Tasks) recordProgress(d *Data, l *Lease, tag, noticeText string, text string, notify bool, now float64) bool {
 	l.Progress = &ProgressNote{Text: text, At: now}
 	l.IdleSince, l.Stall = 0, nil
-	if notify {
-		keep := d.Notices[:0]
-		for _, n := range d.Notices {
-			if n.Kind == "progress" && n.Lease == l.ID && n.Claimed == 0 {
-				continue // not being typed: the newer line replaces it
-			}
-			keep = append(keep, n)
-		}
-		d.Notices = keep
-		d.Notices = append(d.Notices, &Notice{
-			ID:       newNoticeID(d),
-			Lease:    l.ID,
-			Owner:    l.Owner,
-			OwnerRef: l.OwnerRef,
-			Tag:      tag,
-			Kind:     "progress",
-			Text:     noticeText,
-			Created:  now,
-		})
+	if !notify {
+		return false
 	}
-	return nil
+	n := &Notice{
+		Lease:    l.ID,
+		Owner:    l.Owner,
+		OwnerRef: l.OwnerRef,
+		Tag:      tag,
+		Kind:     "progress",
+		Text:     noticeText,
+		Created:  now,
+	}
+	if !d.canNotify(n) {
+		return false
+	}
+	keep := d.Notices[:0]
+	for _, old := range d.Notices {
+		if old.Kind == "progress" && old.Lease == l.ID && old.Claimed == 0 {
+			continue // not being typed: the newer line replaces it
+		}
+		keep = append(keep, old)
+	}
+	d.Notices = keep
+	return d.enqueueNotice(n)
 }
 
 // ReportResult summarizes what Tasks.Report did.
@@ -918,11 +921,8 @@ func (t *Tasks) Report(text string, notify bool) (*ReportResult, error) {
 			noticeText = fmt.Sprintf("PROGRESS scope %s (%s): %s", s.Name, s.ID, text)
 		}
 		queue := notify && !ownerGone && l.Owner != ""
-		if err := t.recordProgress(d, l, tag, noticeText, text, queue, now); err != nil {
-			return err
-		}
-		queued = queue
-		if queue {
+		queued = t.recordProgress(d, l, tag, noticeText, text, queue, now)
+		if queued {
 			for i := len(d.Notices) - 1; i >= 0; i-- {
 				if n := d.Notices[i]; n.Kind == "progress" && n.Lease == l.ID && n.Claimed == 0 {
 					queuedNoticeID = n.ID

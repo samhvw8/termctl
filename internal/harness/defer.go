@@ -18,9 +18,12 @@ const (
 	deferDenyCap   = 2 // dialogs denied on a deferred worker before it is interrupted and marked blocked
 )
 
+// TransferSuffix ends the first line typed to a standalone transferred session.
+const TransferSuffix = " [transfer: standalone session for the user; do not message the sender]"
+
 // deferFooter ends a deferred task's brief: ack once, do the job, task done, and no message to the owner.
 func deferFooter(id string) string {
-	return fmt.Sprintf(`Deferred job: run harness-ops ack %s "<one line>" once now, do the job, then finish with: harness-ops task done %s --status ok|failed|blocked --summary "<one line result>". Nobody reads replies: do not message the owner.`, id, id)
+	return fmt.Sprintf(`Deferred job: run harness-ops ack %s "<one line>" once now, do the job, then finish with: harness-ops task done %s --status ok|failed|blocked --summary "<one line result>". Nobody reads notices from this job: do not message the owner.`, id, id)
 }
 
 // DeferSuffix ends the line typed for a deferred message.

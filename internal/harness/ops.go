@@ -769,6 +769,7 @@ type SpawnOpts struct {
 	Badge                                     string // Tasks.Spawn: kept on the pane's lease; the title shows it
 	Decor                                     *term.PaneDecor
 	Timeout                                   float64
+	Transfer                                  bool // standalone session for the user: no parent lease, tags the first prompt
 	OnCreated                                 func(*term.Pane) error
 	Wrap                                      func(string) string   // final form of the command; nil leaves it as is
 	Owned                                     func(*term.Pane) bool // panes the caller started, for --where auto; may be nil
@@ -856,6 +857,9 @@ func (o *Ops) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, err
 	}
 	e := o.entry("spawn", p)
 	e.Harness = harness
+	if opts.Transfer {
+		e.Status = "transfer"
+	}
 	defer func() { o.Journal.Record(e) }()
 	if err := o.waitStarted(p, opts.Timeout, prof, cwd, opts.Trust); err != nil {
 		e.Error = err.Error()
@@ -870,6 +874,9 @@ func (o *Ops) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, err
 		if err != nil {
 			e.Error = err.Error()
 			return p, err
+		}
+		if opts.Transfer {
+			line = Flat(line + TransferSuffix)
 		}
 		if err := o.SubmitFirst(p, line, prof); err != nil {
 			e.Error = err.Error()

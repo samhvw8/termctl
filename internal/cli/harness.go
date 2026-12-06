@@ -42,9 +42,11 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   clear [--force] [--timeout S] TARGET        /clear alone, then wait for idle
   wait-idle [--timeout S] TARGET
   spawn HARNESS [--where auto|tab|split|window] [--cwd D] [--prompt T | --prompt-file F] [--label L] [--command CMD] [--timeout S]
-        [--mark TEXT] [--accept-trust]        refused (exit 6) from a leaf task (--sub-depth 0). --accept-trust (spawn and task new):
+        [--mark TEXT] [--accept-trust] [--transfer]
+                                              refused (exit 6) from a leaf task (--sub-depth 0). --accept-trust (spawn and task new):
                                               answer Claude Code's folder-trust prompt at startup when the folder is under a root
-                                              in ~/.config/termctl/trust-roots (the user's file; none: exit 6); otherwise it stays
+                                              in ~/.config/termctl/trust-roots (the user's file; none: exit 6); otherwise it stays.
+                                              --transfer: standalone session for the user (no parent lease, no watcher, no notices to sender)
   attach TARGET [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--mark TEXT] [--notify] [--force]
                                               attach an existing pane as a durable Scope (silent by default; 0 task slots);
                                               a rebind by --name keeps the scope's limits unless you give new ones
@@ -82,8 +84,8 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               --sub-depth K: levels below the task may start (default 0: a leaf, whose own task
                                               new exits 6); a sub-task may only narrow K and M. --tree-max M: running tasks in the
                                               tree (default 12 at the root, inherited). TERMCTL_MAX_DEPTH (default 4) caps the depth.
-                                              --defer: the worker acks once, then is silent; nobody is told of its result, the
-                                              watcher denies its dialogs (2 denials: interrupted, blocked) and closes its pane on ok
+                                              --defer: fire-and-forget job; the worker acks once, sends no notices to its owner,
+                                              dialogs are denied (blocked after 2), and its pane closes on ok
   task ls [--all] [--tree] [--json]           your open tasks (--all: every task); --tree nests the tasks started from each
                                               task's worker under it, across owners and projects (JSON: "children")
   task show ID [--json]
@@ -91,7 +93,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   task wait (ID | --any) [--timeout S] [--json]   returns when a task stops running or its worker shows a dialog
   task done ID --status ok|failed|blocked (--summary TEXT | --summary-file F)   the worker reports; the session stays open
   task progress ID --summary TEXT [--notify]  the worker (or owner) notes progress on a running task; the status stays;
-                                              --notify also tells the owner (a newer progress notice replaces an unsent one)
+                                              --notify also tells the owner (no-op on a silent/deferred task)
   task accept ID [--close]                    the lead's verdict; only the owner can finish a task
   task review ID --blind --harness H [--model M] [--brief-file F]   a new session that never sees the worker's report
   task close [--force] [--tree] ID            refused until the task is accepted, unless --force; --tree also closes the
@@ -559,12 +561,14 @@ func (a *App) harness(argv []string) error {
 			}
 		}
 		if err != nil {
-			if sent.Typed { // it may still arrive: the watcher must cover the pane's dialogs
+			if sent.Typed && !p.bools["--defer"] { // it may still arrive: the watcher must cover the pane's dialogs
 				a.gaveWork(o, tasks, ops.Backend, pane)
 			}
 			return err
 		}
-		a.gaveWork(o, tasks, ops.Backend, pane)
+		if !p.bools["--defer"] {
+			a.gaveWork(o, tasks, ops.Backend, pane)
+		}
 		if mo.ID != "" {
 			fmt.Fprintln(a.Out, mo.ID)
 		}
@@ -681,7 +685,7 @@ func (a *App) harness(argv []string) error {
 		fmt.Fprintf(a.Out, "idle: %s\n", pane.Address())
 		return nil
 	case "spawn":
-		p, err := parseArgs(rest, []string{"--accept-trust"}, []string{"--where", "--cwd", "--prompt", "--prompt-file", "--label", "--command", "--timeout", "--mark", "--badge"}, -1)
+		p, err := parseArgs(rest, []string{"--accept-trust", "--transfer"}, []string{"--where", "--cwd", "--prompt", "--prompt-file", "--label", "--command", "--timeout", "--mark", "--badge"}, -1)
 		if err != nil {
 			return err
 		}
@@ -718,15 +722,17 @@ func (a *App) harness(argv []string) error {
 		if err != nil {
 			return err
 		}
-		pane, err := tasks.Spawn(p.pos[0], where, cwdOr(p.vals["--cwd"]), harness.SpawnOpts{Prompt: p.vals["--prompt"], PromptFile: p.vals["--prompt-file"], Label: p.vals["--label"], Command: p.vals["--command"], Timeout: timeout, Trust: trust, Badge: mark})
+		pane, err := tasks.Spawn(p.pos[0], where, cwdOr(p.vals["--cwd"]), harness.SpawnOpts{Prompt: p.vals["--prompt"], PromptFile: p.vals["--prompt-file"], Label: p.vals["--label"], Command: p.vals["--command"], Timeout: timeout, Trust: trust, Badge: mark, Transfer: p.bools["--transfer"]})
 		if err != nil {
 			return trustHint(err, trust, p.pos[0], cwdOr(p.vals["--cwd"]))
 		}
 		fmt.Fprintln(a.Out, pane.ID)
-		if strings.TrimSpace(p.vals["--prompt"]) != "" || p.vals["--prompt-file"] != "" {
-			a.gaveWork(o, tasks, b, pane) // work starts here: a watcher, so its dialogs reach you
-		} else {
-			tasks.WarnUncalibratedLead()
+		if !p.bools["--transfer"] {
+			if strings.TrimSpace(p.vals["--prompt"]) != "" || p.vals["--prompt-file"] != "" {
+				a.gaveWork(o, tasks, b, pane) // work starts here: a watcher, so its dialogs reach you
+			} else {
+				tasks.WarnUncalibratedLead()
+			}
 		}
 		return nil
 	case "close":
@@ -1390,7 +1396,11 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 		}
 		note := ""
 		if p.bools["--notify"] {
-			note = " (owner notice queued)"
+			if t.Defer {
+				note = " (recorded; owner not notified)"
+			} else {
+				note = " (owner notice queued)"
+			}
 		}
 		fmt.Fprintf(a.Out, "task %s: progress noted%s\n", t.ID, note)
 	case "accept":

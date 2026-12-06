@@ -138,11 +138,9 @@ func (t *Tasks) SeeSession(session string) error {
 			c := *s
 			scope = &c
 		}
-		if job == nil || !job.Defer {
-			d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef,
-				Tag: SenderTag(l.Pane), Kind: "progress", Created: t.clock().Now(),
-				Text: what + ": its harness is back in the same session and keeps its role; if your watcher stopped, run: harness-ops watch"})
-		}
+		d.enqueueNotice(&Notice{Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef,
+			Tag: SenderTag(l.Pane), Kind: "progress", Created: t.clock().Now(),
+			Text: what + ": its harness is back in the same session and keeps its role; if your watcher stopped, run: harness-ops watch"})
 		c := *l
 		lease = &c
 		return nil

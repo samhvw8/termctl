@@ -1,6 +1,8 @@
 # Update Log
 
 ## 2026-12-06
+* 10:24 **Update**: Centralize defer notice gate in Data.canNotify/enqueueNotice and simplify transfer/defer messaging
+* 09:55 **Update**: Seal all --defer notice leaks (progress, stall, exit, escalation, wait) and add spawn --transfer for standalone user handoffs
 * 08:05 **Feature**: RexBackend now implements Decorator (block and tab labels with role, short location, task ID recovery in ListPanes) -- see [backends](architecture/backends.md#pane-titles). Runs: nothing new.
 * 07:28 **Update**: ITerm2Backend.Decorate now appends short project location (`parent/project`, via `PaneDecor.Folder` / `p.Folder`) to tab/pane `Name` and brightens `WORKER`/`DEFER` slate badge contrast -- see [backends](architecture/backends.md#pane-titles). Runs: nothing new.
 

@@ -2,6 +2,8 @@ package harness
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -285,6 +287,265 @@ func TestWatcherOutlivesItsOwnerOnlyForDeferredTasks(t *testing.T) {
 	if rounds != 3 || !r.b.Has("close", x.Pane) { // the round that saw the report closed the pane, then stopped
 		t.Fatalf("rounds %d, closed %v, log %q", rounds, r.b.Has("close", x.Pane), logs)
 	}
+}
+
+// task progress --notify on a deferred task records progress and journals it, but never queues a notice
+// or types anything to the owner.
+func TestDeferredProgressRecordsWithoutNotifying(t *testing.T) {
+	r := newRig(t)
+	x := deferredTask(t, r)
+	r.clock.T += 30
+	got, err := r.as(r.pane(x)).Progress(x.ID, "half way", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Progress == nil || got.Progress.Text != "half way" || got.Notify != "none" {
+		t.Fatalf("%+v %+v", got, got.Progress)
+	}
+	if len(r.data().Notices) != 0 || len(r.b.Texts(r.owner.ID)) != 0 {
+		t.Fatalf("progress notified owner: notices=%+v texts=%q", r.data().Notices, r.b.Texts(r.owner.ID))
+	}
+	if ev := journalEvents(t, r, Filter{Task: x.ID}); !termtest.Contains(ev, "task.progress:running:half way") {
+		t.Fatalf("no task.progress entry: %q", ev)
+	}
+}
+
+// A deferred task never gets a stall mark or stall notice, and a running deferred child task does not keep
+// a non-deferred parent from stalling.
+func TestDeferredTaskNeverStalls(t *testing.T) {
+	r := newRig(t)
+	x := deferredTask(t, r)
+	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.T += stallAfter + 10
+	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if g := r.get(t, x.ID); g.Stall != nil {
+		t.Fatalf("deferred task marked stalled: %+v", g.Stall)
+	}
+	if len(r.data().Notices) != 0 || len(r.b.Texts(r.owner.ID)) != 0 {
+		t.Fatalf("stall notice sent for deferred task: notices=%+v texts=%q", r.data().Notices, r.b.Texts(r.owner.ID))
+	}
+
+	// Non-deferred lead with only a deferred running child stalls normally once idle past stallAfter.
+	r = newRig(t)
+	lead := r.mustNew(t, nil, NewOpts{Title: "lead", SubDepth: 1})
+	r.pane(lead).Process = "claude"
+	child := r.mustNew(t, r.as(r.pane(lead)), NewOpts{Title: "bg", Defer: true})
+	r.pane(child).Process = "claude"
+	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.T += stallAfter + 10
+	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if g := r.get(t, lead.ID); g.Stall == nil {
+		t.Fatal("lead with only a deferred running child did not stall")
+	}
+	if texts := r.b.Texts(r.owner.ID); len(texts) != 1 || !strings.Contains(texts[0], "looks stalled") {
+		t.Fatalf("expected stall notice for lead, got %q", texts)
+	}
+}
+
+// Both Exited and Reconcile mark a deferred task exited with notify="none" and send no notice to the owner.
+func TestDeferredTaskExitedTellsNobody(t *testing.T) {
+	r := newRig(t)
+	x := deferredTask(t, r)
+	if _, err := r.tasks.Exited(x.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if g := r.get(t, x.ID); g.Status != "exited" || g.Notify != "none" {
+		t.Fatalf("Exited: %+v", g)
+	}
+	if len(r.data().Notices) != 0 || len(r.b.Texts(r.owner.ID)) != 0 {
+		t.Fatalf("Exited notified owner: notices=%+v texts=%q", r.data().Notices, r.b.Texts(r.owner.ID))
+	}
+
+	r = newRig(t)
+	y := deferredTask(t, r)
+	r.pane(y).Process = "zsh"
+	if err := r.tasks.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if g := r.get(t, y.ID); g.Status != "exited" || g.Notify != "none" {
+		t.Fatalf("Reconcile: %+v", g)
+	}
+	if len(r.data().Notices) != 0 || len(r.b.Texts(r.owner.ID)) != 0 {
+		t.Fatalf("Reconcile notified owner: notices=%+v texts=%q", r.data().Notices, r.b.Texts(r.owner.ID))
+	}
+}
+
+// Neither a deferred lead nor a deferred grandchild ever triggers an escalation notice to the owner.
+func TestDeferredTaskNeverEscalates(t *testing.T) {
+	// 1. Deferred lead with a sub-task waiting on a dialog, and then exiting with the sub-task running.
+	r := newRig(t)
+	dlead := r.mustNew(t, nil, NewOpts{SubDepth: 1, Defer: true})
+	dsub := r.mustNew(t, r.as(r.pane(dlead)), NewOpts{Title: "deploy"})
+	r.reg.Update(func(d *Data) error {
+		taskLease(d, dsub.ID).Dialog = &DialogMark{Fingerprint: "abcd1234", Question: "Run deploy?", Since: r.clock.T - 300}
+		return nil
+	})
+	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tasks.Exited(dlead.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if n := escalations(r); len(n) != 0 {
+		t.Fatalf("deferred lead escalated to owner: %q", n)
+	}
+
+	// 2. Non-deferred lead with a deferred grandchild at a dialog and running after lead exited.
+	r = newRig(t)
+	lead := r.mustNew(t, nil, NewOpts{SubDepth: 1})
+	dchild := r.mustNew(t, r.as(r.pane(lead)), NewOpts{Title: "bg", Defer: true})
+	r.reg.Update(func(d *Data) error {
+		taskLease(d, dchild.ID).Dialog = &DialogMark{Fingerprint: "dead1234", Question: "Run bg?", Since: r.clock.T - 300}
+		return nil
+	})
+	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tasks.Exited(lead.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if n := escalations(r); len(n) != 0 {
+		t.Fatalf("deferred grandchild escalated to owner: %q", n)
+	}
+}
+
+// A normal child under a deferred lead still notifies its own deferred lead, while the deferred lead's
+// parent receives zero notices.
+func TestDeferredLeadReceivesOwnNormalChildsNoticesWhileParentStaysSilent(t *testing.T) {
+	r := newRig(t)
+	dlead := r.mustNew(t, nil, NewOpts{Title: "dlead", SubDepth: 1, Defer: true})
+	r.pane(dlead).Process = "omp" // calibrated so dialog/progress notices can be typed to dlead
+	child := r.mustNew(t, r.as(r.pane(dlead)), NewOpts{Title: "child"})
+	if _, err := r.as(r.pane(child)).Progress(child.ID, "half way", true); err != nil {
+		t.Fatal(err)
+	}
+	r.done(t, child, "ok", "child done")
+	texts := r.b.Texts(dlead.Pane)
+	if len(texts) != 3 || !strings.Contains(texts[1], "PROGRESS task "+child.ID) || !strings.Contains(texts[2], "RE: task "+child.ID) {
+		t.Fatalf("deferred lead did not receive child's notices: %q", texts)
+	}
+	if parentTexts := r.b.Texts(r.owner.ID); len(parentTexts) != 0 {
+		t.Fatalf("deferred lead's parent received notices: %q", parentTexts)
+	}
+}
+
+// Defense-in-depth: FlushPending drops stale/stray result, progress, stall, dialog, and escalate notices
+// for deferred tasks (resetting Notify to "none") while keeping adopt notices.
+func TestDeferredNoticeDroppedByFlushPending(t *testing.T) {
+	r := newRig(t)
+	x := deferredTask(t, r)
+	if err := r.reg.Update(func(d *Data) error {
+		j := d.Jobs[x.ID]
+		l := d.leaseOf(j)
+		j.Notify = "pending"
+		l.Dialog = &DialogMark{Fingerprint: "abcd1234", Question: "Run?", Since: r.clock.T}
+		l.Stall = &StallMark{At: r.clock.T}
+		for _, kind := range []string{"result", "progress", "stall", "dialog", "escalate"} {
+			d.Notices = append(d.Notices, &Notice{
+				ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef,
+				Kind: kind, Dialog: "abcd1234", Created: r.clock.T, Text: "leaked " + kind,
+			})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := r.tasks.FlushPending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 || len(r.data().Notices) != 0 || len(r.b.Texts(r.owner.ID)) != 0 {
+		t.Fatalf("delivered=%d notices=%+v texts=%q", n, r.data().Notices, r.b.Texts(r.owner.ID))
+	}
+	if g := r.get(t, x.ID); g.Notify != "none" {
+		t.Fatalf("expected notify=none, got %q", g.Notify)
+	}
+}
+
+// task wait --any skips deferred tasks (running, finished, or at a dialog).
+func TestTaskWaitAnyIgnoresDeferredTasks(t *testing.T) {
+	r := newRig(t)
+	dx := deferredTask(t, r)
+	r.b.State[dx.Pane].Dialog = &termtest.Dialog{Body: "Run?", Options: []string{"Yes", "No"}, Selected: 1}
+	_, err := r.tasks.Wait("", true, 1)
+	wantCode(t, err, 2) // no non-deferred running tasks or uncollected results
+
+	r.done(t, dx, "ok", "done silently")
+	_, err = r.tasks.Wait("", true, 1)
+	wantCode(t, err, 2)
+
+	// With both a deferred task (ready) and a normal task (ready), Wait --any returns only the normal task.
+	norm := r.mustNew(t, nil, NewOpts{Title: "normal"})
+	r.done(t, norm, "ok", "normal done")
+	w, err := r.tasks.Wait("", true, 5)
+	if err != nil || w.Task == nil || w.Task.ID != norm.ID {
+		t.Fatalf("Wait --any got %+v err=%v, want %s", w, err, norm.ID)
+	}
+}
+
+// Spawn with Transfer: true creates a standalone pane with no lease or d.Created entry, tags the prompt
+// with TransferSuffix, logs status="transfer", refuses report, and still blocks leaf tasks.
+func TestSpawnTransferCreatesNoLeaseAndTagsPrompt(t *testing.T) {
+	r := newRig(t)
+	p, err := r.tasks.Spawn("generic", "tab", "/w", SpawnOpts{
+		Command: "fake", Timeout: 60, Prompt: "continue work", Transfer: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := r.data()
+	if activeLeaseForPane(d, p.ID, r.b.ServerRef()) != nil {
+		t.Fatalf("transfer pane got an active lease: %+v", d.Leases)
+	}
+	if d.Created[p.ID] != nil {
+		t.Fatalf("transfer pane got a d.Created entry: %+v", d.Created[p.ID])
+	}
+	texts := r.b.Texts(p.ID)
+	if len(texts) != 1 || texts[0] != "continue work"+TransferSuffix {
+		t.Fatalf("unexpected typed prompt: %q", texts)
+	}
+	entries, _, err := r.tasks.journal().Read(Filter{Pane: p.ID})
+	if err != nil || len(entries) == 0 || entries[len(entries)-1].Event != "spawn" || entries[len(entries)-1].Status != "transfer" {
+		t.Fatalf("journal spawn entries: %+v err=%v", entries, err)
+	}
+	_, err = r.as(p).Report("step 1", true)
+	wantCode(t, err, 2)
+
+	// Prompt file also gets TransferSuffix appended after the file pointer.
+	pf := filepath.Join(t.TempDir(), "handoff.md")
+	if err := os.WriteFile(pf, []byte("# Handoff\nDetails here.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p2, err := r.tasks.Spawn("generic", "tab", "/w", SpawnOpts{
+		Command: "fake", Timeout: 60, PromptFile: pf, Transfer: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if texts2 := r.b.Texts(p2.ID); len(texts2) != 1 || !strings.Contains(texts2[0], pf) || !strings.HasSuffix(texts2[0], TransferSuffix) {
+		t.Fatalf("unexpected file prompt: %q", texts2)
+	}
+
+	// A leaf task still cannot spawn with Transfer: true.
+	leaf := r.mustNew(t, nil, NewOpts{})
+	_, err = r.as(r.pane(leaf)).Spawn("generic", "tab", "/w", SpawnOpts{
+		Command: "fake", Timeout: 60, Prompt: "nope", Transfer: true,
+	})
+	wantCode(t, err, 6)
 }
 
 // --- 2: lead of lead ----------------------------------------------------------

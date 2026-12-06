@@ -435,6 +435,80 @@ func TestCloseCommandSafety(t *testing.T) {
 	}
 }
 
+func TestDeferredTaskAndSpawnTransferStaySilent(t *testing.T) {
+	r := newRig(t)
+	lead, leadLog := r.lead()
+
+	// 1. task new --defer: ack, progress --notify, and task done --status ok must never notify the parent.
+	w1Log := filepath.Join(r.tmp, "w1.log")
+	code, out, stderr := r.ops(lead, "task", "new", "generic", "--title", "defer-ok", "--brief", "do work", "--cwd", r.tmp, "--command", fakeCmd(w1Log), "--timeout", "30", "--defer")
+	if code != 0 {
+		t.Fatalf("task new --defer: code=%d out=%q err=%q", code, out, stderr)
+	}
+	id1 := strings.TrimSpace(out)
+	_, show1, _ := r.ops(lead, "task", "show", id1, "--json")
+	var t1 map[string]any
+	if err := json.Unmarshal([]byte(show1), &t1); err != nil {
+		t.Fatal(err)
+	}
+	w1Pane := workerPane(t1)
+	if code, _, stderr := r.ops(w1Pane, "ack", id1, "started"); code != 0 {
+		t.Fatalf("ack: %s", stderr)
+	}
+	if code, pout, perr := r.ops(w1Pane, "task", "progress", id1, "--summary", "step 1", "--notify"); code != 0 || !strings.Contains(pout, "recorded; owner not notified") {
+		t.Fatalf("progress: code=%d out=%q err=%q", code, pout, perr)
+	}
+	if code, _, stderr := r.ops(w1Pane, "task", "done", id1, "--status", "ok", "--summary", "finished"); code != 0 {
+		t.Fatalf("done: %s", stderr)
+	}
+
+	// 2. task new --defer + task exited: must never notify the parent.
+	w2Log := filepath.Join(r.tmp, "w2.log")
+	code, out, stderr = r.ops(lead, "task", "new", "generic", "--title", "defer-exit", "--brief", "crash", "--cwd", r.tmp, "--command", fakeCmd(w2Log), "--timeout", "30", "--defer")
+	if code != 0 {
+		t.Fatalf("task new --defer 2: code=%d out=%q err=%q", code, out, stderr)
+	}
+	id2 := strings.TrimSpace(out)
+	_, show2, _ := r.ops(lead, "task", "show", id2, "--json")
+	var t2 map[string]any
+	if err := json.Unmarshal([]byte(show2), &t2); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := r.ops(workerPane(t2), "task", "exited", id2, "--code", "1"); code != 0 {
+		t.Fatalf("exited: %s", stderr)
+	}
+
+	// 3. spawn --transfer: standalone pane with TransferSuffix, not in ls --mine, refuses report, close needs --force.
+	xferLog := filepath.Join(r.tmp, "xfer.log")
+	code, out, stderr = r.ops(lead, "spawn", "generic", "--where", "tab", "--cwd", r.tmp, "--command", fakeCmd(xferLog), "--label", "xfer-1", "--prompt", "continue work", "--transfer", "--timeout", "30")
+	if code != 0 {
+		t.Fatalf("spawn --transfer: code=%d out=%q err=%q", code, out, stderr)
+	}
+	xferID := strings.TrimSpace(out)
+	xferPane := strings.SplitN(xferID, ":", 2)[1]
+	waitFor(t, "transfer prompt", func() bool { return len(readLog(xferLog)) > 0 })
+	if got := readLog(xferLog)[0]; !strings.HasSuffix(got, "[transfer: standalone session for the user; do not message the sender]") {
+		t.Fatalf("transfer prompt: %q", got)
+	}
+	if code, mineOut, _ := r.ops(lead, "ls", "--mine"); code != 0 || strings.Contains(mineOut, "xfer-1") {
+		t.Fatalf("ls --mine included transfer pane: %s", mineOut)
+	}
+	if code, _, _ := r.ops(xferPane, "report", "hi", "--notify"); code != 2 {
+		t.Fatalf("report from transfer pane expected exit 2, got %d", code)
+	}
+	if code, _, _ := r.ops(lead, "close", "xfer-1"); code != 6 {
+		t.Fatalf("close without --force expected exit 6, got %d", code)
+	}
+	if code, _, stderr := r.ops(lead, "close", "--force", "xfer-1"); code != 0 {
+		t.Fatalf("close --force: %s", stderr)
+	}
+
+	time.Sleep(500 * time.Millisecond)
+	if lines := readLog(leadLog); len(lines) != 0 {
+		t.Fatalf("parent pane received unexpected messages: %q", lines)
+	}
+}
+
 // TestClearFirstOnITerm2 is opt-in (TERMCTL_ITERM_TEST=1): one scratch tab, closed at the end. It sends only to that tab.
 func TestClearFirstOnITerm2(t *testing.T) {
 	if os.Getenv("TERMCTL_ITERM_TEST") != "1" {

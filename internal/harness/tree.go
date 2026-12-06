@@ -293,12 +293,13 @@ func (t *Tasks) escalations(d *Data, owner string) bool {
 			if m == nil || m.Escalated || !leaseDialogOnScreen(d, g, m.Fingerprint) || now-m.Since < escalateAfter {
 				continue
 			}
-			m.Escalated, queued = true, true
-			d.Notices = append(d.Notices, &Notice{
-				ID: newNoticeID(d), Lease: g.ID, Owner: xl.Owner, OwnerRef: xl.OwnerRef,
+			if d.enqueueNotice(&Notice{
+				Lease: g.ID, Owner: xl.Owner, OwnerRef: xl.OwnerRef,
 				Tag: leaseTag(d, g), Kind: "escalate", Dialog: m.Fingerprint, Created: now,
 				Text: grandchildDialogNotice(d, xl, g, m, int(now-m.Since)),
-			})
+			}) {
+				m.Escalated, queued = true, true
+			}
 		}
 		if xl.Orphaned != 0 {
 			continue
@@ -313,6 +314,9 @@ func (t *Tasks) escalations(d *Data, owner string) bool {
 		var running []string
 		runningSet := map[string]bool{}
 		for _, g := range below {
+			if d.silentLease(g) {
+				continue
+			}
 			if isRunningJob(d, g) {
 				running = append(running, g.Job)
 				runningSet[g.ID] = true
@@ -321,7 +325,6 @@ func (t *Tasks) escalations(d *Data, owner string) bool {
 		if len(running) == 0 {
 			continue
 		}
-		xl.Orphaned, queued = now, true
 		var text string
 		if x != nil {
 			state := x.Status
@@ -347,10 +350,12 @@ func (t *Tasks) escalations(d *Data, owner string) bool {
 			text = fmt.Sprintf("ESCALATION %s pane %s is %s, but tasks under it still run: %s. Close them with: %s",
 				leaseRefLabel(d, xl), xl.Pane, xl.State, strings.Join(running, ", "), strings.Join(cmds, "; "))
 		}
-		d.Notices = append(d.Notices, &Notice{
-			ID: newNoticeID(d), Lease: xl.ID, Owner: xl.Owner, OwnerRef: xl.OwnerRef,
+		if d.enqueueNotice(&Notice{
+			Lease: xl.ID, Owner: xl.Owner, OwnerRef: xl.OwnerRef,
 			Tag: leaseTag(d, xl), Kind: "escalate", Created: now, Text: text,
-		})
+		}) {
+			xl.Orphaned, queued = now, true
+		}
 	}
 	return queued
 }

@@ -207,3 +207,69 @@ func TestCloseAdoptAndRestartNoteCLI(t *testing.T) {
 		t.Fatalf("task close held pane: code=%d out=%q err=%q closed=%v", code, out, stderr, e.b.Has("close", paneID))
 	}
 }
+
+// task progress --notify on a deferred task prints the silent note and queues no notice.
+func TestTaskProgressDeferPrintsSilentNote(t *testing.T) {
+	e := newEnv(t)
+	me := e.app.OpenSender
+	id := e.newTask(t, "build", "/w", "--defer")
+	e.as(t, id)
+	code, out, stderr := e.run("task", "progress", id, "--summary", "step 1", "--notify")
+	if code != 0 || !strings.Contains(out, "(recorded; owner not notified)") {
+		t.Fatalf("code=%d out=%q err=%q", code, out, stderr)
+	}
+	e.app.OpenSender = me
+	d, err := harness.NewRegistry("").Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Notices) != 0 || len(e.b.Texts(e.b.Me.ID)) != 0 {
+		t.Fatalf("deferred progress notified owner: notices=%+v texts=%q", d.Notices, e.b.Texts(e.b.Me.ID))
+	}
+}
+
+// send --defer to a spawned pane does not start a watcher.
+func TestSendDeferDoesNotStartWatcher(t *testing.T) {
+	e := newEnv(t)
+	e.app.Factory = func(string, map[string]string) (term.Backend, error) { return e.b, nil }
+	var started []string
+	e.app.StartWatcher = func(_ *Options, log string) error { started = append(started, log); return nil }
+	if code, out, stderr := e.run("spawn", "claude", "--command", "fake", "--label", "partner", "--timeout", "30"); code != 0 || len(started) != 0 {
+		t.Fatal(code, out, stderr, started)
+	}
+	if code, _, stderr := e.run("send", "--defer", "partner", "do cleanup"); code != 0 || len(started) != 0 {
+		t.Fatalf("send --defer started watcher: code=%d err=%q started=%v", code, stderr, started)
+	}
+}
+
+// spawn --transfer starts no watcher, emits no uncalibrated-lead warning, leaves the pane out of ls --mine,
+// refuses close without --force, and appends TransferSuffix to the prompt.
+func TestSpawnTransferNoWatcherNotMineAndTagsPrompt(t *testing.T) {
+	e := newEnv(t)
+	e.app.Factory = func(string, map[string]string) (term.Backend, error) { return e.b, nil }
+	var started []string
+	e.app.StartWatcher = func(_ *Options, log string) error { started = append(started, log); return nil }
+	e.b.Me.Process = "python3" // uncalibrated lead
+	var warned string
+	old := harness.Warn
+	harness.Warn = func(m string) { warned += m + "\n" }
+	defer func() { harness.Warn = old }()
+
+	code, out, stderr := e.run("spawn", "claude", "--command", "fake", "--label", "xfer", "--prompt", "continue work", "--transfer", "--timeout", "30")
+	if code != 0 {
+		t.Fatalf("spawn --transfer failed: code=%d out=%q err=%q", code, out, stderr)
+	}
+	paneID := strings.TrimSpace(out)
+	if len(started) != 0 || warned != "" {
+		t.Fatalf("started=%v warned=%q", started, warned)
+	}
+	if texts := e.b.Texts(paneID); len(texts) != 1 || texts[0] != "continue work"+harness.TransferSuffix {
+		t.Fatalf("typed prompt=%q", texts)
+	}
+	if code, lsOut, _ := e.run("ls", "--mine"); code != 0 || strings.Contains(lsOut, "xfer") || strings.Contains(lsOut, paneID) {
+		t.Fatalf("ls --mine included transfer pane: %s", lsOut)
+	}
+	if code, _, _ := e.run("close", "xfer"); code != 6 {
+		t.Fatalf("close without --force expected exit 6, got %d", code)
+	}
+}

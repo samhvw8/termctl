@@ -62,7 +62,7 @@ func taskFooter(j *Job, l *Lease, running int) string {
 // sendFooter ends a task send: how to report this round. A deferred worker is reminded not to reply.
 func sendFooter(j *Job) string {
 	if j.Defer {
-		return fmt.Sprintf(`deferred: do not reply; when finished, run: harness-ops task done %s --status ok|failed|blocked --summary "<one line result>"`, j.ID)
+		return fmt.Sprintf(`deferred: do not contact the owner; when finished, run: harness-ops task done %s --status ok|failed|blocked --summary "<one line result>"`, j.ID)
 	}
 	return footer(j.ID)
 }
@@ -407,8 +407,8 @@ func (t *Tasks) Reconcile() error {
 					if s.Lease == l.ID {
 						s.Lease = ""
 					}
-					d.Notices = append(d.Notices, &Notice{
-						ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef,
+					d.enqueueNotice(&Notice{
+						Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef,
 						Tag: scopeTag(s, l), Kind: "exited", Created: now,
 						Text: fmt.Sprintf("scope %s (%s): pane %s %s; rebind with harness-ops attach <new-pane> --name %s%s",
 							s.Name, s.ID, l.Pane, state, s.Name, resumeNote(l)),
@@ -514,15 +514,15 @@ func harnessBack(l *Lease, p *term.Pane) bool {
 	return HarnessName(p) == l.Harness
 }
 
-// markExited records that the harness is gone from a live pane, and queues the owner's notice.
-func (t *Tasks) markExited(d *Data, id string, code *int) {
+// markExited records that the harness is gone from a live pane, and queues the owner's notice when allowed.
+func (t *Tasks) markExited(d *Data, id string, code *int) bool {
 	j := d.Jobs[id]
 	if j == nil || !open(j.Status) {
-		return
+		return false
 	}
 	l := d.leaseOf(j)
 	now := t.clock().Now()
-	j.Status, j.Ended, j.ExitCode, j.Notify, l.Dialog, l.Restarted = "exited", now, code, "pending", nil, false
+	j.Status, j.Ended, j.ExitCode, l.Dialog, l.Restarted = "exited", now, code, nil, false
 	if l.State == "active" {
 		l.State, l.Ended = "exited", now
 	}
@@ -533,15 +533,22 @@ func (t *Tasks) markExited(d *Data, id string, code *int) {
 	if j.Summary == "" {
 		j.Summary = why
 	}
-	d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Kind: "result",
+	queued := d.enqueueNotice(&Notice{Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Kind: "result",
 		Tag:     SenderTag(l.Pane),
 		Text:    fmt.Sprintf("RE: task %s (%s) exited: %s; its pane stays open, see it with: harness-ops read %s%s", j.ID, j.Title, why, j.ID, resumeNote(l)),
 		Created: now})
+	if queued {
+		j.Notify = "pending"
+	} else {
+		j.Notify = "none"
+	}
+	return queued
 }
 
 // Exited is called from the worker's pane when its harness ends. Reconcile is the fallback.
 func (t *Tasks) Exited(id string, code int) (*Task, error) {
 	var tid string
+	var queued bool
 	err := t.Reg.Update(func(d *Data) error {
 		j, l, err := t.find(d, id)
 		if err != nil {
@@ -551,7 +558,7 @@ func (t *Tasks) Exited(id string, code int) (*Task, error) {
 			return term.TargetErr("%s is neither the worker nor the owner of task %s", t.Sender.Address(), j.ID)
 		}
 		tid = j.ID
-		t.markExited(d, j.ID, &code)
+		queued = t.markExited(d, j.ID, &code)
 		return nil
 	})
 	if err != nil {
@@ -561,8 +568,10 @@ func (t *Tasks) Exited(id string, code int) (*Task, error) {
 		j := d.Jobs[tid]
 		t.logTask("task.exited", j, d.leaseOf(j), j.Status, fmt.Sprintf("the harness exited with status %d", code))
 	}
-	if _, err := t.FlushPending(); err != nil {
-		return nil, err
+	if queued {
+		if _, err := t.FlushPending(); err != nil {
+			return nil, err
+		}
 	}
 	d, err := t.Reg.Read()
 	if err != nil {
@@ -982,29 +991,31 @@ func (t *Tasks) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, e
 	ref := t.Backend.ServerRef()
 	opts.Owned = t.owned()
 	opts.Wrap = func(cmd string) string { return SurvivingCommand(cmd, "") }
-	opts.OnCreated = func(p *term.Pane) error {
-		return t.Reg.Update(func(d *Data) error {
-			owner := ""
-			var pl *Lease
-			if t.Sender != nil {
-				owner = t.Sender.ID
-				pl = activeLeaseForPane(d, owner, t.callerRef())
-			}
-			now := t.clock().Now()
-			l := &Lease{ID: newLeaseID(d), Owner: owner, OwnerRef: t.SenderRef, Pane: p.ID, Ref: ref, Harness: harness, Label: opts.Label,
-				Cwd: cwd, Project: ProjectOf(t.Sender), State: "active", Launched: true, Started: now, Badge: opts.Badge}
-			if err := placeLease(d, l, pl, 0, 0, depthLimit, false); err != nil {
-				return err
-			}
-			for _, lid := range sortedLeaseIDs(d) { // a lease left from an earlier pane of this ID on this server
-				if old := d.Leases[lid]; old.State == "active" && old.Pane == p.ID && sameServer(old.Ref, ref) {
-					endLease(old, now)
+	if !opts.Transfer {
+		opts.OnCreated = func(p *term.Pane) error {
+			return t.Reg.Update(func(d *Data) error {
+				owner := ""
+				var pl *Lease
+				if t.Sender != nil {
+					owner = t.Sender.ID
+					pl = activeLeaseForPane(d, owner, t.callerRef())
 				}
-			}
-			d.Leases[l.ID] = l
-			t.record(d, p, harness, opts.Label, cwd, ref, l.ID)
-			return nil
-		})
+				now := t.clock().Now()
+				l := &Lease{ID: newLeaseID(d), Owner: owner, OwnerRef: t.SenderRef, Pane: p.ID, Ref: ref, Harness: harness, Label: opts.Label,
+					Cwd: cwd, Project: ProjectOf(t.Sender), State: "active", Launched: true, Started: now, Badge: opts.Badge}
+				if err := placeLease(d, l, pl, 0, 0, depthLimit, false); err != nil {
+					return err
+				}
+				for _, lid := range sortedLeaseIDs(d) { // a lease left from an earlier pane of this ID on this server
+					if old := d.Leases[lid]; old.State == "active" && old.Pane == p.ID && sameServer(old.Ref, ref) {
+						endLease(old, now)
+					}
+				}
+				d.Leases[l.ID] = l
+				t.record(d, p, harness, opts.Label, cwd, ref, l.ID)
+				return nil
+			})
+		}
 	}
 	return t.ops(t.Backend, t.Sender).Spawn(harness, where, cwd, opts)
 }
@@ -1317,7 +1328,7 @@ func (t *Tasks) Send(id, text string, force bool) error {
 func unseen(d *Data, owner string) []*Job {
 	var out []*Job
 	for _, j := range d.Jobs {
-		if d.leaseOf(j).Owner == owner && j.Status != "running" && !j.Closed && !j.Seen {
+		if l := d.leaseOf(j); l.Owner == owner && !d.silentLease(l) && j.Status != "running" && !j.Closed && !j.Seen {
 			out = append(out, j)
 		}
 	}
@@ -1372,7 +1383,8 @@ func (t *Tasks) Wait(id string, any bool, timeout float64) (*Waited, error) {
 			} else {
 				running := false
 				for _, j := range d.Jobs {
-					running = running || (j.Status == "running" && d.leaseOf(j).Owner == me)
+					l := d.leaseOf(j)
+					running = running || (j.Status == "running" && l.Owner == me && !d.silentLease(l))
 				}
 				if !running {
 					return nil, term.UsageErr("no running tasks and no uncollected results to wait for")
@@ -1410,9 +1422,17 @@ func (t *Tasks) Wait(id string, any bool, timeout float64) (*Waited, error) {
 func (t *Tasks) waitDialog(d *Data, owner, id string) (*Waited, error) {
 	var watch []*Lease
 	if id != "" {
-		watch = []*Lease{d.leaseOf(d.Jobs[id])}
+		l := d.leaseOf(d.Jobs[id])
+		if d.silentLease(l) {
+			return nil, nil
+		}
+		watch = []*Lease{l}
 	} else {
-		watch = runningLeases(d, owner, t.SenderRef)
+		for _, l := range runningLeases(d, owner, t.SenderRef) {
+			if !d.silentLease(l) {
+				watch = append(watch, l)
+			}
+		}
 	}
 	if t.Sender != nil && t.Watching(t.Sender.ID) != 0 {
 		var marked []*Lease
@@ -1505,6 +1525,7 @@ func (t *Tasks) Done(id, status, summary, summaryFile string) (*Task, error) {
 		return nil, term.UsageErr("task done needs --summary or --summary-file")
 	}
 	var tid string
+	var queued bool
 	var doneJob Job
 	var doneLease Lease
 	err := t.Reg.Update(func(d *Data) error {
@@ -1518,28 +1539,36 @@ func (t *Tasks) Done(id, status, summary, summaryFile string) (*Task, error) {
 		if j.Status != "running" && j.Status != "blocked" {
 			return term.UsageErr("task %s is already %s", j.ID, j.Status)
 		}
-		j.Status, j.Ended, j.Summary, j.Notify = stored, t.clock().Now(), summary, "pending"
+		j.Status, j.Ended, j.Summary, j.Notify = stored, t.clock().Now(), summary, "none"
 		l.Dialog = nil // the worker is reporting, so nothing waits on screen
 		l.IdleSince, l.Stall = 0, nil
 		tid = j.ID
-		if j.Defer { // nobody reads a deferred job's result: recorded and journaled, never typed
-			j.Notify = "none"
-			doneJob, doneLease = *j, *l
-			return nil
+		probe := &Notice{Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Kind: "result"}
+		if d.canNotify(probe) {
+			tag, err := t.doneTag(j, l, t.Backend)
+			if err != nil {
+				return err
+			}
+			queued = d.enqueueNotice(&Notice{Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Tag: tag, Kind: "result",
+				Text: fmt.Sprintf("RE: task %s (%s) %s%s: %s", tid, j.Title, j.Status, roundNote(j.Round), summary), Created: t.clock().Now()})
+			if queued {
+				j.Notify = "pending"
+			}
 		}
 		doneJob, doneLease = *j, *l
-		tag, err := t.doneTag(j, l, t.Backend)
-		if err != nil {
-			return err
-		}
-		d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Tag: tag, Kind: "result",
-			Text: fmt.Sprintf("RE: task %s (%s) %s%s: %s", tid, j.Title, j.Status, roundNote(j.Round), summary), Created: t.clock().Now()})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	t.logTask("task.done", &doneJob, &doneLease, doneJob.Status, summary)
+	if !queued {
+		d, err := t.Reg.Read()
+		if err != nil {
+			return nil, err
+		}
+		return d.TaskView(tid), nil
+	}
 	deadline := t.clock().Now() + notifyRetry
 	for {
 		if _, err := t.FlushPending(); err != nil {
@@ -1568,6 +1597,7 @@ func (t *Tasks) Progress(id, text string, notify bool) (*Task, error) {
 	var out *Task
 	var outJob Job
 	var outLease Lease
+	var queued bool
 	err := t.Reg.Update(func(d *Data) error {
 		j, l, err := t.find(d, id)
 		if err != nil {
@@ -1583,8 +1613,9 @@ func (t *Tasks) Progress(id, text string, notify bool) (*Task, error) {
 			return term.UsageErr("task %s is %s: progress is for a running task", j.ID, j.Status)
 		}
 		now := t.clock().Now()
+		wantNotice := notify && d.canNotify(&Notice{Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Kind: "progress"})
 		var tag, noticeText string
-		if notify {
+		if wantNotice {
 			var err error
 			tag, err = t.doneTag(j, l, t.Backend)
 			if err != nil {
@@ -1592,9 +1623,7 @@ func (t *Tasks) Progress(id, text string, notify bool) (*Task, error) {
 			}
 			noticeText = fmt.Sprintf("PROGRESS task %s (%s)%s: %s", j.ID, j.Title, roundNote(j.Round), text)
 		}
-		if err := t.recordProgress(d, l, tag, noticeText, text, notify, now); err != nil {
-			return err
-		}
+		queued = t.recordProgress(d, l, tag, noticeText, text, wantNotice, now)
 		out, outJob, outLease = d.TaskView(j.ID), *j, *l
 		return nil
 	})
@@ -1602,7 +1631,7 @@ func (t *Tasks) Progress(id, text string, notify bool) (*Task, error) {
 		return nil, err
 	}
 	t.logTask("task.progress", &outJob, &outLease, outJob.Status, text)
-	if notify {
+	if queued {
 		if _, err := t.FlushPending(); err != nil {
 			return nil, err
 		}
@@ -1733,6 +1762,9 @@ func (t *Tasks) FlushPending() (int, error) {
 				continue
 			}
 			if !noticeLive(d, n) && (n.Kind == "dialog" || !liveClaim) {
+				if n.Kind == "result" && j != nil && !d.canNotify(n) {
+					j.Notify = "none"
+				}
 				continue // answered, ended or gone before its notice got through: telling the owner now would mislead
 			}
 			if n.Kind == "result" && j != nil && (j.Seen || j.Closed) && !liveClaim {
@@ -1794,6 +1826,9 @@ func (t *Tasks) FlushPending() (int, error) {
 // progress or stall notice: its task still runs, and for a stall, its stall mark is still there (the worker
 // was not seen at work again, and reported no progress). A task result always holds.
 func noticeLive(d *Data, n *Notice) bool {
+	if !d.canNotify(n) {
+		return false
+	}
 	l := d.Leases[n.Lease]
 	switch n.Kind {
 	case "dialog":

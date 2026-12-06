@@ -3,7 +3,7 @@ type: Architecture
 title: Tasks and pane safety
 description: How harness-ops tracks a job given to another harness session, tells its owner of a permission dialog, and what stops it closing or spawning the wrong thing.
 tags: [architecture, harness, tasks, safety]
-generated: { by: antigravity/gemini, at: '2026-12-05T16:25:00Z' }
+generated: { by: antigravity/gemini, at: '2026-12-06T03:00:00Z' }
 ---
 
 # Overview
@@ -56,18 +56,28 @@ The registry uses version 3 (`registryVersion = 3` in `internal/harness/registry
 
 Sam's rule (2026-11-19): the receiver of a deferred job replies once, with an ack, and then never again. Code: `internal/harness/defer.go`.
 
-- **`task new ... --defer`** sets `defer`. The brief's footer says: run `harness-ops ack <id> "<one line>"` once now, do the job, finish with `task done`; nobody reads replies; do not message the owner.
-- **`msg --defer TARGET TEXT`** (or `send`) gives the journal entry an `id` (`m` and 6 hex), printed on stdout, and ends the typed line with `[deferred <id>: run harness-ops ack <id> once, then do not reply]` (after the file pointer for a long message; the suffix is not journaled).
+- **`task new ... --defer`** sets `defer`. The brief's footer says: run `harness-ops ack <id> "<one line>"` once now, do the job, finish with `task done`; nobody reads notices from this job; do not message the owner. `task send` on a deferred task adds the same silence reminder.
+- **`msg --defer TARGET TEXT`** (or `send`) gives the journal entry an `id` (`m` and 6 hex), printed on stdout, and ends the typed line with `[deferred <id>: run harness-ops ack <id> once, then do not reply]` (after the file pointer for a long message; the suffix is not journaled). In the CLI, `msg --defer` / `send --defer` skips `gaveWork` so no watcher starts.
 - **`harness-ops ack ID [NOTE...]`**: for a task ID only from the task's own pane (on its server), for a message ID only from the pane it went to. A task gets `acked_at` and `ack_note` and a journal `ack` entry; a message gets a journal `ack` entry with the message's `id`, looked up and appended under the journal's lock, so two acks cannot both pass. A second ack, an unknown ID, or a task that is not deferred: exit 2. Nothing is typed to the owner or the sender.
 - **`--wait-ack [S]`** (with `--defer` only; S defaults to 30) waits in the same command for the ack, polling the registry or the journal every second; exit 5 if none came. The ID is printed first, so a caller has it either way.
-- **`task done`** on a deferred task records and journals status and summary as for any task, with `notify` `none` and no pending entry, for ok, failed and blocked alike.
+- **`task done`** on a deferred task records and journals status and summary as for any task, with `notify` `none`, no pending notice, and no `FlushPending` loop, for ok, failed and blocked alike.
+- **Single notice gate (`silentLease` / `canNotify` / `enqueueNotice`).** All runtime notices route through `enqueueNotice` (`internal/harness/view.go`), which suppresses any non-`adopt` notice when a silent (deferred) lease lies on the path from the notice's lease up to the lease owned by `n.Owner` (so a deferred lead still receives its own normal child's notices, while the deferred lead's parent receives none). `task progress --notify` records locally without notifying, `effectiveStallAfter` returns `0`, `childWork` ignores silent children, and `task wait --any` (`unseen`, `Wait`, `waitDialog`) skips silent tasks. `noticeLive` enforces the same gate at delivery time.
 - **Close on ok.** Each round, before it reads the registry, the owner's watcher closes the pane of each of the owner's deferred tasks that is `ready` (ok), `owned` (not a `--reuse` pane) and not closed, never the owner's own pane, sets `closed` and journals `task.close`. The status stays `ready`: only `task accept` makes a task done. failed and blocked stay open for Sam.
 - **Dialogs.** A deferred worker's dialog is marked as any other, but no notice is queued (`apply`). The watcher denies it with the deny path (`Ops.Answer` with `Deny`, Esc, never approve), journaled as `deny`, and counts it in `denied`; at the second denial it interrupts the worker and marks the task `blocked` with summary `denied 2 dialogs`, `notify` `none`, journaled as `task.blocked`. Unattended permission belongs in the harness's own flags (`--command`), never in a screen-text allow-list.
 - **Watcher stop rule.** When the owner pane is gone, the watcher stays only while a deferred task of that owner runs or an ok one is not closed yet (`deferredLeft`, also part of `keepOn`), and stops otherwise; the log says `the owner pane is gone; staying for its deferred tasks` once.
 - Deferred tasks count against the owner's 6 running tasks like others. `task ls` marks them `[deferred]` and `[acked]`; `task show` prints a `deferred:` line with the ack time and note.
-- Not changed: an `exited` notice and a stall notice of a deferred task still go to the owner (the harness or the watcher speaks, not the receiver).
 
-Tests: `TestDeferredTaskBriefAsksForOneAck`, `TestAckOnceFromTheWorkersPaneOnly`, `TestAckOfADeferredMessage`, `TestWaitAckWaitsForTheAck`, `TestDeferredDoneTellsNobody`, `TestWatcherClosesAnOkDeferredTask`, `TestWatcherDeniesADeferredWorkersDialogs`, `TestWatcherOutlivesItsOwnerOnlyForDeferredTasks`, `TestSendDeferAndAck`, `TestTaskNewDeferAndLsMarks`.
+Tests: `TestDeferredTaskBriefAsksForOneAck`, `TestAckOnceFromTheWorkersPaneOnly`, `TestAckOfADeferredMessage`, `TestWaitAckWaitsForTheAck`, `TestDeferredDoneTellsNobody`, `TestWatcherClosesAnOkDeferredTask`, `TestWatcherDeniesADeferredWorkersDialogs`, `TestWatcherOutlivesItsOwnerOnlyForDeferredTasks`, `TestSendDeferAndAck`, `TestTaskNewDeferAndLsMarks`, `TestDeferredProgressRecordsWithoutNotifying`, `TestDeferredTaskNeverStalls`, `TestDeferredTaskExitedTellsNobody`, `TestDeferredTaskNeverEscalates`, `TestDeferredLeadReceivesOwnNormalChildsNoticesWhileParentStaysSilent`, `TestDeferredNoticeDroppedByFlushPending`, `TestTaskWaitAnyIgnoresDeferredTasks`, `TestTaskProgressDeferPrintsSilentNote`, `TestSendDeferDoesNotStartWatcher`, `TestDeferredTaskAndSpawnTransferStaySilent`.
+
+## Standalone transfer
+
+`harness-ops spawn --transfer` hands off work to a new standalone interactive session owned directly by the user (`internal/harness/ops.go`, `internal/harness/tasks.go`, `internal/harness/defer.go`).
+
+- **No parent lease or ownership.** `Tasks.Spawn` keeps the leaf check (`placeLease` refuses leaves with exit 6), badge/title formatting, and `SurvivingCommand` wrapper, but skips `OnCreated`, creating no `Lease` in `d.Leases` and no `CreatedPane` in `d.Created`. In the CLI, `spawn --transfer` calls neither `gaveWork` nor `WarnUncalibratedLead`.
+- **Consequences.** The pane does not appear in `ls --mine`, starts no watcher, gets no dialog forwarding, auto-deny, or auto-close, refuses `report` (exit 2: not supervised), and refuses `close` without `--force` (exit 6).
+- **Prompt marker and journal.** When `--prompt` or `--prompt-file` is passed, `Ops.Spawn` appends `TransferSuffix` (` [transfer: standalone session for the user; do not message the sender]`) to the typed line and records `status: "transfer"` on the `spawn` journal entry.
+
+Tests: `TestSpawnTransferCreatesNoLeaseAndTagsPrompt`, `TestSpawnTransferNoWatcherNotMineAndTagsPrompt`, `TestDeferredTaskAndSpawnTransferStaySilent`.
 
 ## Lead of lead
 

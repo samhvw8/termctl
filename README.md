@@ -25,7 +25,7 @@ harness-ops ack <id> [note...]               # the one reply to a deferred task 
 harness-ops slash [--force] [--wait] <target> </command>
 harness-ops clear [--force] <target>         # /clear alone, then wait for idle
 harness-ops wait-idle [--timeout S] <target>
-harness-ops spawn <harness> [--where auto|tab|split|window] --cwd D [--prompt T | --prompt-file F] [--label L] [--mark TEXT] [--command CMD]
+harness-ops spawn <harness> [--where auto|tab|split|window] --cwd D [--prompt T | --prompt-file F] [--label L] [--mark TEXT] [--command CMD] [--transfer]
 harness-ops close [--force] <target>         # only panes made by spawn/task new; never your own
 harness-ops interrupt [--key K] <target>     # stop the current turn (Esc on claude, omp and agy)
 harness-ops move|pull|swap|arrange ...       # as termctl; a moved pane keeps its label and task
@@ -94,7 +94,7 @@ A task is one harness session doing one job, tracked in `~/.local/state/termctl/
 - `task progress` stores the worker's latest line (shown in `task ls` and `task show`) without changing the status; `--notify` also tells the lead, the latest line only. The watcher tells the lead once when a running worker on a calibrated harness looks idle for 10 minutes without `task done` or progress (`task ls`: `running stalled`).
 - `task ls --tree` nests the tasks a worker started under its task (`parent`), across owners and projects; `resume .` lists them under the project's open tasks.
 - Guards (exit 6): 6 running tasks per owner (`--max`, `TERMCTL_MAX_TASKS`), total depth 4 (`TERMCTL_MAX_DEPTH`), a leaf's own `task new` (`--sub-depth` defaults to 0: give a lead `--sub-depth K`; a sub-task may only narrow it), 12 running tasks per tree (`--tree-max`), the same `msg` to the same pane within 10 minutes (`--again`), `task adopt` of a task whose owner is alive (`--force`).
-- `task new --defer` and `msg --defer` are fire and forget: the receiver runs `harness-ops ack <id>` once and never replies; a deferred task's result reaches nobody, its dialogs are denied (two, and it is interrupted and blocked), and its pane closes when it reports ok. `--wait-ack` waits for the ack in the same command (exit 5 without one).
+- `task new --defer` and `msg --defer` are fire and forget: the receiver runs `harness-ops ack <id>` once and never replies; a deferred task sends no notices to its owner (and `task wait --any` skips it), its dialogs are denied (two, and it is interrupted and blocked), and its pane closes when it reports ok. `--wait-ack` waits for the ack in the same command (exit 5 without one). `spawn --transfer` starts a standalone session for the user (no parent lease, no watcher, no notices to sender).
 - The watcher tells a lead once when a task below its own tasks waits 3 minutes on a dialog, or when one of its tasks ends while tasks under it still run (`task close --tree --force <id>`).
 - `--reuse` needs an idle pane running that harness. Closing such a task leaves the pane open, because it was not created for the task.
 

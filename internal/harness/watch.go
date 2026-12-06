@@ -505,11 +505,12 @@ func (t *Tasks) applyOn(d *Data, sigs []Signal, notify bool, now float64) bool {
 				l.Dialog = &DialogMark{Fingerprint: s.Dialog.Fingerprint, Question: s.Dialog.Question, Since: now}
 				changed = true
 			}
-			if notify && !l.Dialog.Notified && !j.Defer { // a deferred job's dialogs are denied, never told (denyDeferred)
-				l.Dialog.Notified = true
-				d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Tag: dialogTag(j, l),
-					Text: dialogNotice(j, s), Created: now, Kind: "dialog", Dialog: s.Dialog.Fingerprint})
-				changed = true
+			if notify && !l.Dialog.Notified {
+				if d.enqueueNotice(&Notice{Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Tag: dialogTag(j, l),
+					Text: dialogNotice(j, s), Created: now, Kind: "dialog", Dialog: s.Dialog.Fingerprint}) {
+					l.Dialog.Notified = true
+					changed = true
+				}
 			}
 		}
 	}
@@ -600,7 +601,7 @@ func trackLeaseIdle(d *Data, l *Lease, s Signal, now float64) bool {
 	if len(stalled) > 0 {
 		text += "; its sub-tasks look stalled too: " + strings.Join(stalled, ", ")
 	}
-	d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Tag: leaseTag(d, l), Kind: "stall", Created: now, Text: text})
+	d.enqueueNotice(&Notice{Lease: l.ID, Owner: l.Owner, OwnerRef: l.OwnerRef, Tag: leaseTag(d, l), Kind: "stall", Created: now, Text: text})
 	return true
 }
 
@@ -609,7 +610,7 @@ func trackLeaseIdle(d *Data, l *Lease, s Signal, now float64) bool {
 func childWork(d *Data, parentLease string) (working bool, stalled []string) {
 	for _, c := range d.Leases {
 		j := d.jobOf(c)
-		if c.Parent != parentLease || j == nil || j.Status != "running" || j.Closed {
+		if c.Parent != parentLease || j == nil || j.Status != "running" || j.Closed || d.silentLease(c) {
 			continue
 		}
 		if c.Stall != nil {
@@ -656,7 +657,7 @@ func (t *Tasks) applyPane(d *Data, s Signal, notify bool, now float64) bool {
 				sc := d.Scopes[l.Scope]
 				tag, text = scopeTag(sc, l), scopeDialogNotice(sc, l, s)
 			}
-			d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: l.Owner, OwnerRef: ref, Tag: tag,
+			d.enqueueNotice(&Notice{Lease: l.ID, Owner: l.Owner, OwnerRef: ref, Tag: tag,
 				Text: text, Created: now, Kind: "dialog", Dialog: s.Dialog.Fingerprint})
 			changed = true
 		}

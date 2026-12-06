@@ -197,8 +197,8 @@ func (t *Tasks) reparentLease(d *Data, cl *Lease, me *term.Pane, meRef map[strin
 		}
 	}
 	if ownerAlive && old != "" && old != me.ID {
-		d.Notices = append(d.Notices, &Notice{
-			ID: newNoticeID(d), Lease: cl.ID, Owner: old, OwnerRef: oldRef,
+		d.enqueueNotice(&Notice{
+			Lease: cl.ID, Owner: old, OwnerRef: oldRef,
 			Tag: leaseTag(d, cl), Kind: "adopt", Created: t.clock().Now(),
 			Text: adoptNoticeText(d, cl, me.Address()),
 		})
@@ -283,8 +283,8 @@ func (t *Tasks) adoptTask(me *term.Pane, x *Job, xl *Lease, b term.Backend, p *t
 					return term.Errf(term.CodeGuard, "%s holds scope %s owned by %s, which is still there; ask it, or use --force", cl.Pane, scName, al.Owner)
 				}
 				if scopeAlive && al.Owner != "" && al.Owner != old && al.Owner != me.ID {
-					d.Notices = append(d.Notices, &Notice{
-						ID: newNoticeID(d), Lease: al.ID, Owner: al.Owner, OwnerRef: al.OwnerRef,
+					d.enqueueNotice(&Notice{
+						Lease: al.ID, Owner: al.Owner, OwnerRef: al.OwnerRef,
 						Tag: leaseTag(d, al), Kind: "adopt", Created: t.clock().Now(),
 						Text: adoptNoticeText(d, al, me.Address()),
 					})
@@ -446,7 +446,7 @@ func (t *Tasks) adoptPane(me *term.Pane, b term.Backend, p *term.Pane, force boo
 		if err := t.Reg.Update(func(d *Data) error {
 			j := d.Jobs[id]
 			l := d.leaseOf(j)
-			d.Notices = append(d.Notices, &Notice{ID: newNoticeID(d), Lease: l.ID, Owner: oldOwner, OwnerRef: oldRef, Tag: dialogTag(j, l), Kind: "adopt", Created: t.clock().Now(),
+			d.enqueueNotice(&Notice{Lease: l.ID, Owner: oldOwner, OwnerRef: oldRef, Tag: dialogTag(j, l), Kind: "adopt", Created: t.clock().Now(),
 				Text: adoptText})
 			return nil
 		}); err != nil {

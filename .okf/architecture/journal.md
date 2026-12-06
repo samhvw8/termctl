@@ -36,7 +36,7 @@ Before the journal, harness-ops kept its history in three places, and none of th
 |---|---|---|
 | `msg` | `Ops.Msg` (msg, task send, delivered report, scope notice) | the full text, or first 200 chars and `file`; `scope` when sent to or delivered for an attached Scope; `status: queued` when target working; `key`/`id` when set |
 | `ack` | `Tasks.Ack` (`harness-ops ack`) | the receiver's note; `task` for a deferred task, `id` for a deferred message; `to` is the owner or the sender |
-| `spawn` | `Ops.Spawn` | the harness and the first prompt (or its file) |
+| `spawn` | `Ops.Spawn` | the harness and the first prompt (or its file); `status: transfer` with `spawn --transfer` |
 | `slash`, `interrupt` | `Ops.Slash` (also each `/clear`), `Ops.Interrupt` | the command, the keys |
 | `close` | `Tasks.ClosePane` | `status: forced` with `--force` |
 | `key` | `Tasks.Keys` (`harness-ops key`) | the keys pressed, canonical names, space-separated; `scope` when sent to an attached Scope |

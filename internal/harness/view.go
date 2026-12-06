@@ -266,6 +266,50 @@ func (d *Data) findNotice(id string) int {
 	return -1
 }
 
+// silentLease reports whether lease l is silent toward its owner (its owner gets no notices about it).
+func (d *Data) silentLease(l *Lease) bool {
+	if l == nil {
+		return false
+	}
+	j := d.jobOf(l)
+	return j != nil && j.Defer
+}
+
+// canNotify reports whether notice n may be queued and delivered to n.Owner.
+// Any silent lease on the path from n.Lease up to (and including) the lease owned by n.Owner suppresses
+// notices; only ownership-transfer ("adopt") notices bypass silence.
+func (d *Data) canNotify(n *Notice) bool {
+	if n == nil || n.Owner == "" {
+		return false
+	}
+	if n.Kind == "adopt" {
+		return true
+	}
+	seen := map[string]bool{}
+	for cur := d.Leases[n.Lease]; cur != nil && !seen[cur.ID]; cur = d.Leases[cur.Parent] {
+		seen[cur.ID] = true
+		if d.silentLease(cur) {
+			return false
+		}
+		if cur.Owner == n.Owner && sameServer(cur.OwnerRef, n.OwnerRef) {
+			break
+		}
+	}
+	return true
+}
+
+// enqueueNotice appends n to d.Notices when d.canNotify(n) allows it.
+func (d *Data) enqueueNotice(n *Notice) bool {
+	if !d.canNotify(n) {
+		return false
+	}
+	if n.ID == "" {
+		n.ID = newNoticeID(d)
+	}
+	d.Notices = append(d.Notices, n)
+	return true
+}
+
 // endLease ends an active lease: its supervision is over.
 func endLease(l *Lease, now float64) {
 	if l != nil && l.State == "active" {
