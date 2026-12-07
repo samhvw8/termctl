@@ -18,6 +18,7 @@ func registryFile(t *testing.T, r *rig) os.FileInfo {
 
 // A watch round whose signals change no mark, idle time or notice writes nothing; one that changes a mark writes.
 func TestApplySkipsRegistryWriteOnNoOpRound(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	before := registryFile(t, r)
@@ -50,6 +51,7 @@ func TestApplySkipsRegistryWriteOnNoOpRound(t *testing.T) {
 
 // A wake ends the wait between two rounds at once; without one the watcher sleeps the whole interval.
 func TestWakeCutsTheWaitBetweenRoundsShort(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	wake := make(chan struct{}, 1)
 	w := &watchState{t: &Tasks{Reg: r.reg, Clock: RealClock{}}, say: func(string) {}, wake: wake}
@@ -79,6 +81,7 @@ func TestWakeCutsTheWaitBetweenRoundsShort(t *testing.T) {
 
 // A journal entry names its scope, and a filter by scope keeps only its entries.
 func TestJournalFilterByScope(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ops := r.tasks.ops(r.b, r.owner)
 	ops.Scope = "s123456"

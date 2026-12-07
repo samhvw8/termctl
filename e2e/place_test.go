@@ -30,9 +30,9 @@ func spawned(t *testing.T, out string) string {
 	return strings.Fields(parts[1])[0]
 }
 
-func windowOf(t *testing.T, pane string) (id, index string) {
-	t.Helper()
-	f := strings.Fields(tmux(t, "display-message", "-p", "-t", pane, "#{window_id} #{window_index}"))
+func (r *rig) windowOf(pane string) (id, index string) {
+	r.t.Helper()
+	f := strings.Fields(r.tmux("display-message", "-p", "-t", pane, "#{window_id} #{window_index}"))
 	return f[0], f[1]
 }
 
@@ -44,8 +44,8 @@ func TestSpawnAutoPlacement(t *testing.T) {
 	app := gitInit(t, filepath.Join(r.tmp, "app"))
 	tool := gitInit(t, filepath.Join(r.tmp, "tool"))
 	// The caller sits right after "base", so a window at the end of the session would not be beside it.
-	caller := tmux(t, "new-window", "-d", "-a", "-t", "base:0", "-c", app, "-P", "-F", "#{pane_id}", "--", "sleep 300")
-	callerWin, callerIdx := windowOf(t, caller)
+	caller := r.tmux("new-window", "-d", "-a", "-t", "base:0", "-c", app, "-P", "-F", "#{pane_id}", "--", "sleep 300")
+	callerWin, callerIdx := r.windowOf(caller)
 
 	spawn := func(cwd, name string) string {
 		t.Helper()
@@ -62,11 +62,11 @@ func TestSpawnAutoPlacement(t *testing.T) {
 			cwd = tool // another repository joins the caller's window too
 		}
 		p := spawn(cwd, fmt.Sprintf("w%d", i))
-		if w, _ := windowOf(t, p); w != callerWin {
+		if w, _ := r.windowOf(p); w != callerWin {
 			t.Fatalf("spawn %d opened in window %s, want the caller's %s", i, w, callerWin)
 		}
 	}
-	sizes := strings.Fields(tmux(t, "list-panes", "-t", callerWin, "-F", "#{pane_width}x#{pane_height}"))
+	sizes := strings.Fields(r.tmux("list-panes", "-t", callerWin, "-F", "#{pane_width}x#{pane_height}"))
 	if len(sizes) != 12 {
 		t.Fatalf("caller's window has %d panes, want 12: %v", len(sizes), sizes)
 	}
@@ -85,7 +85,7 @@ func TestSpawnAutoPlacement(t *testing.T) {
 	}
 
 	full := spawn(tool, "w12")
-	w, idx := windowOf(t, full)
+	w, idx := r.windowOf(full)
 	if w == callerWin {
 		t.Fatal("a thirteenth pane split the caller's full window")
 	}

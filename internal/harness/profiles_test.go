@@ -39,6 +39,7 @@ func deref(s *string) any {
 }
 
 func TestEveryMainProcessHasAProfile(t *testing.T) {
+	t.Parallel()
 	for _, n := range term.MainProcesses {
 		if _, ok := Profiles[n]; !ok {
 			t.Error(n)
@@ -52,12 +53,14 @@ func TestEveryMainProcessHasAProfile(t *testing.T) {
 }
 
 func TestForProcessFallsBackToGeneric(t *testing.T) {
+	t.Parallel()
 	if ForProcess("zsh").Name != "generic" || ForProcess("claude").Name != "claude" {
 		t.Fatal()
 	}
 }
 
 func TestClaudeInput(t *testing.T) {
+	t.Parallel()
 	eq(t, draftOf(t, "claude", claudeIdle), "")
 	eq(t, draftOf(t, "claude", []string{"output", rule, "❯ half typed thought", rule, "  status"}), "half typed thought")
 	eq(t, draftOf(t, "claude", []string{rule, "❯ first line", "  second line", rule}), "first line\nsecond line")
@@ -71,6 +74,7 @@ func TestClaudeInput(t *testing.T) {
 // After an API error, the empty Claude Code box shows a hint to resend. Read from a live pane
 // (2026-12-03, task tb3eb06): harness-ops read it as a draft and refused every message with exit 4.
 func TestClaudeInputAfterAnAPIError(t *testing.T) {
+	t.Parallel()
 	screen := []string{
 		"⬤  Claude",
 		"╭───────────────────────────────────────────────────────────────────╮",
@@ -105,6 +109,7 @@ var claudeNamedIdle = []string{
 }
 
 func TestClaudeInputInANamedSession(t *testing.T) {
+	t.Parallel()
 	eq(t, draftOf(t, "claude", claudeNamedIdle), "")
 	typed := append([]string{}, claudeNamedIdle...)
 	typed[3] = "❯ half typed"
@@ -115,6 +120,7 @@ func TestClaudeInputInANamedSession(t *testing.T) {
 }
 
 func TestClaudeBusyFromRealTurns(t *testing.T) {
+	t.Parallel()
 	p := Profiles["claude"]
 	for _, line := range []string{"✽ Gesticulating… (6s · ↓ 243 tokens · thought for 3s)",
 		"· Forming… (running Stop hook · 12s · ↓ 329 tokens)", "· Pouncing… (6s · ↓ 82 tokens · thinking)", "✶ Thinking… (12s · esc to interrupt)"} {
@@ -128,6 +134,7 @@ func TestClaudeBusyFromRealTurns(t *testing.T) {
 }
 
 func TestClaudeStabilityIgnoresStatusLines(t *testing.T) {
+	t.Parallel()
 	p := Profiles["claude"]
 	b := append(append([]string{}, claudeIdle[:len(claudeIdle)-2]...), "  ◆ changed clock", "  ◷ changed")
 	if !reflect.DeepEqual(p.StableView(claudeIdle), p.StableView(b)) {
@@ -136,6 +143,7 @@ func TestClaudeStabilityIgnoresStatusLines(t *testing.T) {
 }
 
 func TestOmp(t *testing.T) {
+	t.Parallel()
 	p := Profiles["omp"]
 	eq(t, p.ReadInput(ompIdle), "")
 	draft := append(append([]string{}, ompIdle[:3]...), "╰─ a draft here")
@@ -149,6 +157,7 @@ func TestOmp(t *testing.T) {
 }
 
 func TestGenericPrompt(t *testing.T) {
+	t.Parallel()
 	p := Profiles["generic"]
 	eq(t, p.ReadInput([]string{"out", "> "}), "")
 	eq(t, p.ReadInput([]string{"out", "> typed"}), "typed")
@@ -158,6 +167,7 @@ func TestGenericPrompt(t *testing.T) {
 }
 
 func TestOpencode(t *testing.T) {
+	t.Parallel()
 	p := Profiles["opencode"]
 	empty := []string{"┃", `┃  Ask anything… "What is the tech stack of this project?"`, "┃", "┃  Build · GPT · medium", "╹▀▀▀▀▀▀▀▀", "…/app  shift+tab agents"}
 	eq(t, p.ReadInput(empty), "")
@@ -168,6 +178,7 @@ func TestOpencode(t *testing.T) {
 }
 
 func TestCalibrationMarks(t *testing.T) {
+	t.Parallel()
 	if !Profiles["claude"].Calibrated || !Profiles["omp"].Calibrated || Profiles["generic"].Calibrated {
 		t.Fatal()
 	}
@@ -200,6 +211,7 @@ func agyBox(body ...string) []string {
 }
 
 func TestAgyInput(t *testing.T) {
+	t.Parallel()
 	idle := "? for shortcuts                                                                 auto · Gemini 4 Carbon · low"
 	eq(t, draftOf(t, "agy", agyScreen(agyBox(">"), idle, false)), "")
 	eq(t, draftOf(t, "agy", agyScreen(agyBox(">"), idle, true)), "")
@@ -221,6 +233,7 @@ func TestAgyInput(t *testing.T) {
 }
 
 func TestAgyBusy(t *testing.T) {
+	t.Parallel()
 	p := Profiles["agy"]
 	running := agyScreen(agyBox(">"), "esc to cancel                                  auto · Gemini 4 Carbon · low", false)
 	running = append(running[:len(running)-4], append([]string{"⢿  Running command..."}, running[len(running)-4:]...)...)
@@ -309,6 +322,7 @@ func optionTexts(d *Dialog) []string {
 }
 
 func TestAgyRunCommandDialog(t *testing.T) {
+	t.Parallel()
 	p := Profiles["agy"]
 	d := p.ReadDialog(agyRunCommandDialog)
 	if d == nil {
@@ -347,6 +361,7 @@ func TestAgyRunCommandDialog(t *testing.T) {
 }
 
 func TestAgyFileAccessDialog(t *testing.T) {
+	t.Parallel()
 	dialog := append(agyScreen(nil, "", false)[:10], agyRule, "Read: /Users/x/SKILL.md", "Allow access to this file?",
 		"> 1. Yes, allow access", "  2. No, deny access", "  ↑/↓ Navigate", "esc to cancel      auto · Gemini 4 Carbon · low")
 	d := Profiles["agy"].ReadDialog(dialog)
@@ -359,6 +374,7 @@ func TestAgyFileAccessDialog(t *testing.T) {
 // never dropped silently (round-3 review N2): it is an unrecognized dialog, where every choice but a clear
 // No or cancel needs --persist, so no picker choice is ever a one-shot answer, and deny still works.
 func TestAgyPickerIsAnUnrecognizedDialog(t *testing.T) {
+	t.Parallel()
 	picker := []string{"Which model do you want to use?", "> 1. Gemini 3 Pro", "  2. Gemini 3 Flash", "", "↑/↓ Navigate · Enter Select · Esc Cancel"}
 	d := Profiles["agy"].ReadDialog(picker)
 	if d == nil || !d.Unrecognized || d.DenyOption() != 0 ||
@@ -374,6 +390,7 @@ func TestAgyPickerIsAnUnrecognizedDialog(t *testing.T) {
 }
 
 func TestClaudeBashDialog(t *testing.T) {
+	t.Parallel()
 	p := Profiles["claude"]
 	d := p.ReadDialog(claudeBashDialog)
 	if d == nil {
@@ -411,6 +428,7 @@ var claudeReportDialog = []string{
 }
 
 func TestClaudeReportDialog(t *testing.T) {
+	t.Parallel()
 	d := Profiles["claude"].ReadDialog(claudeReportDialog)
 	want := []string{"1 Yes", "2 Yes, and don’t ask again for: harness-ops task * [persist]",
 		"3 Yes, and switch to auto mode · auto mode handles these prompts for you [persist]", "4 No"}
@@ -423,6 +441,7 @@ func TestClaudeReportDialog(t *testing.T) {
 }
 
 func TestNoDialogOnOrdinaryScreens(t *testing.T) {
+	t.Parallel()
 	list := []string{"Steps:", "1. build it", "2. test it", "", rule, "❯", rule, "  esc to cancel"}
 	for name, s := range map[string][]string{"claude idle": claudeIdle, "claude named": claudeNamedIdle, "numbered list": list,
 		"agy idle": agyScreen(agyBox(">"), "? for shortcuts", true)} {
@@ -465,6 +484,7 @@ func persistMarks(d *Dialog) []bool {
 // The second capture is the same request asked again after the first was denied: the first dialog's top
 // stayed in the scrollback above it, so a plain read sees two rules and the dialog's is the lowest.
 func TestClaudeTallRequestOnTmux(t *testing.T) {
+	t.Parallel()
 	p := Profiles["claude"]
 	screen := p.ReadDialog(capture(t, "claude-tall-request-screen.txt"))
 	if screen == nil || !screen.Truncated || screen.Ambiguous || screen.Fingerprint != "286e6f8c" ||
@@ -528,6 +548,7 @@ func (s *historyStub) HistoryIsSafe(*term.Pane) bool { return s.safe }
 // read on a safe history, and keeps the truncated screen read when the history is not safe, does not reach
 // the rule (a scrollback limit shorter than the request) or ends with another dialog.
 func TestClaudeTallRequestFromITerm2RexAndHcHistory(t *testing.T) {
+	t.Parallel()
 	p := Profiles["claude"]
 	for _, c := range []struct {
 		backend, title, first, last string
@@ -597,6 +618,7 @@ func TestClaudeTallRequestFromITerm2RexAndHcHistory(t *testing.T) {
 // not read, so neither the body nor the fingerprint covers it: the dialog is marked Hidden, and task answer
 // refuses it. A short request is not Hidden.
 func TestAgyTallRequestFitsThePane(t *testing.T) {
+	t.Parallel()
 	if Profiles["agy"].ReadScrollbackDialog != nil {
 		t.Fatal("agy keeps no scrollback to read")
 	}
@@ -621,6 +643,7 @@ func TestAgyTallRequestFitsThePane(t *testing.T) {
 // task answer never lands on it: the re-read before each key finds no dialog. ctrl+g on the input line
 // opens $EDITOR (nvim) in the pane: neither a dialog nor an input line either.
 func TestAgyExpandedRequestIsNoDialog(t *testing.T) {
+	t.Parallel()
 	p := Profiles["agy"]
 	for _, file := range []string{"agy-tall-request-expanded.txt", "agy-tall-request-expanded-20-rows.txt", "agy-long-line-expanded.txt", "agy-ctrl-g-on-input-line.txt"} {
 		lines := capture(t, file)

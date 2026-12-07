@@ -7,6 +7,7 @@ import (
 
 // A busy worker may move: its program keeps running. Its task and pane record stay, by pane ID.
 func TestMoveTaskPaneKeepsTaskAndRecord(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	p := r.pane(x)
@@ -26,6 +27,7 @@ func TestMoveTaskPaneKeepsTaskAndRecord(t *testing.T) {
 
 // The caller's own pane is refused even when the backend does not mark it (the sender is known by ID).
 func TestMoveRefusesTheSendersPane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.owner.IsSelf, r.owner.Tab, r.other.Tab = false, "O", "X"
 	for _, err := range []error{

@@ -28,6 +28,7 @@ func (s *submitFake) SubmitText(p *term.Pane, text, from string) error {
 }
 
 func TestSubmitUsesSubmitterAndNeverSendText(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	s := &submitFake{Fake: r.b}
 	r.ops.Backend = s
@@ -52,6 +53,7 @@ func TestSubmitUsesSubmitterAndNeverSendText(t *testing.T) {
 }
 
 func TestSubmitterStillChecksTheInputLineAfterwards(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	s := &submitFake{Fake: r.b, stickFor: 1}
 	r.ops.Backend = s
@@ -64,6 +66,7 @@ func TestSubmitterStillChecksTheInputLineAfterwards(t *testing.T) {
 }
 
 func TestSubmitterRefusesLineBreaks(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	s := &submitFake{Fake: r.b}
 	r.ops.Backend = s
@@ -75,6 +78,7 @@ func TestSubmitterRefusesLineBreaks(t *testing.T) {
 
 // blocked is hc's word: a person must answer, even though a prompt can still be on screen.
 func TestWaitIdleTreatsBlockedAsNotReady(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.Natives[r.t.ID] = "blocked"
 	wantCode(t, r.ops.WaitIdle(r.t, 2, Profiles["generic"]), term.CodeTimeout)
@@ -89,6 +93,7 @@ func TestWaitIdleTreatsBlockedAsNotReady(t *testing.T) {
 }
 
 func TestStatusShowsNativeWord(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	for _, word := range []string{"blocked", "done", "error", "working", "idle"} {
 		if got := r.ops.Status(r.t, word); got != word {
@@ -98,6 +103,7 @@ func TestStatusShowsNativeWord(t *testing.T) {
 }
 
 func TestScreenLinesCapsAtPaneHeight(t *testing.T) {
+	t.Parallel()
 	if got := screenLines(&term.Pane{Rows: 50}); got != 50 {
 		t.Fatal(got)
 	}
@@ -119,6 +125,7 @@ func spawnText(b *termtest.Fake) string {
 }
 
 func TestSpawnResetsAgentEnvOnlyOnHc(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.BackendName = "hc"
 	if _, err := r.ops.Spawn("generic", "tab", "/w", SpawnOpts{Command: "fake", Timeout: 60}); err != nil {
@@ -137,6 +144,7 @@ func TestSpawnResetsAgentEnvOnlyOnHc(t *testing.T) {
 }
 
 func TestBusyCountsBlocked(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	tasks := &Tasks{Backend: r.b, Clock: r.clock}
 	r.b.Natives[r.t.ID] = "blocked"
@@ -150,6 +158,7 @@ func TestBusyCountsBlocked(t *testing.T) {
 }
 
 func TestSameServer(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		stored, current map[string]string
 		want            bool
@@ -172,6 +181,7 @@ func TestSameServer(t *testing.T) {
 // A starting Claude Code took the typed prompt late and lost its Enter, while the input line still
 // looked empty right after (2026-11-19, task t93a651). One empty look is not proof the line went.
 func TestSubmitLooksAgainWhenTheTextShowsLate(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.LateInput = 1
 	if err := r.ops.SubmitFirst(r.t, "hello", nil); err != nil {
@@ -186,6 +196,7 @@ func TestSubmitLooksAgainWhenTheTextShowsLate(t *testing.T) {
 }
 
 func TestSpawnSubmitsWhenTheFirstEnterIsLost(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.LateInput = 1
 	p, err := r.ops.Spawn("generic", "tab", "/tmp/x", SpawnOpts{Prompt: "do the thing", Command: "c", Timeout: 60})
@@ -200,6 +211,7 @@ func TestSpawnSubmitsWhenTheFirstEnterIsLost(t *testing.T) {
 // Text that never leaves the input line is an error, never success. It is not exit 4 (a draft refused,
 // nothing sent): the text was typed, and a busy harness can still deliver it (2026-11-19, three copies).
 func TestSubmitFailsWhenTheTextStays(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.DropEnters = 10
 	err := r.ops.Submit(r.t, "hello", nil)
@@ -211,6 +223,7 @@ func TestSubmitFailsWhenTheTextStays(t *testing.T) {
 
 // A send to a busy pane whose text stays on the input line is no draft refusal.
 func TestMsgToABusyPaneWhoseTextStaysIsNotARefusal(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.Natives[r.t.ID] = "working"
 	r.b.DropEnters = 10
@@ -223,6 +236,7 @@ func TestMsgToABusyPaneWhoseTextStaysIsNotARefusal(t *testing.T) {
 
 // A harness that went busy has taken the line: SubmitFirst needs no second look then.
 func TestSubmitFirstTrustsABusyHarnessAtOnce(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	busy := *Profiles["generic"]
 	busy.BusyPatterns = []*regexp.Regexp{regexp.MustCompile("(?m)^> $")} // the empty line itself reads as busy
@@ -244,6 +258,7 @@ func TestSubmitFirstTrustsABusyHarnessAtOnce(t *testing.T) {
 
 // A starting harness whose input line cannot be read at the first look gets a second look.
 func TestSubmitFirstLooksAgainWhenTheLineIsUnreadable(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	prof := *Profiles["generic"]
 	looks := 0
@@ -265,6 +280,7 @@ func TestSubmitFirstLooksAgainWhenTheLineIsUnreadable(t *testing.T) {
 
 // The same lost Enter, read through Claude Code's own input box (claudeInput).
 func TestSpawnClaudeSubmitsWhenTheFirstEnterIsLost(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.LateInput = 1
 	p, err := r.ops.Spawn("claude", "tab", "/tmp/x", SpawnOpts{Prompt: "do the thing", Timeout: 60})
@@ -292,6 +308,7 @@ func (c *clockFake) SendText(p *term.Pane, text string) error {
 
 // Late startup banners redraw the screen: the first prompt waits for 3 s of stable screen, not 1.5 s.
 func TestStartupWaitsForAStableScreenOf3s(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	c := &clockFake{Fake: r.b, clock: r.clock}
 	r.ops.Backend = c
@@ -307,6 +324,7 @@ func TestStartupWaitsForAStableScreenOf3s(t *testing.T) {
 // line, and its screen still showed the empty input line from before, which read as sent (2026-11-27, a
 // notice unsent for 37 minutes on the superagent's input line). Enter waits for the text to show.
 func TestSubmitWaitsForTheTextBeforeEnter(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.t.Process = "claude"
 	r.b.LateInput, r.b.PasteEnter = 3, true
@@ -324,6 +342,7 @@ func TestSubmitWaitsForTheTextBeforeEnter(t *testing.T) {
 // An Enter that became a new line is taken back with backspace before the next Enter: another Enter on
 // that line could add a second new line.
 func TestSubmitRemovesANewLineBeforeTheNextEnter(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.t.Process = "claude"
 	r.b.NewlineEnters = 1

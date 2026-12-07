@@ -59,6 +59,7 @@ func streamRig(t *testing.T) (*rig, *Task, *streamProbe) {
 // A blocked status the stream pushes gets the worker's screen read and the DIALOG notice at once, not
 // at the next round; and with the stream up, the costly status read runs only to seed the stream.
 func TestPushedBlockedStatusReadsTheScreenAtOnce(t *testing.T) {
+	t.Parallel()
 	r, _, s := streamRig(t)
 	ts := streamTasks(r, s)
 	start := r.clock.T
@@ -79,6 +80,7 @@ func TestPushedBlockedStatusReadsTheScreenAtOnce(t *testing.T) {
 
 // With the real clock, a pushed blocked status ends the wait between rounds at once.
 func TestPushedBlockedStatusWakesTheWatcher(t *testing.T) {
+	// Not parallel: asserts wall-clock <1s under RealClock; parallel -race load can add scheduling delay.
 	r, _, s := streamRig(t)
 	ts := streamTasks(r, s)
 	ts.Clock = RealClock{}
@@ -100,6 +102,7 @@ func TestPushedBlockedStatusWakesTheWatcher(t *testing.T) {
 // A stream that ends is logged once; the watcher polls (one read per round) until it opens the stream
 // again, 5 s later, and seeds it. A stream that ends again before it stayed up for 30 s waits 30 s.
 func TestStatusStreamEndFallsBackToPollingAndReopens(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.pane(x).Process = "claude"
@@ -148,6 +151,7 @@ func TestStatusStreamEndFallsBackToPollingAndReopens(t *testing.T) {
 
 // A stream that cannot open leaves the watcher polling, as before, and is tried again later.
 func TestStatusStreamThatCannotOpenPolls(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.pane(x).Process = "claude"

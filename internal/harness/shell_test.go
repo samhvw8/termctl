@@ -10,6 +10,7 @@ import (
 // Nothing is typed into a pane back at its shell: a message is refused, with --force too, and a notice waits
 // for the lead's harness.
 func TestNothingIsTypedIntoAShell(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "job"})
 	r.owner.Process = "zsh"

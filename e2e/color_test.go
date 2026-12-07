@@ -38,11 +38,11 @@ func hasRedPixel(img image.Image) bool {
 
 func TestReadImageColorOnTmux(t *testing.T) {
 	r := newRig(t)
-	colored := tmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "colorpane", "--",
+	colored := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "colorpane", "--",
 		"sh", "-c", `printf '\033[31mRED_TEXT\033[0m plain\n'; sleep 60`)
-	tmux(t, "set-option", "-p", "-t", colored, "@termctl_label", "colorpane")
+	r.tmux("set-option", "-p", "-t", colored, "@termctl_label", "colorpane")
 	waitFor(t, "RED_TEXT on tmux", func() bool {
-		return strings.Contains(tmux(t, "capture-pane", "-p", "-t", colored), "RED_TEXT")
+		return strings.Contains(r.tmux("capture-pane", "-p", "-t", colored), "RED_TEXT")
 	})
 
 	code, out, stderr := r.ops(r.sender, "read", "colorpane", "--image")

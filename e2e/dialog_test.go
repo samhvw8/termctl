@@ -31,7 +31,7 @@ func TestDialogWatchAndAnswer(t *testing.T) {
 		return strings.Contains(out, " agy ")
 	})
 
-	tmux(t, "send-keys", "-t", worker, "/dialog", "Enter")
+	r.tmux("send-keys", "-t", worker, "/dialog", "Enter")
 	var note string
 	waitFor(t, "dialog notice to the owner", func() bool {
 		for _, l := range readLog(leadLog) {
@@ -74,9 +74,9 @@ func TestDialogWatchAndAnswer(t *testing.T) {
 
 	// task wait returns a dialog too; deny presses Esc, never Enter. A draft on the lead holds the watcher's
 	// notice: a dialog whose notice reached the lead is not returned by task wait again.
-	tmux(t, "send-keys", "-t", lead, "-l", "draft")
-	waitFor(t, "draft on the lead", func() bool { return strings.Contains(tmux(t, "capture-pane", "-p", "-t", lead), "╰─ draft") })
-	tmux(t, "send-keys", "-t", worker, "/dialog", "Enter")
+	r.tmux("send-keys", "-t", lead, "-l", "draft")
+	waitFor(t, "draft on the lead", func() bool { return strings.Contains(r.tmux("capture-pane", "-p", "-t", lead), "╰─ draft") })
+	r.tmux("send-keys", "-t", worker, "/dialog", "Enter")
 	code, out, stderr = r.ops(lead, "task", "wait", id, "--timeout", "20")
 	if code != 0 || !strings.Contains(out, "DIALOG task "+id) || !strings.Contains(out, "[persist]") {
 		t.Fatal(code, out, stderr)
@@ -130,7 +130,7 @@ func TestDialogOnASpawnedPane(t *testing.T) {
 		})
 		return notes[n-1]
 	}
-	tmux(t, "send-keys", "-t", worker, "/dialog", "Enter")
+	r.tmux("send-keys", "-t", worker, "/dialog", "Enter")
 	note := notice(1)
 	t.Log(note)
 	m := dialogFP.FindStringSubmatch(note)
@@ -149,7 +149,7 @@ func TestDialogOnASpawnedPane(t *testing.T) {
 		t.Fatal(code, out, stderr)
 	}
 	waitFor(t, "answer logged", func() bool { return strings.Contains(strings.Join(readLog(workerLog), "\n"), "<<ANSWER 3>>") })
-	tmux(t, "send-keys", "-t", worker, "/dialog", "Enter")
+	r.tmux("send-keys", "-t", worker, "/dialog", "Enter")
 	fp = dialogFP.FindStringSubmatch(notice(2))[1]
 	if code, out, stderr := r.ops(lead, "deny", pane, "--expect", fp); code != 0 || !strings.Contains(out, "pressed Esc") {
 		t.Fatal(code, out, stderr)
@@ -172,7 +172,7 @@ func TestDialogOnASpawnedPane(t *testing.T) {
 		t.Fatal(stderr)
 	}
 	waitFor(t, "a watcher again", func() bool { return strings.Count(watchLog(), "watching the tasks of") == 2 })
-	tmux(t, "send-keys", "-t", worker, "/dialog", "Enter")
+	r.tmux("send-keys", "-t", worker, "/dialog", "Enter")
 	notice(3)
 	if code, out, _ := r.ops(lead, "ls", "--mine"); code != 0 || !strings.Contains(out, "dialog "+dialogFP.FindStringSubmatch(notice(3))[1]) {
 		t.Fatal("ls --mine does not show the open dialog: ", out)

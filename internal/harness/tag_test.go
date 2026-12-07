@@ -3,6 +3,7 @@ package harness
 import "testing"
 
 func TestSenderTagIsTheShortPaneIDAndTheTool(t *testing.T) {
+	t.Parallel()
 	for addr, want := range map[string]string{
 		"6F2A91C0-1111-2222-3333-444455556666":     "6F2A91C0 via harness-ops",
 		"tmux:%12":                                 "tmux:%12 via harness-ops",

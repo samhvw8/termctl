@@ -33,6 +33,7 @@ func pressedKeys(r *rig, pane string) []string {
 }
 
 func TestKeysPressesEveryKeyAndJournalsThem(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead, p := spawnedPane(t, r, "claude")
 	before := len(pressedKeys(r, p.ID))
@@ -52,6 +53,7 @@ func TestKeysPressesEveryKeyAndJournalsThem(t *testing.T) {
 }
 
 func TestKeysOnATaskWorker(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	if _, err := r.tasks.Keys(x.ID, []string{"escape"}, false); err != nil {
@@ -67,6 +69,7 @@ func TestKeysOnATaskWorker(t *testing.T) {
 }
 
 func TestKeysRefusals(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead, p := spawnedPane(t, r, "omp") // omp is calibrated: its input line is read
 	before := len(pressedKeys(r, p.ID))
@@ -102,6 +105,7 @@ func TestKeysRefusals(t *testing.T) {
 }
 
 func TestKeysRefusedOnAPermissionDialog(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead, p := spawnedPane(t, r, "claude")
 	dlg := &termtest.Dialog{Body: "touch x", Options: []string{"Yes", "No"}, Selected: 1}
@@ -129,6 +133,7 @@ func (refusing) CheckKey(key string) error {
 }
 
 func TestKeysCheckedAgainstTheBackendBeforeTheFirstIsSent(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead, p := spawnedPane(t, r, "claude")
 	lead.Backend = refusing{r.b}

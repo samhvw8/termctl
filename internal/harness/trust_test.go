@@ -11,6 +11,7 @@ import (
 )
 
 func TestTrustRootsParseAndRefuseBroadPatterns(t *testing.T) {
+	t.Parallel()
 	roots, err := ParseTrustRoots("f", "# worktrees only\n\n~/workspace/work/*/.claude/worktrees\n/srv/repos/a\n", "/home/u")
 	if err != nil {
 		t.Fatal(err)
@@ -26,6 +27,7 @@ func TestTrustRootsParseAndRefuseBroadPatterns(t *testing.T) {
 }
 
 func TestTrustRootsAllowOnlyFoldersUnderARoot(t *testing.T) {
+	t.Parallel()
 	roots, _ := ParseTrustRoots("f", "~/w/*/.claude/worktrees", "/home/u")
 	for dir, want := range map[string]bool{
 		"/home/u/w/app/.claude/worktrees":             true,
@@ -50,6 +52,7 @@ func TestTrustRootsAllowOnlyFoldersUnderARoot(t *testing.T) {
 
 // A folder reached through a symlink counts where it really is (macOS: /tmp is /private/tmp).
 func TestTrustRootsResolveSymlinks(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	real := filepath.Join(base, "real", "wt")
 	if err := os.MkdirAll(real, 0o755); err != nil {
@@ -70,6 +73,7 @@ func TestTrustRootsResolveSymlinks(t *testing.T) {
 }
 
 func TestReadClaudeTrust(t *testing.T) {
+	t.Parallel()
 	real := []string{ // Claude Code on tmux, 2026-11-18 (TestStartupPromptReadsTheRealTrustScreen)
 		" Quick safety check: Is this a project you created or one you trust? (Like your",
 		" own code, a well-known open source project, or work from your team). If not,",
@@ -126,6 +130,7 @@ func keysOn(r *rig, pane string) []string {
 // --accept-trust under a root: task new moves to "Yes, I trust this folder", checks it on screen, presses
 // Enter, waits for the harness, and gives it the task. The journal records the folder and the root.
 func TestAcceptTrustUnderARootStartsTheTask(t *testing.T) {
+	t.Parallel()
 	r, roots := trustRig(t, "/w")
 	var pane *term.Pane
 	r.tasks.spawnHook = func(p *term.Pane) {
@@ -157,6 +162,7 @@ func TestAcceptTrustUnderARootStartsTheTask(t *testing.T) {
 
 // Outside every root, or with no reader for the harness, the prompt stays for the user and no key is pressed.
 func TestAcceptTrustRefusesOutsideTheRoots(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		roots, harness, folder string
 		code                   int
@@ -189,6 +195,7 @@ func TestAcceptTrustRefusesOutsideTheRoots(t *testing.T) {
 
 // Without --accept-trust nothing changes: the prompt fails the start fast and stays for the user.
 func TestNoTrustRootsLeaveThePromptToTheUser(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	var pane *term.Pane
 	r.tasks.spawnHook = func(p *term.Pane) { pane = p; r.b.State[p.ID].Trust = &termtest.Trust{} }
@@ -230,6 +237,7 @@ func TestTrustRootsRefuseARelativeFolder(t *testing.T) {
 }
 
 func TestTrustHintNamesTheNextStep(t *testing.T) {
+	t.Parallel()
 	roots, err := ParseTrustRoots("/u/.config/termctl/trust-roots", "~/workspace\n", "/u")
 	if err != nil {
 		t.Fatal(err)

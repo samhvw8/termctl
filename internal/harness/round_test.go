@@ -36,6 +36,7 @@ func journalEvents(t *testing.T, r *rig, f Filter) []string {
 // A deferred task's brief tells the worker to ack once, do the job, finish with task done, and not message
 // the owner; the task records Defer.
 func TestDeferredTaskBriefAsksForOneAck(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := deferredTask(t, r)
 	line := r.b.Texts(x.Pane)[0]
@@ -52,6 +53,7 @@ func TestDeferredTaskBriefAsksForOneAck(t *testing.T) {
 
 // Only the task's own pane acks it, once; nothing is typed to the owner; the ack is journaled.
 func TestAckOnceFromTheWorkersPaneOnly(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := deferredTask(t, r)
 	_, err := r.tasks.Ack(x.ID, "on it") // the owner
@@ -79,6 +81,7 @@ func TestAckOnceFromTheWorkersPaneOnly(t *testing.T) {
 
 // A deferred message is acked once, only from the pane it went to; an unknown ID is refused.
 func TestAckOfADeferredMessage(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	id := NewMsgID()
 	ops := r.tasks.ops(r.b, r.owner)
@@ -110,6 +113,7 @@ func TestAckOfADeferredMessage(t *testing.T) {
 
 // --wait-ack: WaitAck returns once the ack is in, and exits 5 when none comes in time.
 func TestWaitAckWaitsForTheAck(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := deferredTask(t, r)
 	start := r.clock.T
@@ -133,6 +137,7 @@ func TestWaitAckWaitsForTheAck(t *testing.T) {
 
 // task done on a deferred task records and journals the result and tells nobody, for ok, failed and blocked.
 func TestDeferredDoneTellsNobody(t *testing.T) {
+	t.Parallel()
 	for reported, stored := range map[string]string{"ok": "ready", "failed": "failed", "blocked": "blocked"} {
 		r := newRig(t)
 		x := deferredTask(t, r)
@@ -152,6 +157,7 @@ func TestDeferredDoneTellsNobody(t *testing.T) {
 // The watcher closes the pane of a deferred task that reported ok, on its next round; a failed one, and an
 // ok one on a --reuse pane, stay open.
 func TestWatcherClosesAnOkDeferredTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ok := deferredTask(t, r)
 	failed := deferredTask(t, r)
@@ -190,6 +196,7 @@ func TestWatcherClosesAnOkDeferredTask(t *testing.T) {
 // The watcher denies (Esc) each dialog on a deferred worker and never tells the owner; after two denials it
 // interrupts the worker and marks the task blocked.
 func TestWatcherDeniesADeferredWorkersDialogs(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := deferredTask(t, r)
 	first := &termtest.Dialog{Body: "touch x", Options: []string{"Yes", "No"}, Selected: 1}
@@ -255,6 +262,7 @@ func dropPane(b *termtest.Fake, id string) {
 // After its owner pane is gone, the watcher stays only while a deferred task of that owner runs or an ok
 // one is unclosed: it closes that pane, then stops. Without a deferred task it stops at once.
 func TestWatcherOutlivesItsOwnerOnlyForDeferredTasks(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.mustNew(t, nil, NewOpts{}) // a task that is not deferred keeps nothing on
 	dropPane(r.b, r.owner.ID)
@@ -292,6 +300,7 @@ func TestWatcherOutlivesItsOwnerOnlyForDeferredTasks(t *testing.T) {
 // task progress --notify on a deferred task records progress and journals it, but never queues a notice
 // or types anything to the owner.
 func TestDeferredProgressRecordsWithoutNotifying(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := deferredTask(t, r)
 	r.clock.T += 30
@@ -313,6 +322,7 @@ func TestDeferredProgressRecordsWithoutNotifying(t *testing.T) {
 // A deferred task never gets a stall mark or stall notice, and a running deferred child task does not keep
 // a non-deferred parent from stalling.
 func TestDeferredTaskNeverStalls(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := deferredTask(t, r)
 	if err := r.tasks.Watch(WatchOpts{Rounds: 1}); err != nil {
@@ -352,6 +362,7 @@ func TestDeferredTaskNeverStalls(t *testing.T) {
 
 // Both Exited and Reconcile mark a deferred task exited with notify="none" and send no notice to the owner.
 func TestDeferredTaskExitedTellsNobody(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := deferredTask(t, r)
 	if _, err := r.tasks.Exited(x.ID, 1); err != nil {
@@ -380,6 +391,7 @@ func TestDeferredTaskExitedTellsNobody(t *testing.T) {
 
 // Neither a deferred lead nor a deferred grandchild ever triggers an escalation notice to the owner.
 func TestDeferredTaskNeverEscalates(t *testing.T) {
+	t.Parallel()
 	// 1. Deferred lead with a sub-task waiting on a dialog, and then exiting with the sub-task running.
 	r := newRig(t)
 	dlead := r.mustNew(t, nil, NewOpts{SubDepth: 1, Defer: true})
@@ -426,6 +438,7 @@ func TestDeferredTaskNeverEscalates(t *testing.T) {
 // A normal child under a deferred lead still notifies its own deferred lead, while the deferred lead's
 // parent receives zero notices.
 func TestDeferredLeadReceivesOwnNormalChildsNoticesWhileParentStaysSilent(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	dlead := r.mustNew(t, nil, NewOpts{Title: "dlead", SubDepth: 1, Defer: true})
 	r.pane(dlead).Process = "omp" // calibrated so dialog/progress notices can be typed to dlead
@@ -446,6 +459,7 @@ func TestDeferredLeadReceivesOwnNormalChildsNoticesWhileParentStaysSilent(t *tes
 // Defense-in-depth: FlushPending drops stale/stray result, progress, stall, dialog, and escalate notices
 // for deferred tasks (resetting Notify to "none") while keeping adopt notices.
 func TestDeferredNoticeDroppedByFlushPending(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := deferredTask(t, r)
 	if err := r.reg.Update(func(d *Data) error {
@@ -478,6 +492,7 @@ func TestDeferredNoticeDroppedByFlushPending(t *testing.T) {
 
 // task wait --any skips deferred tasks (running, finished, or at a dialog).
 func TestTaskWaitAnyIgnoresDeferredTasks(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	dx := deferredTask(t, r)
 	r.b.State[dx.Pane].Dialog = &termtest.Dialog{Body: "Run?", Options: []string{"Yes", "No"}, Selected: 1}
@@ -500,6 +515,7 @@ func TestTaskWaitAnyIgnoresDeferredTasks(t *testing.T) {
 // Spawn with Transfer: true creates a standalone pane with no lease or d.Created entry, tags the prompt
 // with TransferSuffix, logs status="transfer", refuses report, and still blocks leaf tasks.
 func TestSpawnTransferCreatesNoLeaseAndTagsPrompt(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, err := r.tasks.Spawn("generic", "tab", "/w", SpawnOpts{
 		Command: "fake", Timeout: 60, Prompt: "continue work", Transfer: true,
@@ -553,6 +569,7 @@ func TestSpawnTransferCreatesNoLeaseAndTagsPrompt(t *testing.T) {
 // The capability card in the footer: a leaf, or a lead with what it may give, its tree limit and how many run.
 // A child may only narrow --sub-depth and --tree-max; a leaf's own task new is refused.
 func TestSubDepthTreeMaxAndTheRoleCard(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{SubDepth: 2, TreeMax: 5})
 	if line := r.b.Texts(lead.Pane)[0]; !strings.Contains(line, "Role: lead (you may start tasks with --sub-depth up to 1; tree limit 5; 1 running).") {
@@ -586,6 +603,7 @@ func TestSubDepthTreeMaxAndTheRoleCard(t *testing.T) {
 
 // reserve refuses (exit 6) when the running tasks of the tree reach its limit, whoever starts them.
 func TestTreeMaxCountsTheRunningTasksOfTheTree(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{SubDepth: 2, TreeMax: 3})
 	mid := r.mustNew(t, r.as(r.pane(lead)), NewOpts{SubDepth: 1})
@@ -613,6 +631,7 @@ func escalations(r *rig) []string {
 
 // The owner's watcher tells it once when a task below its own tasks has waited on a dialog for 180 s.
 func TestEscalationOfADialogBelowYourTasks(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{SubDepth: 1})
 	sub := r.mustNew(t, r.as(r.pane(lead)), NewOpts{Title: "deploy"})
@@ -638,6 +657,7 @@ func TestEscalationOfADialogBelowYourTasks(t *testing.T) {
 
 // The owner is told once when one of its tasks exited while tasks under it still run, with the command.
 func TestEscalationOfAnEndedTaskWithRunningSubTasks(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{SubDepth: 1})
 	sub := r.mustNew(t, r.as(r.pane(lead)), NewOpts{})
@@ -656,6 +676,7 @@ func TestEscalationOfAnEndedTaskWithRunningSubTasks(t *testing.T) {
 // task close --tree closes a task and those under it that may be closed, deepest first; --force closes the
 // caller's own subtree whatever the status, and is refused outside it.
 func TestCloseTree(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{SubDepth: 2})
 	mid := r.mustNew(t, r.as(r.pane(lead)), NewOpts{SubDepth: 1})
@@ -687,6 +708,7 @@ func TestCloseTree(t *testing.T) {
 // A task whose owner pane is gone is adopted: owner, owner ref, pane record and journal follow; a task
 // whose owner is alive needs --force, and its old owner gets one notice.
 func TestAdoptATask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, r.as(r.other), NewOpts{Title: "port"})
 	_, err := r.tasks.Adopt(x.ID, false)
@@ -723,6 +745,7 @@ func TestAdoptATask(t *testing.T) {
 
 // An adopted task keeps its sub-tasks under it; its tree, depth and caps are recomputed under the adopter's task.
 func TestAdoptKeepsTheSubtreeAndRecomputesTheTree(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{SubDepth: 3})
 	x := r.mustNew(t, r.as(r.other), NewOpts{SubDepth: 3})
@@ -745,6 +768,7 @@ func TestAdoptKeepsTheSubtreeAndRecomputesTheTree(t *testing.T) {
 // A pane with no task: a running task record is made for it, owned by the caller, and the pane gets one
 // message (no /clear). Refused: your own pane (2), a pane holding a task of a live owner unless --force (6).
 func TestAdoptAPaneWithNoTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	res, err := r.tasks.Adopt(r.other.ID, false)
 	if err != nil || !res.New {
@@ -779,6 +803,7 @@ func TestAdoptAPaneWithNoTask(t *testing.T) {
 
 // The new task fields are omitted when empty, and a task's unknown fields survive a rewrite beside them.
 func TestRoundFieldsAreOmittedWhenEmptyAndUnknownFieldsSurvive(t *testing.T) {
+	t.Parallel()
 	data, err := json.Marshal(Task{ID: "t000001"})
 	if err != nil {
 		t.Fatal(err)
@@ -806,6 +831,7 @@ func TestRoundFieldsAreOmittedWhenEmptyAndUnknownFieldsSurvive(t *testing.T) {
 
 // FindKey reads the journal from its end in blocks: an entry far from the end, past many lines, is found.
 func TestFindKeyReadsAcrossBlocks(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	j := r.tasks.journal()
 	if err := j.Append(Entry{Event: "msg", Key: "k1", Text: "first"}); err != nil {
@@ -837,6 +863,7 @@ func (sendFails) SendText(*term.Pane, string) error { return term.BackendErr("th
 // A msg whose submit failed before typing keeps no key in its journal entry: the same message may go again.
 // One that was typed keeps it, and the same key is refused (exit 6) until Again.
 func TestAKeyIsKeptOnlyOnceTyped(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := MsgKey(r.owner.Address(), r.other.ID, "build it")
 	broken := r.tasks.ops(sendFails{r.b}, r.owner)
@@ -863,6 +890,7 @@ func TestAKeyIsKeptOnlyOnceTyped(t *testing.T) {
 // A pane someone started by hand and then adopted was not created by harness-ops: after its task ends,
 // close must still refuse it without --force (v0.10.0 left a record that made it look created).
 func TestAnAdoptedHandStartedPaneIsNeverClosableWithoutForce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	res, err := r.tasks.Adopt(r.other.ID, false)
 	if err != nil {
@@ -881,6 +909,7 @@ func TestAnAdoptedHandStartedPaneIsNeverClosableWithoutForce(t *testing.T) {
 // Adopting a task renames its pane (and any sub-task whose role narrowed) to its new role;
 // adopting a hand-started pane with no task names it WORKER · <id> · <title>.
 func TestAdoptRenamesPaneWhenRoleChanges(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{Title: "top", SubDepth: 2})
 	// Under r.other: x is LEAD OF LEADS (SubDepth 2), y under x is LEAD (SubDepth 1).
@@ -943,6 +972,7 @@ func TestAdoptRenamesPaneWhenRoleChanges(t *testing.T) {
 
 // Reopening a deferred task with task send is not a role change, so the pane is not renamed.
 func TestDeferredTaskSendDoesNotRenamePane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "cleanup", Defer: true, SubDepth: 1})
 	wantTitle := "DEFER · " + x.ID + " · cleanup"
@@ -973,6 +1003,7 @@ func TestDeferredTaskSendDoesNotRenamePane(t *testing.T) {
 // Closing a task (with or without --force) must never close a pane that another open task holds, or
 // where a newer task exists on that pane; it closes only the record and reports why the pane stayed open.
 func TestCloseLeavesPaneOpenWhenAnotherOrNewerTaskExists(t *testing.T) {
+	t.Parallel()
 	// 1. An exited owned task whose pane is held by a second open task: close --force keeps the pane and its PaneRecord.
 	r := newRig(t)
 	t1 := r.mustNew(t, nil, NewOpts{Title: "old"})
@@ -1032,6 +1063,7 @@ func TestCloseLeavesPaneOpenWhenAnotherOrNewerTaskExists(t *testing.T) {
 // (running, new owner, round+1, journaled) instead of making a second record. A pane with no task, or
 // whose latest task is done/closed, keeps creating a new record.
 func TestAdoptReopensExitedOrLostTaskOnLivePane(t *testing.T) {
+	t.Parallel()
 	// 1. Exited task from another owner: refused without --force while old owner lives; with --force it reopens.
 	r := newRig(t)
 	x := r.mustNew(t, r.as(r.other), NewOpts{Title: "lead"})
@@ -1113,6 +1145,7 @@ func TestAdoptReopensExitedOrLostTaskOnLivePane(t *testing.T) {
 // Reconcile marks an exited task Restarted when its harness process is running again in the same pane,
 // and clears the mark when a shell returns or another task takes the pane.
 func TestReconcileNotesWhenExitedHarnessIsBack(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Harness: "claude", Command: "claude"})
 	p := r.pane(x)

@@ -17,6 +17,7 @@ func leaseBadge(t *testing.T, r *rig, id string) string {
 // The owner names its task's job; the pane shows the badge where the role word was, and a leaf stays a
 // leaf: its title says nothing about leading.
 func TestOwnerBadgesItsTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "port"})
 	res, err := r.tasks.Badge(x.ID, "  QA\tcheck ", false)
@@ -39,6 +40,7 @@ func TestOwnerBadgesItsTask(t *testing.T) {
 
 // A role word on a supervised pane is refused: the registry adds the real one.
 func TestBadgeRefusesRoleWords(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	for _, bad := range []string{"LEAD", "qa lead", "Reviewer", "SUPERAGENT x", "worker", strings.Repeat("x", badgeMax+1), " · "} {
@@ -52,6 +54,7 @@ func TestBadgeRefusesRoleWords(t *testing.T) {
 
 // A lead's badge keeps its real role after it, and loses it when the lead loses its depth.
 func TestBadgeOnALeadShowsTheRole(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{Title: "c2", SubDepth: 1, Badge: "UAT"})
 	if want := "UAT LEAD · " + lead.ID + " · c2"; r.pane(lead).Title != want {
@@ -63,6 +66,7 @@ func TestBadgeOnALeadShowsTheRole(t *testing.T) {
 
 // Who may badge: the pane itself and the leads above it; never its lead, a sibling or a stranger.
 func TestWhoMayBadge(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{SubDepth: 2})
 	mid := r.mustNew(t, r.as(r.pane(lead)), NewOpts{SubDepth: 1})
@@ -86,6 +90,7 @@ func TestWhoMayBadge(t *testing.T) {
 
 // A spawned pane is badged by its label, as other commands address it.
 func TestBadgeASpawnedPaneByLabel(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, err := r.tasks.Spawn("claude", "auto", "/w", SpawnOpts{Label: "pair-x", Badge: "PAIR"})
 	if err != nil {
@@ -104,6 +109,7 @@ func TestBadgeASpawnedPaneByLabel(t *testing.T) {
 
 // A pane no lease holds may badge itself with any word: nobody caps it.
 func TestBadgeSelfOnAPaneNoLeaseHolds(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	res, err := r.tasks.Badge("self", "SUPERAGENT", false)
 	if err != nil {
@@ -116,6 +122,7 @@ func TestBadgeSelfOnAPaneNoLeaseHolds(t *testing.T) {
 
 // attach --badge names the scope's pane, and a rebind by name shows it again.
 func TestAttachBadgeSurvivesARebind(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if _, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend", Badge: "API"}); err != nil {
 		t.Fatal(err)

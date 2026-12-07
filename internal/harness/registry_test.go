@@ -18,6 +18,7 @@ import (
 )
 
 func TestReadOfMissingRegistryCreatesNothing(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "none")
 	d, err := NewRegistry(root).Read()
 	if err != nil || len(d.Leases) != 0 {
@@ -29,6 +30,7 @@ func TestReadOfMissingRegistryCreatesNothing(t *testing.T) {
 }
 
 func TestUpdatePersists(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	NewRegistry(root).Update(func(d *Data) error { d.Leases["a"] = &Lease{ID: "a"}; return nil })
 	d, _ := NewRegistry(root).Read()
@@ -38,6 +40,7 @@ func TestUpdatePersists(t *testing.T) {
 }
 
 func TestFailedUpdateWritesNothing(t *testing.T) {
+	t.Parallel()
 	r := NewRegistry(t.TempDir())
 	want := errors.New("x")
 	err := r.Update(func(d *Data) error { d.Leases["a"] = &Lease{}; return want })
@@ -106,6 +109,7 @@ func TestWriteSyncsTheDirectoryAfterTheRename(t *testing.T) {
 }
 
 func TestCorruptRegistryIsAnErrorNotAReset(t *testing.T) {
+	t.Parallel()
 	r := NewRegistry(t.TempDir())
 	r.Update(func(*Data) error { return nil })
 	os.WriteFile(r.Path, []byte("{not json"), 0o644)
@@ -121,6 +125,7 @@ func TestCorruptRegistryIsAnErrorNotAReset(t *testing.T) {
 
 // TestWriterHelper is the child process of TestTwoWritersLoseNothing.
 func TestWriterHelper(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("REG_WRITER_ROOT")
 	if root == "" {
 		t.Skip("helper")
@@ -278,6 +283,7 @@ func TestRegistryLockHasADeadline(t *testing.T) {
 // written back unchanged at every level (data, creation record, lease, job, scope, notice and dialog mark),
 // so an older binary's rewrite never drops a newer one's data (round-6 review R1; TestV3UnknownFieldsSurviveRewrite).
 func TestUnknownRegistryFieldsSurviveARewrite(t *testing.T) {
+	t.Parallel()
 	r := NewRegistry(t.TempDir())
 	code := 3
 	if err := r.Update(func(d *Data) error {

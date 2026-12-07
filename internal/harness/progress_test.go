@@ -13,6 +13,7 @@ import (
 // A task started from a worker's pane records the task that pane holds as its parent; one started from a
 // pane that holds none has no parent.
 func TestNewRecordsTheParentTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	t1 := r.mustNew(t, nil, NewOpts{SubDepth: 1})
 	t2 := r.mustNew(t, r.as(r.pane(t1)), NewOpts{})
@@ -72,6 +73,7 @@ func TestTreeNestsDescendantsAcrossOwners(t *testing.T) {
 
 // The worker's progress line is stored and journaled, the status and round stay, and --notify tells the owner.
 func TestProgressKeepsTheStatusAndTellsTheOwner(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "port"})
 	r.clock.T += 30
@@ -112,6 +114,7 @@ func TestProgressKeepsTheStatusAndTellsTheOwner(t *testing.T) {
 
 // A busy owner gets only the latest progress: a newer notice replaces an older one not yet typed.
 func TestNewerProgressReplacesAnUnsentNotice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.as(r.pane(x))
@@ -139,6 +142,7 @@ func TestNewerProgressReplacesAnUnsentNotice(t *testing.T) {
 // Progress is refused (exit 2) for an unknown task, a pane that neither runs nor owns it, and a task that is
 // not running or is closed.
 func TestProgressRefusals(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	_, err := r.tasks.Progress("zzzzzz", "x", false)
@@ -192,6 +196,7 @@ func watchFor(r *rig, rounds int) error {
 // A calibrated worker idle for stallAfter with no done and no progress gets one stall notice per idle stretch:
 // the mark keeps it to one, the worker at work again clears it, and a new stretch can bring another.
 func TestWatcherTellsTheOwnerOfAStalledTaskOncePerIdleStretch(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := idleClaudeTask(t, r)
 	if err := watchFor(r, stallRounds-8); err != nil {
@@ -228,6 +233,7 @@ func TestWatcherTellsTheOwnerOfAStalledTaskOncePerIdleStretch(t *testing.T) {
 
 // Progress restarts the idle timer, and a worker with a dialog or a draft is not idle.
 func TestProgressAndADraftKeepAStallAway(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := idleClaudeTask(t, r)
 	watchFor(r, stallRounds-8)
@@ -247,6 +253,7 @@ func TestProgressAndADraftKeepAStallAway(t *testing.T) {
 
 // An uncalibrated harness's idle read is unreliable: its look never counts as idle.
 func TestUncalibratedWorkerNeverStalls(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := idleClaudeTask(t, r)
 	p := r.pane(x)
@@ -263,6 +270,7 @@ func TestUncalibratedWorkerNeverStalls(t *testing.T) {
 
 // A stall notice held for a busy owner is dropped once the worker is at work again, and on done.
 func TestHeldStallNoticeIsDroppedWhenTheWorkerMovesOn(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := idleClaudeTask(t, r)
 	r.b.State[r.owner.ID].Input = "owner typing"
@@ -282,6 +290,7 @@ func TestHeldStallNoticeIsDroppedWhenTheWorkerMovesOn(t *testing.T) {
 // A lead idle while its sub-task works is waiting, not stalled; once the sub-task is stalled itself, the
 // lead's stall notice goes and names it (2026-11-19: a lead flagged twice while its worker built).
 func TestALeadWaitingOnAWorkingSubTaskIsNotStalled(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{Title: "port", SubDepth: 1})
 	r.pane(lead).Process = "claude"
@@ -300,6 +309,7 @@ func TestALeadWaitingOnAWorkingSubTaskIsNotStalled(t *testing.T) {
 
 // A task's pane is named by its role, ID and title, so a person can tell a worker from a lead.
 func TestPaneTitleNamesTheRole(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		x    Task
 		want string

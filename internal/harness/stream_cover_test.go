@@ -36,6 +36,7 @@ func openStream(t *testing.T, b *coverFake) *watchState {
 // A pane the stream does not cover (a remote hc terminal, "box/t7") is read every round, not seeded
 // once and then read from a cache the stream never updates (council review F6).
 func TestPaneTheStreamDoesNotCoverIsPolled(t *testing.T) {
+	t.Parallel()
 	local := termtest.MakePane(1, "", "local", "/w", "claude")
 	remote := termtest.MakePane(2, "", "remote", "/w", "claude")
 	f := termtest.New([]*term.Pane{local, remote}, nil)
@@ -66,6 +67,7 @@ func TestPaneTheStreamDoesNotCoverIsPolled(t *testing.T) {
 // A pane the stream reports on while the seed read runs keeps what the stream said in that round's
 // result too, not only in the cache (council review F7).
 func TestStreamReportDuringTheSeedWins(t *testing.T) {
+	t.Parallel()
 	p := termtest.MakePane(1, "", "w", "/w", "claude")
 	f := termtest.New([]*term.Pane{p}, nil)
 	f.Statuses = map[string]term.ProgramStatus{p.ID: {State: "blocked", Msg: "stale"}}
@@ -80,6 +82,7 @@ func TestStreamReportDuringTheSeedWins(t *testing.T) {
 // The watcher drops what a stream keeps of panes it no longer watches (council review O4): the cache and
 // the seeded set held every pane that ever reported.
 func TestStreamForgetsPanesNoLongerWatched(t *testing.T) {
+	t.Parallel()
 	a := termtest.MakePane(1, "", "a", "/w", "claude")
 	c := termtest.MakePane(2, "", "c", "/w", "claude")
 	f := termtest.New([]*term.Pane{a, c}, nil)
@@ -111,6 +114,7 @@ func TestStreamForgetsPanesNoLongerWatched(t *testing.T) {
 // round to end). Real clock: only it lets a kick cut a wait short. A kick every 100 ms, statusEvery 1 s,
 // a 3 s wait: the polls at 1 s and 2 s must happen.
 func TestFrequentKicksDoNotHoldOffPolls(t *testing.T) {
+	t.Parallel()
 	pr := termtest.MakePane(1, "", "pushed", "/w", "claude")
 	fr := termtest.New([]*term.Pane{pr}, nil)
 	fr.BackendName, fr.CostlyStatus = "rex", true

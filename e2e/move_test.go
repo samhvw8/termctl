@@ -13,7 +13,7 @@ import (
 // termctl runs the termctl binary as if from pane, like rig.ops runs harness-ops.
 func (r *rig) termctl(pane string, args ...string) (int, string, string) {
 	r.t.Helper()
-	cmd := exec.Command(filepath.Join(binDir, "termctl"), append([]string{"--backend", "tmux", "-L", socket}, args...)...)
+	cmd := exec.Command(filepath.Join(binDir, "termctl"), append([]string{"--backend", "tmux", "-L", r.socket}, args...)...)
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "ITERM_SESSION_ID=") && !strings.HasPrefix(kv, "REX_") && (!strings.HasPrefix(kv, "TMUX") || strings.HasPrefix(kv, "TMUX_TMPDIR=")) {
 			cmd.Env = append(cmd.Env, kv)
@@ -33,11 +33,11 @@ func (r *rig) termctl(pane string, args ...string) (int, string, string) {
 }
 
 // paneState is what must survive a move: the process, and that it still runs.
-func paneState(t *testing.T, pane string) (window, pid string) {
-	t.Helper()
-	f := strings.Fields(tmux(t, "display-message", "-p", "-t", pane, "#{window_id} #{pane_pid} #{pane_dead}"))
+func (r *rig) paneState(pane string) (window, pid string) {
+	r.t.Helper()
+	f := strings.Fields(r.tmux("display-message", "-p", "-t", pane, "#{window_id} #{pane_pid} #{pane_dead}"))
 	if f[2] != "0" {
-		t.Fatalf("%s is dead", pane)
+		r.t.Fatalf("%s is dead", pane)
 	}
 	return f[0], f[1]
 }
@@ -46,10 +46,10 @@ func paneState(t *testing.T, pane string) (window, pid string) {
 // laid out, and each keeps its PID, label and task; the worker still answers messages afterwards.
 func TestMovePullSwapArrangeKeepThePaneAlive(t *testing.T) {
 	r := newRig(t)
-	caller := tmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "caller", "--", "sleep 300")
-	tmux(t, "set-option", "-p", "-t", caller, "@termctl_label", "caller")
-	callerWin, _ := paneState(t, caller)
-	fakehWin, _ := paneState(t, r.harness)
+	caller := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "caller", "--", "sleep 300")
+	r.tmux("set-option", "-p", "-t", caller, "@termctl_label", "caller")
+	callerWin, _ := r.paneState(caller)
+	fakehWin, _ := r.paneState(r.harness)
 
 	workerLog := filepath.Join(r.tmp, "worker.log")
 	code, out, stderr := r.ops(caller, "task", "new", "generic", "--title", "mover", "--brief", "stay alive", "--cwd", r.tmp, "--command", fakeCmd(workerLog), "--timeout", "30")
@@ -62,20 +62,20 @@ func TestMovePullSwapArrangeKeepThePaneAlive(t *testing.T) {
 	var task map[string]any
 	json.Unmarshal([]byte(shown), &task)
 	worker := workerPane(task)
-	if w, _ := paneState(t, worker); w != callerWin {
+	if w, _ := r.paneState(worker); w != callerWin {
 		t.Fatalf("the worker started in %s, want the caller's window %s", w, callerWin)
 	}
-	_, workerPID := paneState(t, worker)
-	_, senderPID := paneState(t, r.sender)
+	_, workerPID := r.paneState(worker)
+	_, senderPID := r.paneState(r.sender)
 	check := func(step string) {
 		t.Helper()
-		if _, pid := paneState(t, worker); pid != workerPID {
+		if _, pid := r.paneState(worker); pid != workerPID {
 			t.Fatalf("%s: worker pid %s, want %s", step, pid, workerPID)
 		}
-		if _, pid := paneState(t, r.sender); pid != senderPID {
+		if _, pid := r.paneState(r.sender); pid != senderPID {
 			t.Fatalf("%s: sender pid %s, want %s", step, pid, senderPID)
 		}
-		if label := tmux(t, "show-options", "-p", "-v", "-t", worker, "@termctl_label"); label != id {
+		if label := r.tmux("show-options", "-p", "-v", "-t", worker, "@termctl_label"); label != id {
 			t.Fatalf("%s: worker label %q, want %q", step, label, id)
 		}
 		_, shown, _ := r.ops(caller, "task", "show", id, "--json")
@@ -88,13 +88,13 @@ func TestMovePullSwapArrangeKeepThePaneAlive(t *testing.T) {
 
 	// harness-ops: out to a new window, then back into the caller's
 	code, out, stderr = r.ops(caller, "move", id, "--to", "new")
-	newWin, _ := paneState(t, worker)
+	newWin, _ := r.paneState(worker)
 	if code != 0 || newWin == callerWin || !strings.Contains(out, "task "+id) || !strings.Contains(out, "to a new tab "+newWin) {
 		t.Fatal(code, out, stderr)
 	}
 	idx := func(w string) int {
 		var n int
-		fmt.Sscan(tmux(t, "display-message", "-p", "-t", w, "#{window_index}"), &n)
+		fmt.Sscan(r.tmux("display-message", "-p", "-t", w, "#{window_index}"), &n)
 		return n
 	}
 	if idx(newWin) != idx(callerWin)+1 {
@@ -104,7 +104,7 @@ func TestMovePullSwapArrangeKeepThePaneAlive(t *testing.T) {
 	if code, out, stderr = r.ops(caller, "pull", id); code != 0 {
 		t.Fatal(code, out, stderr)
 	}
-	if w, _ := paneState(t, worker); w != callerWin {
+	if w, _ := r.paneState(worker); w != callerWin {
 		t.Fatalf("pull left the worker in %s", w)
 	}
 	check("pull")
@@ -113,24 +113,24 @@ func TestMovePullSwapArrangeKeepThePaneAlive(t *testing.T) {
 	if code, out, stderr = r.termctl(caller, "move", "sender", "--to", "tab-of:fakeh"); code != 0 {
 		t.Fatal(code, out, stderr)
 	}
-	if w, _ := paneState(t, r.sender); w != fakehWin {
+	if w, _ := r.paneState(r.sender); w != fakehWin {
 		t.Fatalf("sender is in %s, want fakeh's %s", w, fakehWin)
 	}
 	check("move --to tab-of")
 	if code, out, stderr = r.termctl(caller, "swap", "sender", id); code != 0 {
 		t.Fatal(code, out, stderr)
 	}
-	if w, _ := paneState(t, worker); w != fakehWin {
+	if w, _ := r.paneState(worker); w != fakehWin {
 		t.Fatalf("after the swap the worker is in %s, want %s", w, fakehWin)
 	}
-	if w, _ := paneState(t, r.sender); w != callerWin {
+	if w, _ := r.paneState(r.sender); w != callerWin {
 		t.Fatalf("after the swap the sender is in %s, want %s", w, callerWin)
 	}
 	check("swap")
 
 	// layouts
 	geo := func(win string) []string {
-		return strings.Split(tmux(t, "list-panes", "-t", win, "-F", "#{pane_id} #{pane_left} #{pane_top} #{pane_width}"), "\n")
+		return strings.Split(r.tmux("list-panes", "-t", win, "-F", "#{pane_id} #{pane_left} #{pane_top} #{pane_width}"), "\n")
 	}
 	if code, out, stderr = r.termctl(caller, "arrange", "tab-of:fakeh", "--layout", "rows"); code != 0 || !strings.Contains(out, "as rows") {
 		t.Fatal(code, out, stderr)
@@ -144,7 +144,7 @@ func TestMovePullSwapArrangeKeepThePaneAlive(t *testing.T) {
 		t.Fatal(code, out, stderr)
 	}
 	var left, width int
-	fmt.Sscan(tmux(t, "display-message", "-p", "-t", caller, "#{pane_left} #{pane_width}"), &left, &width)
+	fmt.Sscan(r.tmux("display-message", "-p", "-t", caller, "#{pane_left} #{pane_width}"), &left, &width)
 	if left != 0 || width < 95 || width > 105 {
 		t.Fatalf("main-left: the caller is at %d, %d wide; want the left half of 200: %v", left, width, geo(callerWin))
 	}
@@ -184,11 +184,11 @@ func TestMovePullSwapArrangeKeepThePaneAlive(t *testing.T) {
 		{[]string{"move", "fakeh", "--to", "@999"}, 2, "no tab"},
 		{[]string{"arrange", "--layout", "spiral"}, 2, "--layout must be"},
 	} {
-		before := tmux(t, "list-panes", "-a", "-F", "#{pane_id} #{window_id} #{pane_left} #{pane_top}")
+		before := r.tmux("list-panes", "-a", "-F", "#{pane_id} #{window_id} #{pane_left} #{pane_top}")
 		if code, _, stderr := r.termctl(caller, c.args...); code != c.code || !strings.Contains(stderr, c.want) {
 			t.Errorf("termctl %v: exit %d %q", c.args, code, stderr)
 		}
-		if after := tmux(t, "list-panes", "-a", "-F", "#{pane_id} #{window_id} #{pane_left} #{pane_top}"); after != before {
+		if after := r.tmux("list-panes", "-a", "-F", "#{pane_id} #{window_id} #{pane_left} #{pane_top}"); after != before {
 			t.Errorf("termctl %v changed the layout", c.args)
 		}
 	}

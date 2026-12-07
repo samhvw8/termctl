@@ -59,6 +59,7 @@ func backups(t *testing.T, r *Registry) []string {
 // byte, before (v0.10.4, testdata/tasks-v0.10.4.golden.json, made by that build from the same fixture) and
 // after the migration.
 func TestTaskViewOfMigratedV2IsByteIdenticalToV0104(t *testing.T) {
+	t.Parallel()
 	d := mustRead(t, writeRegistry(t, v2Fixture(t)))
 	raw, err := os.ReadFile("testdata/tasks-v0.10.4.golden.json")
 	if err != nil {
@@ -101,6 +102,7 @@ func TestTaskViewOfMigratedV2IsByteIdenticalToV0104(t *testing.T) {
 // and, for a pane no task lease holds, a bare lease; pending results become notices anchored to a lease.
 // The version 2 keys go; a key no version knows stays.
 func TestMigrateV2ToV3SplitsTasksPanesAndPendingCleanly(t *testing.T) {
+	t.Parallel()
 	d := mustRead(t, writeRegistry(t, v2Fixture(t)))
 	if d.Version != 3 || len(v2KeysIn(d.Unknown)) != 0 || string(d.Unknown["zz_data"]) != "true" {
 		t.Fatalf("version %d, unknown %v", d.Version, d.Unknown)
@@ -217,6 +219,7 @@ func TestMigrateWritesV2BackupBeforeFirstV3Write(t *testing.T) {
 
 // Migrating its own output changes nothing: a version 3 file read and written again is the same, byte for byte.
 func TestMigrateIsIdempotentOnItsOwnOutput(t *testing.T) {
+	t.Parallel()
 	r := writeRegistry(t, v2Fixture(t))
 	if err := r.Update(func(*Data) error { return nil }); err != nil {
 		t.Fatal(err)
@@ -267,6 +270,7 @@ func oldBinaryWrite(t *testing.T, v3 []byte, version int, tasks, panes, pending 
 // "version": 2 or 3) has them merged in: no version 3 lease, scope or notice is lost, a job the version 3
 // maps hold stays as they have it, and merging again adds nothing.
 func TestMigrateMergesMixedVersionOldBinaryWritesWithoutLosingV3Leases(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{2, 3} {
 		r := writeRegistry(t, v2Fixture(t))
 		if err := r.Update(func(d *Data) error {
@@ -330,6 +334,7 @@ func TestMigrateMergesMixedVersionOldBinaryWritesWithoutLosingV3Leases(t *testin
 
 // An adopted pane's record makes no creation record: such a pane stays unclosable without --force.
 func TestMigrateV2AdoptedPaneNotWrittenToCreated(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	os.MkdirAll(r.reg.Root, 0o755)
 	os.WriteFile(r.reg.Path, []byte(`{"version": 2, "tasks": {}, "pending": [],
@@ -348,6 +353,7 @@ func TestMigrateV2AdoptedPaneNotWrittenToCreated(t *testing.T) {
 // A task from before the caps (root "") keeps root "" on its lease and the old rule: it may start tasks
 // down to the depth ceiling.
 func TestMigrateV2PreservesLegacyRootEmptyCaps(t *testing.T) {
+	t.Parallel()
 	d := mustRead(t, writeRegistry(t, v2Fixture(t)))
 	l := taskLease(d, "t000003")
 	if l.Root != "" || d.TaskView("t000003").Root != "" {
@@ -361,6 +367,7 @@ func TestMigrateV2PreservesLegacyRootEmptyCaps(t *testing.T) {
 // One pane, several tasks: at most one active lease, the open task started last; the pane's record joins
 // that lease rather than making a second one.
 func TestMigrateV2MultipleTasksOnSamePaneLeavesOneActiveLease(t *testing.T) {
+	t.Parallel()
 	raw := `{"version": 2, "panes": {"fake:8": {"harness": "generic", "label": "w", "ref": {}, "owner": "fake:9", "created": 1, "worked": 9}},
 		"pending": [], "tasks": {
 		"ta": {"id": "ta", "pane": "fake:8", "ref": {}, "owner": "fake:9", "status": "ready", "started": 10, "round": 1},
@@ -382,6 +389,7 @@ func TestMigrateV2MultipleTasksOnSamePaneLeavesOneActiveLease(t *testing.T) {
 // The file a version 3 binary writes has no version 2 key: an older binary reading it finds no task, pane
 // record or pending result to act on, so it delivers nothing twice (FlushPending reads "pending").
 func TestV3NoticesKeyInvisibleToV2FlushPending(t *testing.T) {
+	t.Parallel()
 	r := writeRegistry(t, v2Fixture(t))
 	if err := r.Update(func(*Data) error { return nil }); err != nil {
 		t.Fatal(err)

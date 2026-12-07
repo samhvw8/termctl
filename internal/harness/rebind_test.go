@@ -25,6 +25,7 @@ func stop(t *testing.T, r *rig, p *term.Pane) {
 
 // A rebind without limits keeps the scope's; given ones win; a dropped scope starts anew.
 func TestRebindKeepsTheLimits(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, q := claudePane(r, 4), claudePane(r, 90)
 	if _, _, err := r.tasks.Attach(AttachOpts{Target: p.ID, Name: "area", SubDepth: 2, HasSubDepth: true, TreeMax: 5, HasTreeMax: true}); err != nil {

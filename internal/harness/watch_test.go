@@ -110,6 +110,7 @@ func TestWatcherStopsWhenTheServerStaysUnreachable(t *testing.T) {
 
 // The watcher log is cut to its last whole lines when a watcher starts, so it cannot grow without bound (review O10).
 func TestWatcherLogIsCutAtStart(t *testing.T) {
+	t.Parallel()
 	log := filepath.Join(t.TempDir(), "w.log")
 	var b strings.Builder
 	for i := 0; b.Len() <= logMax; i++ {
@@ -137,6 +138,7 @@ func TestWatcherLogIsCutAtStart(t *testing.T) {
 // cut it by rename before any lock was held, so that watcher wrote on into the unlinked old file, out of
 // sight (round-5 review D3). A watcher that does not get the lock leaves the log alone.
 func TestWatcherCutsItsLogInPlaceWhileHoldingTheLock(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.mustNew(t, nil, NewOpts{})
 	ts := r.as(r.owner)
@@ -217,6 +219,7 @@ func TestWatchReadsWorkersInParallelAndListsPanesOnce(t *testing.T) {
 }
 
 func TestDialogNoticeCarriesTheHarnessReason(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x, _ := dialogTask(t, r)
 	r.b.Statuses = map[string]term.ProgramStatus{x.Pane: {State: "blocked", Kind: "permission", Msg: "Claude needs your permission to use Bash"}}
@@ -240,6 +243,7 @@ func TestDialogNoticeCarriesTheHarnessReason(t *testing.T) {
 // A status source that costs a process per read (Rex: rex do, hc: hc ls) is read once per round, never
 // between rounds, so a watcher does not start a process every second.
 func TestCostlyStatusIsReadOncePerRound(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.pane(x).Process = "claude"
@@ -257,6 +261,7 @@ func TestCostlyStatusIsReadOncePerRound(t *testing.T) {
 // A worker that turns blocked between screen rounds has its screen read at that status poll, not at the
 // next round. Without status polls the same dialog waits for the round.
 func TestBlockedStatusReadsTheScreenAtOnce(t *testing.T) {
+	t.Parallel()
 	for _, every := range []float64{1, -1} {
 		r := newRig(t)
 		x := r.mustNew(t, nil, NewOpts{})
@@ -296,6 +301,7 @@ func TestBlockedStatusReadsTheScreenAtOnce(t *testing.T) {
 
 // Rounds start every Interval, whatever a round took: delivering notices does not stretch the cadence.
 func TestRoundsStartEveryInterval(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x, _ := dialogTask(t, r) // round 1 delivers a notice, which takes clock time
 	var starts []float64
@@ -312,6 +318,7 @@ func TestRoundsStartEveryInterval(t *testing.T) {
 }
 
 func TestWatchStopsForARestartAndFreesItsLock(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	dialogTask(t, r)
 	asks := 0
@@ -327,6 +334,7 @@ func TestWatchStopsForARestartAndFreesItsLock(t *testing.T) {
 // A watcher stops when its owner pane is gone, and when nothing of the owner runs: a ready task that is
 // never accepted must not keep it polling (review F12).
 func TestWatcherStopsWhenOwnerGoneOrNothingRuns(t *testing.T) {
+	t.Parallel()
 	for _, ownerGone := range []bool{true, false} {
 		r := newRig(t)
 		x := r.mustNew(t, nil, NewOpts{})
@@ -356,6 +364,7 @@ func TestWatcherStopsWhenOwnerGoneOrNothingRuns(t *testing.T) {
 
 // A notice still waiting for the owner keeps the watcher on until it is delivered.
 func TestWatcherWaitsForAHeldNotice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.State[r.owner.ID].Input = "owner typing"
@@ -378,6 +387,7 @@ func TestWatcherWaitsForAHeldNotice(t *testing.T) {
 // The watcher lock is per owner pane and server: the same pane ID on another tmux server is another
 // owner, with a watcher of its own (review F15).
 func TestWatcherLockIsPerServer(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	a, b := r.as(r.owner), r.as(r.owner)
 	a.SenderRef, b.SenderRef = map[string]string{"pid": "111"}, map[string]string{"pid": "222"}
@@ -399,6 +409,7 @@ func TestWatcherLockIsPerServer(t *testing.T) {
 // A task created after the watcher read the registry, but before it let go of its lock, sees a watcher
 // running and starts none (review O6). The stopping watcher looks again once the lock is free and goes on.
 func TestStoppingWatcherServesATaskCreatedMeanwhile(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "done")
@@ -441,6 +452,7 @@ func TestStoppingWatcherServesATaskCreatedMeanwhile(t *testing.T) {
 // A worker that turns blocked between rounds is read and announced at once, which takes clock time; the
 // next round still starts Interval after the last, not that time later (agy review A12.1).
 func TestRoundsKeepTheirCadenceWhenAStatusPollAnnounces(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.pane(x).Process = "claude"
@@ -538,6 +550,7 @@ func spawnedDialog(t *testing.T, r *rig, ts *Tasks, label, body string) (*term.P
 // and deny by its ID, once while it stays on screen. The mark lives on the pane's record; answering drops
 // it, and the same request asked again is announced again.
 func TestWatcherAnnouncesADialogOnASpawnedPane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.mustNew(t, nil, NewOpts{}) // a running task keeps this watcher on
 	p, dlg := spawnedDialog(t, r, r.tasks, "partner", "touch x")
@@ -576,6 +589,7 @@ func TestWatcherAnnouncesADialogOnASpawnedPane(t *testing.T) {
 // Only the owner's own panes are watched: a pane another lead started, and a pane nobody started, get no
 // notice and no mark, however long they show a dialog.
 func TestWatcherIgnoresPanesItsOwnerDidNotStart(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.mustNew(t, nil, NewOpts{})
 	theirs, _ := spawnedDialog(t, r, r.as(r.other), "theirs", "touch theirs")
@@ -595,6 +609,7 @@ func TestWatcherIgnoresPanesItsOwnerDidNotStart(t *testing.T) {
 // Two pane notices made in one round share an empty task and a creation time: each is still claimed,
 // delivered and removed on its own, and neither is lost or sent twice.
 func TestTwoPaneNoticesOfOneRoundAreBothDelivered(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.mustNew(t, nil, NewOpts{})
 	a, _ := spawnedDialog(t, r, r.tasks, "alice", "touch a")
@@ -617,6 +632,7 @@ func TestTwoPaneNoticesOfOneRoundAreBothDelivered(t *testing.T) {
 // A held pane notice whose dialog was answered before the owner was free is dropped, not delivered late;
 // a pane closed outside harness-ops loses its mark.
 func TestStalePaneNoticeIsDroppedAndAGonePaneLosesItsMark(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.mustNew(t, nil, NewOpts{})
 	p, dlg := spawnedDialog(t, r, r.tasks, "partner", "touch x")
@@ -644,6 +660,7 @@ func TestStalePaneNoticeIsDroppedAndAGonePaneLosesItsMark(t *testing.T) {
 // While a running task holds a pane, its dialog is the task's (task wait returns it, task ls shows it); a
 // mark the pane's bare lease kept from before goes. And reopening a ready task clears any mark it took while idle.
 func TestARunningTaskTakesThePaneMark(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := spawned(t, r)
 	if err := r.reg.Update(func(d *Data) error {
@@ -707,6 +724,7 @@ func spawnWorking(t *testing.T, r *rig, label string) *term.Pane {
 // where the terminal keeps one or by its screen, and stops once the pane has looked idle quietRounds rounds
 // in a row after workGrace: it is not kept on merely because the pane is open.
 func TestWatcherLivesWhileASpawnedPaneWorks(t *testing.T) {
+	t.Parallel()
 	for _, viaStatus := range []bool{true, false} {
 		r := newRig(t)
 		p := spawnWorking(t, r, "partner")
@@ -750,6 +768,7 @@ func TestWatcherLivesWhileASpawnedPaneWorks(t *testing.T) {
 // Work just given counts for workGrace even before the pane looks busy (a harness takes a moment), and a
 // dialog on the pane keeps the watcher on until it is answered: blocked is at work.
 func TestWorkGraceAndAnOpenDialogKeepTheWatcherOn(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := spawnWorking(t, r, "partner") // idle screen from the start
 	rounds := 0
@@ -776,6 +795,7 @@ func TestWorkGraceAndAnOpenDialogKeepTheWatcherOn(t *testing.T) {
 // its lock, found a watcher running and started none. The stopping watcher looks again once the lock is
 // free and goes on (as for a task created meanwhile).
 func TestStoppingWatcherServesWorkGivenMeanwhile(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, _ := r.tasks.Spawn("generic", "tab", "/w", SpawnOpts{Command: "x", Timeout: 60}) // no dialog reader: not read
 	probed := &probe{Fake: r.b, clock: r.clock}
@@ -797,6 +817,7 @@ func TestStoppingWatcherServesWorkGivenMeanwhile(t *testing.T) {
 
 // GaveWork records work only on a pane the caller started, never on another pane or its own.
 func TestGaveWorkOnlyMarksYourOwnPanes(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, _ := r.tasks.Spawn("claude", "tab", "/w", SpawnOpts{Command: "claude", Timeout: 60})
 	if owned, _ := r.as(r.other).GaveWork(r.b, p); owned {
@@ -819,6 +840,7 @@ func TestGaveWorkOnlyMarksYourOwnPanes(t *testing.T) {
 // A lead whose harness is not typed dialog notices: a dialog on its spawned pane stays held, and
 // OpenDialogs (ls --mine) shows it; a pane another lead started does not show.
 func TestHeldPaneNoticeShowsInOpenDialogs(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.owner.Process = "python3"
 	r.mustNew(t, nil, NewOpts{})
@@ -841,6 +863,7 @@ func TestHeldPaneNoticeShowsInOpenDialogs(t *testing.T) {
 // A member at work beside a running task is remembered: when the last task ends, the watcher still waits
 // quietRounds idle rounds before it stops, as it would with no task. It stopped at the first idle look.
 func TestAPaneAtWorkBesideATaskKeepsTheQuietRounds(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	p, err := r.tasks.Spawn("claude", "tab", "/w", SpawnOpts{Command: "claude", Label: "member", Timeout: 60})

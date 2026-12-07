@@ -33,6 +33,7 @@ var claudeTaskBoxBusy = []string{
 // The busy line is looked for in the lines above the input box, not in a fixed number of lines from the
 // bottom: the task box pushed it out of the last 12 on a real screen.
 func TestClaudeBusyAboveATaskBox(t *testing.T) {
+	t.Parallel()
 	p := Profiles["claude"]
 	if !p.IsBusy(claudeTaskBoxBusy) {
 		t.Fatal("a busy line above the task box read as not busy")
@@ -68,6 +69,7 @@ func runTicking(t *testing.T, r *rig, x *Task, n int, tick bool) {
 // A busy line whose timer counts up is work even when the terminal's status says idle (a stale status, or
 // the status of another program in the pane): no stall notice while it ticks.
 func TestTickingBusyLineIsWorkWhateverTheStatusSays(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := idleClaudeTask(t, r)
 	r.b.Statuses = map[string]term.ProgramStatus{r.pane(x).ID: {State: "idle"}}
@@ -80,6 +82,7 @@ func TestTickingBusyLineIsWorkWhateverTheStatusSays(t *testing.T) {
 // A busy line that never changes is not work: a quoted line or a crashed turn's last line must not hide a
 // dead worker forever. The notice says what it saw.
 func TestFrozenBusyLineStallsWithEvidence(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := idleClaudeTask(t, r)
 	runTicking(t, r, x, 2*stallRounds, false)
@@ -94,6 +97,7 @@ func TestFrozenBusyLineStallsWithEvidence(t *testing.T) {
 
 // A plain idle stall names its evidence too, with the terminal's own status.
 func TestStallNoticeNamesTheStatus(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := idleClaudeTask(t, r)
 	r.b.Statuses = map[string]term.ProgramStatus{r.pane(x).ID: {State: "idle"}}

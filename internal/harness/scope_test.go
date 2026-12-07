@@ -16,6 +16,7 @@ import (
 )
 
 func TestAttachSilentCostsZeroMessagesAndCreatesScopeAndLease(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv, updated, err := r.tasks.Attach(AttachOpts{
 		Target:   r.other.ID,
@@ -47,6 +48,7 @@ func TestAttachSilentCostsZeroMessagesAndCreatesScopeAndLease(t *testing.T) {
 }
 
 func TestAttachNotifyChecksDraftBeforeWritingRegistry(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.other.Process = "omp"
 	r.b.State[r.other.ID].Input = "unfinished user prompt"
@@ -69,6 +71,7 @@ func TestAttachNotifyChecksDraftBeforeWritingRegistry(t *testing.T) {
 }
 
 func TestAttachIdempotentUpdatesAboutAndStallInPlace(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv1, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend", About: "v1", HasAbout: true, Stall: 1800, HasStall: true})
 	if err != nil {
@@ -91,6 +94,7 @@ func TestAttachIdempotentUpdatesAboutAndStallInPlace(t *testing.T) {
 }
 
 func TestAttachUpgradesBareSpawnLeasePreservingCreatedPane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, err := r.tasks.Spawn("claude", "tab", "/w", SpawnOpts{Command: "claude", Label: "pair", Timeout: 60})
 	if err != nil {
@@ -123,6 +127,7 @@ func TestAttachUpgradesBareSpawnLeasePreservingCreatedPane(t *testing.T) {
 }
 
 func TestAttachRefusesOpenJobAndLiveOtherOwnerWithoutForce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "busy"})
 	_, _, err := r.tasks.Attach(AttachOpts{Target: x.Pane, Name: "s1"})
@@ -161,6 +166,7 @@ func TestAttachRefusesOpenJobAndLiveOtherOwnerWithoutForce(t *testing.T) {
 }
 
 func TestClosePaneRefusesActiveScopeWithoutForce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, err := r.tasks.Spawn("generic", "tab", "/w", SpawnOpts{Command: "c", Label: "scoped", Timeout: 60})
 	if err != nil {
@@ -185,6 +191,7 @@ func TestClosePaneRefusesActiveScopeWithoutForce(t *testing.T) {
 }
 
 func TestTaskNewReuseRefusesAttachedScope(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if _, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "svc"}); err != nil {
 		t.Fatal(err)
@@ -197,6 +204,7 @@ func TestTaskNewReuseRefusesAttachedScope(t *testing.T) {
 }
 
 func TestFirstNonDeferSendPiggybacksAttachSuffixOnce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend"})
 	if err != nil {
@@ -236,6 +244,7 @@ func TestFirstNonDeferSendPiggybacksAttachSuffixOnce(t *testing.T) {
 }
 
 func TestDetachEndsLeaseDropsScopeUnlessKeepAndLeavesPaneOpen(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, err := r.tasks.Spawn("generic", "tab", "/w", SpawnOpts{Command: "c", Label: "helper", Timeout: 60})
 	if err != nil {
@@ -275,6 +284,7 @@ func TestDetachEndsLeaseDropsScopeUnlessKeepAndLeavesPaneOpen(t *testing.T) {
 }
 
 func TestDetachLiveScopeDoesNotFireOrphanEscalation(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend", SubDepth: 1})
 	if err != nil {
@@ -295,6 +305,7 @@ func TestDetachLiveScopeDoesNotFireOrphanEscalation(t *testing.T) {
 }
 
 func TestRebindCrashedScopeCreatesFreshLeaseAndKeepsOrphanAlertAccurate(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p4 := termtest.MakePane(4, "p4", "", "/w/p4", "claude")
 	p9 := termtest.MakePane(90, "p9", "", "/w/p9", "claude")
@@ -354,6 +365,7 @@ func TestRebindCrashedScopeCreatesFreshLeaseAndKeepsOrphanAlertAccurate(t *testi
 }
 
 func TestReportUpdatesScopeProgressResetsStallAndReplacesUnclaimedNotice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend", Stall: 60, HasStall: true})
 	if err != nil {
@@ -411,6 +423,7 @@ func TestReportUpdatesScopeProgressResetsStallAndReplacesUnclaimedNotice(t *test
 }
 
 func TestLeafTaskCannotAttach(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	leaf := r.mustNew(t, nil, NewOpts{Title: "leaf"})
 	p := termtest.MakePane(2, "p2", "", "/w/p2", "claude")
@@ -421,6 +434,7 @@ func TestLeafTaskCannotAttach(t *testing.T) {
 }
 
 func TestLeafTaskCannotSpawn(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	leaf := r.mustNew(t, nil, NewOpts{Title: "leaf"})
 	before := len(r.b.Spawned)
@@ -441,6 +455,7 @@ func TestLeafTaskCannotSpawn(t *testing.T) {
 }
 
 func TestAttachedScopesConsumeZeroTaskAndTreeMaxSlots(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "main-lead", SubDepth: 2, TreeMax: 2})
 	if err != nil {
@@ -468,6 +483,7 @@ func TestAttachedScopesConsumeZeroTaskAndTreeMaxSlots(t *testing.T) {
 }
 
 func TestKeyAllowedOnAttachedScopeThroughOwnsLease(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend"})
 	if err != nil {
@@ -498,6 +514,7 @@ func TestKeyAllowedOnAttachedScopeThroughOwnsLease(t *testing.T) {
 }
 
 func TestScopeStallWaitsForWorkingChildJob(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.other.Process = "omp"
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend", Stall: 120, HasStall: true, SubDepth: 1})
@@ -536,6 +553,7 @@ func TestScopeStallWaitsForWorkingChildJob(t *testing.T) {
 }
 
 func TestTaskLsTreeRemainsJobOnlyAndPreservesTaskNodeJSON(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend", SubDepth: 2})
 	if err != nil {
@@ -571,6 +589,7 @@ func TestTaskLsTreeRemainsJobOnlyAndPreservesTaskNodeJSON(t *testing.T) {
 }
 
 func TestWatcherRunsSlow30sIdleCadenceForActiveScopeWithZeroDiskWrites(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.other.Process = "claude"
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "backend"})
@@ -621,6 +640,7 @@ func TestWatcherRunsSlow30sIdleCadenceForActiveScopeWithZeroDiskWrites(t *testin
 }
 
 func TestWatcherStopsImmediatelyWhenNoActiveScopeAndNoWork(t *testing.T) {
+	t.Parallel()
 	// 1. Bare spawn stops without keeping an idle watcher.
 	r := newRig(t)
 	if _, err := r.tasks.Spawn("claude", "tab", "/w", SpawnOpts{Command: "claude", Label: "pair", Timeout: 60}); err != nil {
@@ -679,6 +699,7 @@ func TestWatcherStopsImmediatelyWhenNoActiveScopeAndNoWork(t *testing.T) {
 }
 
 func TestWakeWatcherInterruptsSlowIdleSleep(t *testing.T) {
+	// Not parallel: shares process-global SIGUSR1 signal.Notify handler with other wake tests.
 	r := newRig(t)
 	r.other.Process = "claude"
 	if _, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "svc"}); err != nil {
@@ -741,6 +762,7 @@ func TestWakeWatcherInterruptsSlowIdleSleep(t *testing.T) {
 }
 
 func TestAdoptPaneOnAttachedScope(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	lead2 := termtest.MakePane(2, "lead2", "", "~/w/o", "omp")
 	w2 := termtest.MakePane(3, "w2", "", "~/w/x", "")
@@ -805,6 +827,7 @@ func TestAdoptPaneOnAttachedScope(t *testing.T) {
 }
 
 func TestDefaultAttachAfterDetachDeduplicatesAcrossDroppedScopes(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.other.Label = "worker"
 	w2 := termtest.MakePane(2, "worker", "", "~/w/x", "")
@@ -925,6 +948,7 @@ func paneByID(b *termtest.Fake, id string) *term.Pane {
 }
 
 func TestAdoptTaskReopenChecksLiveScopeOwner(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	leadB := termtest.MakePane(2, "leadB", "", "~/w/b", "omp")
 	r.b.Panes = append(r.b.Panes, leadB)
@@ -962,6 +986,7 @@ func TestAdoptTaskReopenChecksLiveScopeOwner(t *testing.T) {
 }
 
 func TestOrphanEscalationNamesAllRunningSiblingJobs(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "par", SubDepth: 2})
 	if err != nil {
@@ -1007,6 +1032,7 @@ func removePane(panes []*term.Pane, id string) []*term.Pane {
 }
 
 func TestReportNotifyWakesSlowIdleWatcherAndGuardOwner(t *testing.T) {
+	// Not parallel: shares process-global SIGUSR1 signal.Notify handler with other wake tests.
 	r := newRig(t)
 	r.other.Process = "claude"
 	if _, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "svc"}); err != nil {
@@ -1063,6 +1089,7 @@ func TestReportNotifyWakesSlowIdleWatcherAndGuardOwner(t *testing.T) {
 }
 
 func TestReconcileScopeExitedLogsWorkerFromAndOwnerTo(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	third := termtest.MakePane(3, "third", "", "~/w/o", "omp")
 	r.b.Panes = append(r.b.Panes, third)
@@ -1095,6 +1122,7 @@ func TestReconcileScopeExitedLogsWorkerFromAndOwnerTo(t *testing.T) {
 }
 
 func TestFindScopeErrorHasNoDuplicateText(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	_, _, _ = r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "s123456-a"})
 	_, err := r.tasks.ScopeShow("nonexistent")
@@ -1120,6 +1148,7 @@ func (f failSendBackend) SendText(*term.Pane, string) error {
 }
 
 func TestAttachNotifySendFailureStillLogsCommittedAttach(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	fb := failSendBackend{r.b}
 	ts := &Tasks{Reg: r.reg, Backend: fb, Sender: r.owner, Clock: r.clock, Factory: func(string, map[string]string) (term.Backend, error) { return fb, nil }}

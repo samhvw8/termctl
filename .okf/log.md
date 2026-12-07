@@ -1,6 +1,12 @@
 # Update Log
 
+## 2026-12-07
+* 09:23 **Fix**: Ops.Spawn: retry placement once when a --where auto anchor pane disappears between PlaceFor and SpawnAt (fixes race with closeDeferred). Test: TestSpawnAutoRetriesWhenChosenAnchorCloses.
+* 09:14 **Update**: Add native Linux /proc/<pid>/stat lookup (proc_linux.go) for processesByTTYFor (~16.8 ms vs ~40.4 ms /bin/ps), scale e2eSem and tmuxSem test caps with runtime.NumCPU(), fix Tasks.Exited race where a killed pane could be marked exited instead of lost (TestExitedIgnoresGonePaneAndMarksLost), and wait for Harness=fakeharness in TestHcFullSession. See architecture/backends.md#deadlines.
+* 00:30 **Update**: Speed up tmux/iTerm2 process lookup via Darwin sysctl(kern.proc.all) in processesByTTYFor (~1.4 ms vs ~1.6-3.2 s /bin/ps), fold #{socket_path} into tmux list-panes, isolate e2e and tmux tests on per-test sockets with parallel execution, shard TestReturnInvariants cleanly, isolate SIGUSR1 wake tests, add cliWaitDelay test hook, and add build-tag termctl_fast_e2e timing scale for e2e harness-ops binary (default untagged builds unchanged). See architecture/backends.md#deadlines.
+
 ## 2026-12-06
+* 23:10 **Addition**: Exposed OSC 7501 program status across all backends: RexBackend.NativeStatus, HcBackend.NativeStatus with msg, single-pane HcBackend.ProgramStatuses fast path, Lua empty-table handling in RexBackend.ProgramStatuses, batched fillStatus in harness-ops ls, termctl ls STATUS column, and termctl/harness-ops status commands. See architecture/backends.md#program-status and architecture/harness-profiles.md#idle-rule.
 * 10:24 **Update**: Centralize defer notice gate in Data.canNotify/enqueueNotice and simplify transfer/defer messaging
 * 09:55 **Update**: Seal all --defer notice leaks (progress, stall, exit, escalation, wait) and add spawn --transfer for standalone user handoffs
 * 08:05 **Feature**: RexBackend now implements Decorator (block and tab labels with role, short location, task ID recovery in ListPanes) -- see [backends](architecture/backends.md#pane-titles). Runs: nothing new.

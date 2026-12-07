@@ -14,6 +14,7 @@ import (
 )
 
 func TestPaneTitleAndRoleNameReadSplitJobAndLease(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		job      Job
 		lease    Lease
@@ -43,6 +44,7 @@ func TestPaneTitleAndRoleNameReadSplitJobAndLease(t *testing.T) {
 }
 
 func TestChildWorkOnLeasesPreventsStallOnWaitingLead(t *testing.T) {
+	t.Parallel()
 	d := emptyData()
 	d.Leases["llead"] = &Lease{ID: "llead", Pane: "fake:5", State: "active"}
 	d.Jobs["tc1"] = &Job{ID: "tc1", Lease: "lc1", Status: "running"}
@@ -99,6 +101,7 @@ func TestChildWorkOnLeasesPreventsStallOnWaitingLead(t *testing.T) {
 }
 
 func TestClosePaneRefusesAdoptedPanesWithoutForce(t *testing.T) {
+	t.Parallel()
 	// Even with an active owned Lease on the pane, ClosePane checks d.Created only.
 	r := newRig(t)
 	if err := r.reg.Update(func(d *Data) error {
@@ -122,6 +125,7 @@ func TestClosePaneRefusesAdoptedPanesWithoutForce(t *testing.T) {
 }
 
 func TestTaskCloseOnReusePaneRestoresBareLease(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := spawned(t, r)
 	orig := activeLeaseForPane(r.data(), p.ID, r.b.ServerRef())
@@ -176,6 +180,7 @@ func TestTaskCloseOnReusePaneRestoresBareLease(t *testing.T) {
 }
 
 func TestDeliverAttributesJournalProjectFromAndScopeFromLease(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.owner.Process = "claude"
 	if err := r.reg.Update(func(d *Data) error {
@@ -211,6 +216,7 @@ func TestDeliverAttributesJournalProjectFromAndScopeFromLease(t *testing.T) {
 }
 
 func TestReparentLeaseNeverRetargetsAdoptNotice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, r.as(r.other), NewOpts{Title: "port"})
 	// Hold a result notice for the old owner (draft on its line), plus pre-existing adopt and escalate notices.
@@ -276,6 +282,7 @@ func TestReparentLeaseNeverRetargetsAdoptNotice(t *testing.T) {
 // B1: Migrating an exited Owned:true task (t000007 on fake:11) creates no extra active bare lease, and
 // task close on a created pane ends every active lease on that pane.
 func TestMigrateExitedOwnedTaskCreatesNoExtraActiveBareLeaseAndCloseEndsAll(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.b.Ref = map[string]string{"pid": "111"}
 	r.b.Panes = append(r.b.Panes, termtest.MakePane(11, "t000007", "", "/w", "zsh"))
@@ -327,6 +334,7 @@ func TestMigrateExitedOwnedTaskCreatesNoExtraActiveBareLeaseAndCloseEndsAll(t *t
 // I1: A failing Update(fn) over a v2 registry leaves no backup file, so a subsequent succeeding Update backs up
 // the latest v2 bytes (including any v0.10.x writes made after the failed Update).
 func TestFailedUpdateDoesNotWritePrematureV2Backup(t *testing.T) {
+	t.Parallel()
 	v2Initial := []byte(`{"version":2,"tasks":{"t1":{"id":"t1","status":"running","owner":"fake:9","started":1,"round":1}},"panes":{},"pending":[]}`)
 	r := writeRegistry(t, v2Initial)
 
@@ -361,6 +369,7 @@ func TestFailedUpdateDoesNotWritePrematureV2Backup(t *testing.T) {
 // I2: A v2 task in reservation (Status: "running", Pane: "") migrates with Lease.State == "active", so
 // Reconcile() transitions it to "lost" once reservationTTL passes.
 func TestMigrateReservedRunningTaskStaysActiveUntilReconcileLosesIt(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if err := os.MkdirAll(r.reg.Root, 0o755); err != nil {
 		t.Fatal(err)
@@ -386,6 +395,7 @@ func TestMigrateReservedRunningTaskStaysActiveUntilReconcileLosesIt(t *testing.T
 // I3: Owned lives on Job (historical output-only provenance for TaskView after CreatedPane is deleted),
 // while bare Leases carry no Owned field.
 func TestJobOwnedPreservedWhileBareLeaseHasNoOwnedField(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "owned"})
 	if !r.data().Jobs[x.ID].Owned || !x.Owned {
@@ -412,6 +422,7 @@ func TestJobOwnedPreservedWhileBareLeaseHasNoOwnedField(t *testing.T) {
 // I4: On a reused pane whose prior ready task was closed with --force (Closed:true, Status:"ready"), Answer
 // and Keys target the pane's active bare Lease rather than the closed task's ended Lease.
 func TestAnswerAndKeyUseActiveLeaseWhenPanePreviouslyHeldClosedTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := spawned(t, r)
 	x := r.mustNew(t, nil, NewOpts{Reuse: p.ID})
@@ -472,6 +483,7 @@ func TestAnswerAndKeyUseActiveLeaseWhenPanePreviouslyHeldClosedTask(t *testing.T
 // I5: applyOn, trackIdle, and applyPane return changed=false on no-op inputs and true only on mutations,
 // so repeat idle/clear/same-dialog rounds skip Reg.Update without double-marshaling.
 func TestApplyOnReportsChangedOnlyOnRealMutation(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	d := r.data()
@@ -527,6 +539,7 @@ func TestApplyOnReportsChangedOnlyOnRealMutation(t *testing.T) {
 }
 
 func TestCreatedForIgnoresEndedAndSupersededLeases(t *testing.T) {
+	t.Parallel()
 	// F1: if t1 created P, t2 reused P on the same clock tick and was closed (restoring an active bare lease),
 	// closing t1 later must NOT treat ended l1 as createdFor and must NOT kill P out from under the bare lease.
 	r := newRig(t)
@@ -600,6 +613,7 @@ func TestExitHookUsesPathNameWhenExecutableMatchesPath(t *testing.T) {
 }
 
 func TestAnswerAndKeysRefuseClosedTaskByID(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := spawned(t, r)
 	x := r.mustNew(t, nil, NewOpts{Reuse: p.ID})
@@ -636,6 +650,7 @@ func TestAnswerAndKeysRefuseClosedTaskByID(t *testing.T) {
 }
 
 func TestMergeV2ReusedPaneIDOnNewServerOrCreationTimeGetsNewBareLease(t *testing.T) {
+	t.Parallel()
 	oldLID := derivedID("l", "v2:pane:tmux:%1", func(string) bool { return false })
 	base := func() *Data {
 		d := emptyData()
@@ -685,6 +700,7 @@ func TestMergeV2ReusedPaneIDOnNewServerOrCreationTimeGetsNewBareLease(t *testing
 }
 
 func TestTaskCloseExitedReusePaneAndAdoptPanePreserveLabel(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p, err := r.tasks.Spawn("generic", "tab", "/w", SpawnOpts{Command: "c", Label: "helper", Timeout: 60})
 	if err != nil {
@@ -732,6 +748,7 @@ func TestTaskCloseExitedReusePaneAndAdoptPanePreserveLabel(t *testing.T) {
 }
 
 func TestForceClosePaneClearsDialogMarkAndReconcileChecksServerOnCreatedDelete(t *testing.T) {
+	t.Parallel()
 	// Part A: ClosePane(..., true) clears Dialog mark so TaskView of closed task does not carry stale dialog.
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})

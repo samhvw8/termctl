@@ -6,11 +6,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 )
 
 func copyFile(t *testing.T, from, to string) {
 	t.Helper()
+	// Hold ForkLock for reading while writing an executable so concurrent parallel-test forks cannot
+	// inherit the O_WRONLY fd before Close and trigger Linux ETXTBSY ("text file busy").
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	in, err := os.Open(from)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +103,7 @@ func TestWatcherRestartsIntoANewBuild(t *testing.T) {
 		_, out, _ := r.ops(lead, "which", "tmux:"+worker)
 		return strings.Contains(out, " agy ")
 	})
-	tmux(t, "send-keys", "-t", worker, "/dialog", "Enter")
+	r.tmux("send-keys", "-t", worker, "/dialog", "Enter")
 	waitFor(t, "dialog notice after the restart", func() bool {
 		return strings.Contains(strings.Join(readLog(leadLog), "\n"), "DIALOG")
 	})

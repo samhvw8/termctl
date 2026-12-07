@@ -21,6 +21,7 @@ func mustSee(t *testing.T, ts *Tasks, sid string) {
 
 // The same session back in its pane takes its scope's lease up again; another session gets nothing.
 func TestSameSessionReturnsToItsScopeAndAStrangerDoesNot(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := claudePane(r, 4)
 	sv, _, err := r.tasks.Attach(AttachOpts{Target: p.ID, Name: "area", SubDepth: 1, HasSubDepth: true, TreeMax: 5, HasTreeMax: true})
@@ -69,6 +70,7 @@ func TestSameSessionReturnsToItsScopeAndAStrangerDoesNot(t *testing.T) {
 
 // A task's worker returns to running, unless its lead closed the task meanwhile.
 func TestSameSessionReturnsToItsTask(t *testing.T) {
+	t.Parallel()
 	for _, closed := range []bool{false, true} {
 		r := newRig(t)
 		x := r.mustNew(t, nil, NewOpts{Harness: "claude", Title: "job"})
@@ -95,53 +97,63 @@ func TestSameSessionReturnsToItsTask(t *testing.T) {
 // Over random stops, starts, checks, sessions and rebinds, an exited lease becomes active only by its own
 // session, and a scope never has two active leases or wider limits than it was given.
 func TestReturnInvariants(t *testing.T) {
-	for seed := int64(0); seed < 150; seed++ {
-		rnd := rand.New(rand.NewSource(seed))
-		r := newRig(t)
-		p := claudePane(r, 4)
-		if _, _, err := r.tasks.Attach(AttachOpts{Target: p.ID, Name: "area", SubDepth: 1, HasSubDepth: true, TreeMax: 5, HasTreeMax: true}); err != nil {
-			t.Fatal(err)
-		}
-		trace := ""
-		for step := 0; step < 25; step++ {
-			before := r.data()
-			op, sid := rnd.Intn(5), []string{sidA, sidB}[rnd.Intn(2)]
-			trace += fmt.Sprintf(" %d%s", op, sid[:1])
-			r.clock.T++
-			switch op {
-			case 0:
-				p.Process = "zsh"
-			case 1:
-				p.Process = "claude"
-			case 2:
-				if err := r.tasks.Reconcile(); err != nil {
+	t.Parallel()
+	const shards = 6
+	const perShard = 150 / shards
+	for shard := 0; shard < shards; shard++ {
+		start := int64(shard * perShard)
+		end := start + perShard
+		t.Run(fmt.Sprintf("seeds_%d_%d", start, end-1), func(t *testing.T) {
+			t.Parallel()
+			for seed := start; seed < end; seed++ {
+				rnd := rand.New(rand.NewSource(seed))
+				r := newRig(t)
+				p := claudePane(r, 4)
+				if _, _, err := r.tasks.Attach(AttachOpts{Target: p.ID, Name: "area", SubDepth: 1, HasSubDepth: true, TreeMax: 5, HasTreeMax: true}); err != nil {
 					t.Fatal(err)
 				}
-			case 3:
-				mustSee(t, r.as(p), sid)
-			case 4:
-				if p.Process == "claude" {
-					if _, _, err := r.tasks.Attach(AttachOpts{Target: p.ID, Name: "area"}); err != nil {
-						t.Fatal(seed, trace, err)
+				trace := ""
+				for step := 0; step < 25; step++ {
+					before := r.data()
+					op, sid := rnd.Intn(5), []string{sidA, sidB}[rnd.Intn(2)]
+					trace += fmt.Sprintf(" %d%s", op, sid[:1])
+					r.clock.T++
+					switch op {
+					case 0:
+						p.Process = "zsh"
+					case 1:
+						p.Process = "claude"
+					case 2:
+						if err := r.tasks.Reconcile(); err != nil {
+							t.Fatal(err)
+						}
+					case 3:
+						mustSee(t, r.as(p), sid)
+					case 4:
+						if p.Process == "claude" {
+							if _, _, err := r.tasks.Attach(AttachOpts{Target: p.ID, Name: "area"}); err != nil {
+								t.Fatal(seed, trace, err)
+							}
+						}
+					}
+					active := 0
+					for id, l := range r.data().Leases {
+						if l.State != "active" {
+							continue
+						}
+						active++
+						if l.SubDepth != 1 || l.TreeMax != 5 {
+							t.Fatalf("seed %d:%s: limits %d/%d", seed, trace, l.SubDepth, l.TreeMax)
+						}
+						if b := before.Leases[id]; b != nil && b.State == "exited" && (op != 3 || b.Session != sid || p.Process != "claude") {
+							t.Fatalf("seed %d:%s: lease of session %q active again by %q", seed, trace, b.Session, sid)
+						}
+					}
+					if active > 1 {
+						t.Fatalf("seed %d:%s: %d active leases", seed, trace, active)
 					}
 				}
 			}
-			active := 0
-			for id, l := range r.data().Leases {
-				if l.State != "active" {
-					continue
-				}
-				active++
-				if l.SubDepth != 1 || l.TreeMax != 5 {
-					t.Fatalf("seed %d:%s: limits %d/%d", seed, trace, l.SubDepth, l.TreeMax)
-				}
-				if b := before.Leases[id]; b != nil && b.State == "exited" && (op != 3 || b.Session != sid || p.Process != "claude") {
-					t.Fatalf("seed %d:%s: lease of session %q active again by %q", seed, trace, b.Session, sid)
-				}
-			}
-			if active > 1 {
-				t.Fatalf("seed %d:%s: %d active leases", seed, trace, active)
-			}
-		}
+		})
 	}
 }

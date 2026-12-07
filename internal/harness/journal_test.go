@@ -14,6 +14,7 @@ import (
 )
 
 func TestProjectSlugIsOmpStyleWithoutTheLeadingDash(t *testing.T) {
+	t.Parallel()
 	home, _ := os.UserHomeDir()
 	for in, want := range map[string]string{
 		filepath.Join(home, "workspace/tools/termctl"): "workspace-tools-termctl",
@@ -31,6 +32,7 @@ func TestProjectSlugIsOmpStyleWithoutTheLeadingDash(t *testing.T) {
 }
 
 func TestAPaneInHomeIsTheHomeProject(t *testing.T) {
+	t.Parallel()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Skip(err)
@@ -61,6 +63,7 @@ func TestHeaderHasPathUnixTimeLocalTimeAndZone(t *testing.T) {
 }
 
 func TestWriteFileNeverOverwrites(t *testing.T) {
+	t.Parallel()
 	j := &Journal{Root: t.TempDir(), Clock: &termtest.Clock{T: 1794845342}}
 	a, err := j.WriteFile("/w/p", "note", "plan", "first")
 	if err != nil {
@@ -83,6 +86,7 @@ func TestWriteFileNeverOverwrites(t *testing.T) {
 
 // Many processes append at once; every line must stay whole, however long.
 func TestConcurrentAppendsStayWhole(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	big := strings.Repeat("z", 200_000)
 	var wg sync.WaitGroup
@@ -106,6 +110,7 @@ func TestConcurrentAppendsStayWhole(t *testing.T) {
 }
 
 func TestReadFiltersAndCountsBadLines(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	clock := &termtest.Clock{T: 1000}
 	j := &Journal{Root: root, Clock: clock}
@@ -132,6 +137,7 @@ func TestReadFiltersAndCountsBadLines(t *testing.T) {
 }
 
 func TestDialogAnswerIsJournaled(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x, _ := dialogTask(t, r)
 	if _, _, err := r.tasks.Answer(x.ID, AnswerOpts{Deny: true}); err != nil {
@@ -146,6 +152,7 @@ func TestDialogAnswerIsJournaled(t *testing.T) {
 
 // A task's whole life is in the journal, filed under the owner's project: resume needs nothing else.
 func TestTaskLifeIsJournaled(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "write docs"})
 	if err := r.tasks.Send(x.ID, "also the README", false); err != nil {

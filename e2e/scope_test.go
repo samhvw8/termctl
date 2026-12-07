@@ -14,8 +14,8 @@ func TestScopeLifecycleAndCrashRebind(t *testing.T) {
 
 	// Start an existing pane running agy (not created by spawn/task new).
 	workerLog := filepath.Join(r.tmp, "scope-worker.log")
-	worker := tmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "worker", "--", filepath.Join(binDir, "agy", "agy")+" "+workerLog)
-	tmux(t, "set-option", "-p", "-t", worker, "@termctl_label", "worker")
+	worker := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "worker", "--", filepath.Join(binDir, "agy", "agy")+" "+workerLog)
+	r.tmux("set-option", "-p", "-t", worker, "@termctl_label", "worker")
 	waitFor(t, "worker reads as agy", func() bool {
 		_, out, _ := r.ops(lead, "which", "tmux:"+worker)
 		return strings.Contains(out, " agy ")
@@ -57,7 +57,7 @@ func TestScopeLifecycleAndCrashRebind(t *testing.T) {
 	})
 
 	// 4. Dialog triggers watcher notice to lead, answered by scope name.
-	tmux(t, "send-keys", "-t", worker, "/dialog", "Enter")
+	r.tmux("send-keys", "-t", worker, "/dialog", "Enter")
 	var dlgNote string
 	waitFor(t, "scope dialog notice on lead", func() bool {
 		for _, ln := range readLog(leadLog) {
@@ -77,14 +77,14 @@ func TestScopeLifecycleAndCrashRebind(t *testing.T) {
 	})
 
 	// 5. Worker pane dies -> Reconcile marks lost + queues "exited" notice -> rebind onto new pane keeps scope identity.
-	tmux(t, "kill-pane", "-t", worker)
+	r.tmux("kill-pane", "-t", worker)
 	waitFor(t, "scope ls shows lost and exited notice delivered", func() bool {
 		_, lsOut, _ := r.ops(lead, "scope", "ls")
 		return strings.Contains(lsOut, "lost") && strings.Contains(strings.Join(readLog(leadLog), "\n"), "lost; rebind with harness-ops attach <new-pane> --name auth-refactor")
 	})
 
 	worker2Log := filepath.Join(r.tmp, "scope-worker2.log")
-	worker2 := tmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "worker2", "--", filepath.Join(binDir, "agy", "agy")+" "+worker2Log)
+	worker2 := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "worker2", "--", filepath.Join(binDir, "agy", "agy")+" "+worker2Log)
 	waitFor(t, "worker2 reads as agy", func() bool {
 		_, out, _ := r.ops(lead, "which", "tmux:"+worker2)
 		return strings.Contains(out, " agy ")
