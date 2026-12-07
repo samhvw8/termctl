@@ -17,7 +17,10 @@ import (
 //go:embed profiles/*.toml
 var embeddedProfiles embed.FS
 
-var profileNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var (
+	profileNameRe    = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	maxStableSeconds float64 // test build hook (timing_fast.go); 0 leaves production values untouched
+)
 
 // ProfileSpec is the declarative TOML schema for a harness profile.
 type ProfileSpec struct {
@@ -425,6 +428,10 @@ func compileProfileSpec(spec *ProfileSpec) (*Profile, error) {
 	if spec.StableSeconds < 0 {
 		return nil, term.UsageErr("%s: stable_seconds must be >= 0", spec.Source)
 	}
+	stable := spec.StableSeconds
+	if maxStableSeconds > 0 && stable > maxStableSeconds {
+		stable = maxStableSeconds
+	}
 	prof := &Profile{
 		Name:              spec.Name,
 		Source:            spec.Source,
@@ -434,7 +441,7 @@ func compileProfileSpec(spec *ProfileSpec) (*Profile, error) {
 		Slash:             spec.Slash,
 		Calibrated:        spec.Calibrated,
 		PromptRequired:    spec.PromptRequired,
-		StableSeconds:     spec.StableSeconds,
+		StableSeconds:     stable,
 		InterruptKeys:     append([]string{}, spec.InterruptKeys...),
 		InterruptVerified: spec.InterruptVerified,
 		ReadOnlyFlags:     spec.ReadOnlyFlags,

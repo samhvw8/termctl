@@ -5,10 +5,23 @@ package term
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 )
+
+func parseLinuxCmdlineArgv0(data []byte) string {
+	if i := bytes.IndexByte(data, 0); i >= 0 {
+		data = data[:i]
+	}
+	s := strings.TrimSpace(string(data))
+	if s == "" {
+		return ""
+	}
+	return filepath.Base(s)
+}
 
 // parseLinuxProcStat parses "/proc/<pid>/stat":
 // `<pid> (<comm>) <state> <ppid> <pgrp> <session> <tty_nr> <tpgid> ...`
@@ -81,6 +94,13 @@ func processesByTTYFor(ttys []string) (map[string][]proc, error) {
 		tty, matched := devToTTY[ttyNr]
 		if !matched || comm == "" {
 			continue
+		}
+		if !hasMain(comm) {
+			if cmdRaw, cerr := os.ReadFile("/proc/" + name + "/cmdline"); cerr == nil {
+				if argv0 := parseLinuxCmdlineArgv0(cmdRaw); hasMain(argv0) {
+					comm = argv0
+				}
+			}
 		}
 		by[tty] = append(by[tty], proc{
 			pid:  pid,

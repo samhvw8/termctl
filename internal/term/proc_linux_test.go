@@ -73,6 +73,24 @@ func TestParseLinuxProcStat(t *testing.T) {
 	}
 }
 
+func TestParseLinuxCmdlineArgv0(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		raw  []byte
+		want string
+	}{
+		{name: "symlink path", raw: []byte("/usr/local/bin/agy\x00--flag\x00"), want: "agy"},
+		{name: "bare name without nul", raw: []byte("claude"), want: "claude"},
+		{name: "empty", raw: []byte("\x00\x00"), want: ""},
+	}
+	for _, tc := range cases {
+		if got := parseLinuxCmdlineArgv0(tc.raw); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestProcessesByTTYForMatchesPsLinux(t *testing.T) {
 	b := tmuxRig(t)
 	p, err := b.Spawn("window", "sleep 30", "", "proc-check")

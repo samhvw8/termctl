@@ -25,6 +25,7 @@ func init() {
 	blockedLook = 0.08
 	minGap = 0.05
 	workGrace = 1.0
+	maxStableSeconds = 0.20
 
 	for _, p := range Profiles {
 		if p.StableSeconds > 0.20 {
