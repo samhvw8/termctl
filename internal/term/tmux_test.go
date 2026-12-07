@@ -2,17 +2,23 @@ package term
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-const testSocket = "termctl-test-go"
+var (
+	tmuxTestSeq atomic.Int64
+	tmuxSem     = make(chan struct{}, min(12, max(4, runtime.NumCPU()/3)))
+)
 
-func tmuxCmd(args ...string) (string, error) {
-	out, err := exec.Command("tmux", append([]string{"-L", testSocket}, args...)...).CombinedOutput()
+func tmuxCmd(socket string, args ...string) (string, error) {
+	out, err := exec.Command("tmux", append([]string{"-L", socket}, args...)...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -21,12 +27,16 @@ func tmuxRig(t *testing.T) *TmuxBackend {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	tmuxCmd("kill-server")
-	if out, err := tmuxCmd("new-session", "-d", "-s", "base", "-x", "160", "-y", "40"); err != nil {
+	t.Parallel()
+	tmuxSem <- struct{}{}
+	t.Cleanup(func() { <-tmuxSem })
+	sock := fmt.Sprintf("termctl-test-go-%d-%d", os.Getpid(), tmuxTestSeq.Add(1))
+	tmuxCmd(sock, "kill-server")
+	if out, err := tmuxCmd(sock, "new-session", "-d", "-s", "base", "-x", "160", "-y", "40"); err != nil {
 		t.Fatal(out)
 	}
-	t.Cleanup(func() { tmuxCmd("kill-server") })
-	return &TmuxBackend{Socket: testSocket}
+	t.Cleanup(func() { tmuxCmd(sock, "kill-server") })
+	return &TmuxBackend{Socket: sock}
 }
 
 func waitLines(t *testing.T, b *TmuxBackend, p *Pane, ok func([]string) bool) {
@@ -193,7 +203,8 @@ func TestTmuxNoServer(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	b := &TmuxBackend{Socket: "termctl-test-go-none"}
+	t.Parallel()
+	b := &TmuxBackend{Socket: fmt.Sprintf("termctl-test-go-none-%d", os.Getpid())}
 	exec.Command("tmux", "-L", b.Socket, "kill-server").Run()
 	if b.Available() {
 		t.Fatal("no server, but available")
@@ -226,9 +237,9 @@ func TestTmuxServerRefReopensTheSameServer(t *testing.T) {
 }
 
 // tmuxInfo reads a pane's window, process and geometry from tmux itself.
-func tmuxInfo(t *testing.T, id string) (window, pid string, left, top, width, height int) {
+func tmuxInfo(t *testing.T, sock, id string) (window, pid string, left, top, width, height int) {
 	t.Helper()
-	out, err := tmuxCmd("display-message", "-p", "-t", id, "#{window_id} #{pane_pid} #{pane_left} #{pane_top} #{pane_width} #{pane_height}")
+	out, err := tmuxCmd(sock, "display-message", "-p", "-t", id, "#{window_id} #{pane_pid} #{pane_left} #{pane_top} #{pane_width} #{pane_height}")
 	if err != nil {
 		t.Fatal(out)
 	}
@@ -260,14 +271,14 @@ func TestTmuxMoveBreakSwapArrangeKeepTheProcess(t *testing.T) {
 	if err := b.SetLabel(x, "mover"); err != nil {
 		t.Fatal(err)
 	}
-	winX, pid, _, _, _, _ := tmuxInfo(t, x.Native)
-	winY, pidY, _, _, _, _ := tmuxInfo(t, y.Native)
+	winX, pid, _, _, _, _ := tmuxInfo(t, b.Socket, x.Native)
+	winY, pidY, _, _, _, _ := tmuxInfo(t, b.Socket, y.Native)
 	same := func(step string) {
 		t.Helper()
-		if _, p, _, _, _, _ := tmuxInfo(t, x.Native); p != pid {
+		if _, p, _, _, _, _ := tmuxInfo(t, b.Socket, x.Native); p != pid {
 			t.Fatalf("%s: pid %s, want %s", step, p, pid)
 		}
-		if _, p, _, _, _, _ := tmuxInfo(t, y.Native); p != pidY {
+		if _, p, _, _, _, _ := tmuxInfo(t, b.Socket, y.Native); p != pidY {
 			t.Fatalf("%s: y's pid %s, want %s", step, p, pidY)
 		}
 		if p, _ := listed(t, b, x.ID); p.Label != "mover" || p.Process != "sleep" {
@@ -279,10 +290,10 @@ func TestTmuxMoveBreakSwapArrangeKeepTheProcess(t *testing.T) {
 	if _, err := Move(b, panes, p, "tab-of:"+y.ID); err != nil {
 		t.Fatal(err)
 	}
-	if w, _, _, _, _, _ := tmuxInfo(t, x.Native); w != winY {
+	if w, _, _, _, _, _ := tmuxInfo(t, b.Socket, x.Native); w != winY {
 		t.Fatalf("x is in %s, want %s", w, winY)
 	}
-	if out, _ := tmuxCmd("list-windows", "-a", "-F", "#{window_id}"); strings.Contains(out, winX) {
+	if out, _ := tmuxCmd(b.Socket, "list-windows", "-a", "-F", "#{window_id}"); strings.Contains(out, winX) {
 		t.Fatal("the emptied window stayed open")
 	}
 	same("move")
@@ -293,7 +304,7 @@ func TestTmuxMoveBreakSwapArrangeKeepTheProcess(t *testing.T) {
 		t.Fatal(err, m)
 	}
 	idx := func(w string) string {
-		out, _ := tmuxCmd("display-message", "-p", "-t", w, "#{window_index}")
+		out, _ := tmuxCmd(b.Socket, "display-message", "-p", "-t", w, "#{window_index}")
 		return out
 	}
 	if a, b := idx(winY), idx(m.Pane.Tab); b != fmt.Sprint(atoi(a)+1) {
@@ -307,10 +318,10 @@ func TestTmuxMoveBreakSwapArrangeKeepTheProcess(t *testing.T) {
 	if _, err := Swap(b, p, q); err != nil {
 		t.Fatal(err)
 	}
-	if w, _, _, _, _, _ := tmuxInfo(t, x.Native); w != winY {
+	if w, _, _, _, _, _ := tmuxInfo(t, b.Socket, x.Native); w != winY {
 		t.Fatalf("after the swap x is in %s, want %s", w, winY)
 	}
-	if w, _, _, _, _, _ := tmuxInfo(t, y.Native); w != winNew {
+	if w, _, _, _, _, _ := tmuxInfo(t, b.Socket, y.Native); w != winNew {
 		t.Fatalf("after the swap y is in %s, want %s", w, winNew)
 	}
 	same("swap")
@@ -323,7 +334,7 @@ func TestTmuxMoveBreakSwapArrangeKeepTheProcess(t *testing.T) {
 		}
 	}
 	geo := func() [][4]int {
-		out, _ := tmuxCmd("list-panes", "-t", winY, "-F", "#{pane_left} #{pane_top} #{pane_width} #{pane_height}")
+		out, _ := tmuxCmd(b.Socket, "list-panes", "-t", winY, "-F", "#{pane_left} #{pane_top} #{pane_width} #{pane_height}")
 		var g [][4]int
 		for _, line := range strings.Split(out, "\n") {
 			var r [4]int
@@ -346,7 +357,7 @@ func TestTmuxMoveBreakSwapArrangeKeepTheProcess(t *testing.T) {
 	if _, err := Arrange(b, panes, winY, "main-left", x.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, left, top, w, _ := tmuxInfo(t, x.Native); left != 0 || top != 0 || w < 75 || w > 85 {
+	if _, _, left, top, w, _ := tmuxInfo(t, b.Socket, x.Native); left != 0 || top != 0 || w < 75 || w > 85 {
 		t.Fatalf("main-left: x at %d,%d width %d, want the left half of 160", left, top, w)
 	}
 	same("arrange")

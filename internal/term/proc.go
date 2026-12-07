@@ -19,10 +19,11 @@ const (
 	CallTimeout = 30 * time.Second
 	// SendTimeout bounds hc send, which waits until nobody has typed in the pane for about 3 s.
 	SendTimeout = 60 * time.Second
-	// cliWaitDelay is how long a killed CLI's output pipes may stay open, held by a child it forked,
-	// before they are closed: the deadline must end the call even then.
-	cliWaitDelay = time.Second
 )
+
+// cliWaitDelay is how long a killed CLI's output pipes may stay open, held by a child it forked,
+// before they are closed: the deadline must end the call even then.
+var cliWaitDelay = time.Second
 
 // cliTimeout is CallTimeout for a CLI run; tests shorten it.
 var cliTimeout = CallTimeout

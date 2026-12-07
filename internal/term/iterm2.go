@@ -233,7 +233,11 @@ func (b *ITerm2Backend) ListPanes() ([]*Pane, error) {
 		}
 		rows = append(rows, row{s.id, s.tab, strings.TrimPrefix(v[0], "/dev/"), CleanTitle(v[1]), v[2], s.cols, s.rows, s.hidden})
 	}
-	procs, err := processesByTTY()
+	ttys := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ttys = append(ttys, r.tty)
+	}
+	procs, err := processesByTTYFor(ttys)
 	if err != nil {
 		return nil, err
 	}

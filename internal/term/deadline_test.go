@@ -18,8 +18,13 @@ func hungCLI(t *testing.T, name string) string {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	old := cliTimeout
+	oldWait := cliWaitDelay
 	cliTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { cliTimeout = old })
+	cliWaitDelay = 100 * time.Millisecond
+	t.Cleanup(func() {
+		cliTimeout = old
+		cliWaitDelay = oldWait
+	})
 	return dir
 }
 

@@ -15,7 +15,7 @@ const (
 	tmuxLabelOpt = "@termctl_label"
 )
 
-var tmuxFields = []string{"pane_id", "pane_tty", "pane_title", tmuxLabelOpt, "pane_current_path", "pane_current_command", "window_id", "pane_width", "pane_height"}
+var tmuxFields = []string{"pane_id", "pane_tty", "pane_title", tmuxLabelOpt, "pane_current_path", "pane_current_command", "window_id", "pane_width", "pane_height", "socket_path"}
 
 var tmuxKeys = map[string]string{
 	"enter": "Enter", "escape": "Escape", "tab": "Tab", "shift-tab": "BTab", "backspace": "BSpace",
@@ -103,19 +103,6 @@ func (b *TmuxBackend) ServerRef() map[string]string {
 	return map[string]string{"socket_path": parts[0], "pid": parts[1]}
 }
 
-// selfNative trusts TMUX_PANE only when $TMUX names this server: on another socket the same %N is a different pane.
-func (b *TmuxBackend) selfNative() string {
-	pane, env := os.Getenv("TMUX_PANE"), os.Getenv("TMUX")
-	if pane == "" || env == "" {
-		return ""
-	}
-	out, err := b.run("display-message", "-p", "#{socket_path}")
-	if err != nil || strings.TrimSpace(out) != strings.Split(env, ",")[0] {
-		return ""
-	}
-	return pane
-}
-
 func (b *TmuxBackend) ListPanes() ([]*Pane, error) {
 	parts := make([]string, len(tmuxFields))
 	for i, f := range tmuxFields {
@@ -128,12 +115,8 @@ func (b *TmuxBackend) ListPanes() ([]*Pane, error) {
 		}
 		return nil, err
 	}
-	procs, err := processesByTTY()
-	if err != nil {
-		return nil, err
-	}
-	me := b.selfNative()
-	var panes []*Pane
+	var rows [][]string
+	var ttys []string
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if line == "" {
 			continue
@@ -142,6 +125,17 @@ func (b *TmuxBackend) ListPanes() ([]*Pane, error) {
 		if len(f) != len(tmuxFields) {
 			return nil, BackendErr("tmux list-panes: cannot parse line: %q", line)
 		}
+		rows = append(rows, f)
+		ttys = append(ttys, strings.TrimPrefix(f[1], "/dev/"))
+	}
+	procs, err := processesByTTYFor(ttys)
+	if err != nil {
+		return nil, err
+	}
+	envPane, envTmux := os.Getenv("TMUX_PANE"), os.Getenv("TMUX")
+	envSock := strings.Split(envTmux, ",")[0]
+	var panes []*Pane
+	for _, f := range rows {
 		tty := strings.TrimPrefix(f[1], "/dev/")
 		name := mainProcess(procs[tty]).name
 		if name == "" {
@@ -149,9 +143,10 @@ func (b *TmuxBackend) ListPanes() ([]*Pane, error) {
 		}
 		w, _ := strconv.Atoi(f[7])
 		h, _ := strconv.Atoi(f[8])
+		isSelf := envPane != "" && envSock != "" && f[9] == envSock && f[0] == envPane
 		panes = append(panes, &Pane{
 			ID: "tmux:" + f[0], Backend: "tmux", Native: f[0], TTY: tty, Title: CleanTitle(f[2]),
-			Label: f[3], Process: name, Folder: Tilde(f[4]), IsSelf: f[0] == me, Tab: f[6], Width: w, Height: h,
+			Label: f[3], Process: name, Folder: Tilde(f[4]), IsSelf: isSelf, Tab: f[6], Width: w, Height: h,
 		})
 	}
 	return panes, nil
