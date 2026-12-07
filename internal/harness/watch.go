@@ -109,12 +109,13 @@ type Source interface {
 	Signals(leases []*Lease) []Signal
 }
 
-const (
+const readWorkers = 8 // screens read at once
+
+var (
 	WatchInterval     = 3.0
 	IdleWatchInterval = 30.0
 	StatusEvery       = 1.0 // between screen rounds, a backend with a status source is asked this often
 	blockedLook       = 0.5 // the status says blocked: look again this soon when the dialog was not drawn yet
-	readWorkers       = 8   // screens read at once
 	minGap            = 0.5 // the least pause between rounds, however long a round took
 )
 
@@ -1030,13 +1031,12 @@ func (t *Tasks) keepOn(d *Data, owner string) bool {
 	return activeWork(d, owner, t.SenderRef, t.clock().Now()) || hasActiveScope(d, owner, t.SenderRef)
 }
 
-const (
-	// workGrace is how long a pane given work counts as working: a harness takes a moment to show it is busy.
-	workGrace = 15.0
-	// quietRounds is how many rounds in a row the owner's panes must look idle, once one was seen at work,
-	// before the watcher stops: one idle look can fall between two steps of a turn.
-	quietRounds = 3
-)
+// workGrace is how long a pane given work counts as working: a harness takes a moment to show it is busy.
+var workGrace = 15.0
+
+// quietRounds is how many rounds in a row the owner's panes must look idle, once one was seen at work,
+// before the watcher stops: one idle look can fall between two steps of a turn.
+const quietRounds = 3
 
 // panesAtWork: a pane of the owner's that no running task holds is working or blocked: by its program
 // status where the terminal keeps one, else by its screen (a busy pattern), and always with a dialog on it.

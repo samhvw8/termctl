@@ -15,17 +15,20 @@ import (
 
 const (
 	MaxInline      = 800 // longer messages, or multi-line ones, go through a file
-	enterDelay     = 0.4 // TUIs drop an Enter that arrives with the pasted text
-	settle         = 0.5 // let the screen react to what we sent before judging it
-	submitSettle   = 0.7 // how long a TUI gets to take a submitted line off its input
 	submitRetries  = 3
-	submitConfirm  = 1.0  // the first empty input line must look empty again this much later, unless the harness went busy
-	typedLook      = 10.0 // how long typed text gets to show on the input line before Enter
-	startStable    = 3.0  // a starting harness must hold a stable screen this long: late startup banners redraw it
-	interruptLook  = 2.0  // how long a stopped harness gets to put a queued message back on its input line
-	poll           = 0.25
 	DefaultTimeout = 120.0
 	captureLines   = 200
+)
+
+var (
+	enterDelay    = 0.4  // TUIs drop an Enter that arrives with the pasted text
+	settle        = 0.5  // let the screen react to what we sent before judging it
+	submitSettle  = 0.7  // how long a TUI gets to take a submitted line off its input
+	submitConfirm = 1.0  // the first empty input line must look empty again this much later, unless the harness went busy
+	typedLook     = 10.0 // how long typed text gets to show on the input line before Enter
+	startStable   = 3.0  // a starting harness must hold a stable screen this long: late startup banners redraw it
+	interruptLook = 2.0  // how long a stopped harness gets to put a queued message back on its input line
+	poll          = 0.25
 )
 
 // Clock is wall time and sleeping, in seconds.
@@ -404,21 +407,24 @@ func (o *Ops) WaitIdle(p *term.Pane, timeout float64, prof *Profile) error {
 }
 
 // startAsk is how long a prompt must stay on a starting harness before the wait gives up on it.
-const startAsk = 2.0
+var startAsk = 2.0
 
 // trustPrompt is the folder-trust question Claude Code and agy ask before their first start in a folder.
 var trustPrompt = regexp.MustCompile(`(?i)\btrust (this folder|the files in this folder)\b`)
 
-// startupPrompt names what a starting harness waits on, or "": the terminal's "waiting" report (iTerm2, hc)
-// while the profile finds no input line on screen, else the trust question on the screen (tmux and Rex report
-// no status). A native "waiting" beside a visible input line is no prompt: on 2026-11-19 iTerm2 reported agy
-// waiting ("Sign in required") for over 2 s while its input line was already drawn, and task new failed.
+// startupPrompt names what a starting harness waits on, or "": the terminal's "waiting" or "blocked"
+// report (iTerm2, Rex, hc) while the profile finds no input line on screen, else the trust question on
+// the screen (tmux reports no status). A native "waiting" beside a visible input line is no prompt: on
+// 2026-11-19 iTerm2 reported agy waiting ("Sign in required") for over 2 s while its input line was already
+// drawn, and task new failed.
 func startupPrompt(native string, lines []string, prof *Profile) string {
-	if strings.HasPrefix(native, "waiting") && (prof.ReadInput == nil || prof.ReadInput(lines) == nil) {
-		if d := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(native, "waiting"), ":")); d != "" {
-			return d
+	for _, prefix := range []string{"waiting", "blocked"} {
+		if strings.HasPrefix(native, prefix) && (prof.ReadInput == nil || prof.ReadInput(lines) == nil) {
+			if d := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(native, prefix), ":")); d != "" {
+				return d
+			}
+			return prefix
 		}
-		return "waiting"
 	}
 	tail := lines
 	if len(tail) > 12 {
@@ -499,7 +505,7 @@ func (o *Ops) waitIdle(p *term.Pane, timeout float64, prof *Profile, starting bo
 }
 
 // shellCheck is how often a stable generic pane is listed again to see whether a shell is in front.
-const shellCheck = 1.0
+var shellCheck = 1.0
 
 // shellIdle reports whether a shell is the pane's foreground program. A shell prompt ($, %, #) is no input
 // line the generic reader knows, and no backend reports a status for a plain shell, so without this a
@@ -824,16 +830,24 @@ func (o *Ops) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, err
 	if title == "" {
 		title = opts.Label
 	}
+	auto := where == "auto"
 	var at *term.Pane
-	if where == "auto" {
+	if auto {
 		where, at = term.PlaceFor(o.Backend, where, opts.Owned)
 	}
-	var p *term.Pane
-	var err error
-	if a, ok := o.Backend.(term.Anchored); ok && at != nil {
-		p, err = a.SpawnAt(at, where, cmd, cwd, title)
-	} else {
-		p, err = o.Backend.Spawn(where, cmd, cwd, title)
+	spawnOnce := func(target *term.Pane, place string) (*term.Pane, error) {
+		if a, ok := o.Backend.(term.Anchored); ok && target != nil {
+			return a.SpawnAt(target, place, cmd, cwd, title)
+		}
+		return o.Backend.Spawn(place, cmd, cwd, title)
+	}
+	p, err := spawnOnce(at, where)
+	if err != nil && auto && at != nil {
+		// Retry placement once if the chosen anchor pane closed between PlaceFor and SpawnAt (e.g., closeDeferred).
+		w2, at2 := term.PlaceFor(o.Backend, "auto", opts.Owned)
+		if at2 == nil || at2.ID != at.ID {
+			p, err = spawnOnce(at2, w2)
+		}
 	}
 	if err != nil {
 		return nil, err

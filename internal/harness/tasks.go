@@ -547,6 +547,18 @@ func (t *Tasks) markExited(d *Data, id string, code *int) bool {
 
 // Exited is called from the worker's pane when its harness ends. Reconcile is the fallback.
 func (t *Tasks) Exited(id string, code int) (*Task, error) {
+	// If the pane itself is already gone (kill-pane raced ahead of the exit hook), mark it lost via Reconcile.
+	if d, rerr := t.Reg.Read(); rerr == nil {
+		if j, l, ferr := t.find(d, id); ferr == nil && t.Backend != nil && l.Pane != "" &&
+			(t.Sender == nil || t.Sender.ID == l.Pane || t.Sender.ID == l.Owner) {
+			if _, p, perr := t.paneByID(l.Pane, l.Ref); perr == nil && p == nil {
+				_ = t.Reconcile()
+				if dNow, err := t.Reg.Read(); err == nil {
+					return dNow.TaskView(j.ID), nil
+				}
+			}
+		}
+	}
 	var tid string
 	var queued bool
 	err := t.Reg.Update(func(d *Data) error {

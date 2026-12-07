@@ -41,6 +41,7 @@ func wantCode(t *testing.T, err error, code int) {
 func typed(r *opsRig) []string { return r.b.Typed(r.t.ID) }
 
 func TestMsgSendsTaggedLineThenEnter(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	if _, err := r.ops.Msg(r.t, "hello there", MsgOpts{}); err != nil {
 		t.Fatal(err)
@@ -51,6 +52,7 @@ func TestMsgSendsTaggedLineThenEnter(t *testing.T) {
 }
 
 func TestMsgRefusesDraft(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.State[r.t.ID].Input = "half typed"
 	_, err := r.ops.Msg(r.t, "hello", MsgOpts{})
@@ -62,6 +64,7 @@ func TestMsgRefusesDraft(t *testing.T) {
 
 // msg --force wipes a draft with ctrl-u before it types: a joined draft garbles the message.
 func TestMsgForceWipesDraftThenSends(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.State[r.t.ID].Input = "half typed"
 	if _, err := r.ops.Msg(r.t, "hello", MsgOpts{Force: true}); err != nil {
@@ -74,6 +77,7 @@ func TestMsgForceWipesDraftThenSends(t *testing.T) {
 
 // With no draft, --force types nothing extra.
 func TestMsgForceWithoutDraftSendsNoCtrlU(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	if _, err := r.ops.Msg(r.t, "hello", MsgOpts{Force: true}); err != nil {
 		t.Fatal(err)
@@ -84,6 +88,7 @@ func TestMsgForceWithoutDraftSendsNoCtrlU(t *testing.T) {
 }
 
 func TestLongAndMultilineGoToFile(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{strings.Repeat("x", 801), "line one\nline two"} {
 		r := newOps(t)
 		if _, err := r.ops.Msg(r.t, body, MsgOpts{}); err != nil {
@@ -110,6 +115,7 @@ func TestLongAndMultilineGoToFile(t *testing.T) {
 }
 
 func TestMessageAtLimitStaysInline(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.ops.Msg(r.t, strings.Repeat("y", 800), MsgOpts{})
 	if strings.Contains(typed(r)[0], "Long message") {
@@ -118,6 +124,7 @@ func TestMessageAtLimitStaysInline(t *testing.T) {
 }
 
 func TestMessageIsSanitised(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.ops.Msg(r.t, "a\rb\x1bc", MsgOpts{})
 	if typed(r)[0] != "text:a bc — "+tag {
@@ -126,12 +133,14 @@ func TestMessageIsSanitised(t *testing.T) {
 }
 
 func TestEmptyMessageRefused(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	_, err := r.ops.Msg(r.t, "   ", MsgOpts{})
 	wantCode(t, err, 2)
 }
 
 func TestClearFirstOrdering(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	if _, err := r.ops.Msg(r.t, "after clear", MsgOpts{ClearFirst: true, Timeout: 120}); err != nil {
 		t.Fatal(err)
@@ -163,6 +172,7 @@ func TestClearFirstOrdering(t *testing.T) {
 }
 
 func TestClearFirstRefusesDraftBeforeSending(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.State[r.t.ID].Input = "draft"
 	_, err := r.ops.Msg(r.t, "x", MsgOpts{ClearFirst: true})
@@ -173,6 +183,7 @@ func TestClearFirstRefusesDraftBeforeSending(t *testing.T) {
 }
 
 func TestClearFirstForceWipesDraft(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.State[r.t.ID].Input = "draft"
 	if _, err := r.ops.Msg(r.t, "x", MsgOpts{ClearFirst: true, Force: true, Timeout: 60}); err != nil {
@@ -184,6 +195,7 @@ func TestClearFirstForceWipesDraft(t *testing.T) {
 }
 
 func TestClearFirstRefusesWhenSlashStaysInInput(t *testing.T) {
+	t.Parallel()
 	// Enter was ignored: /clear is still typed. Appending would recreate the original bug.
 	r := newOps(t)
 	r.b.KeepClearText = true
@@ -195,6 +207,7 @@ func TestClearFirstRefusesWhenSlashStaysInInput(t *testing.T) {
 }
 
 func TestSlash(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	if err := r.ops.Slash(r.t, "/compact", false, false, 0); err != nil {
 		t.Fatal(err)
@@ -207,6 +220,7 @@ func TestSlash(t *testing.T) {
 }
 
 func TestSlashDraftRefusal(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.State[r.t.ID].Input = "draft"
 	wantCode(t, r.ops.Slash(r.t, "/compact", false, false, 0), 4)
@@ -216,6 +230,7 @@ func TestSlashDraftRefusal(t *testing.T) {
 }
 
 func TestClearWaitsForIdle(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	if err := r.ops.Clear(r.t, false, 60); err != nil {
 		t.Fatal(err)
@@ -226,6 +241,7 @@ func TestClearWaitsForIdle(t *testing.T) {
 }
 
 func TestWaitIdleTimesOut(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.State[r.t.ID].Busy = 1 << 30
 	wantCode(t, r.ops.WaitIdle(r.t, 5, nil), 5)
@@ -234,6 +250,7 @@ func TestWaitIdleTimesOut(t *testing.T) {
 // A plain shell draws "sh-3.2$", which the generic reader does not take for an input line, and no backend
 // reports its status: it counts as idle once the screen is stable and a shell is the pane's foreground.
 func TestWaitIdleTakesAShellInFrontAsIdle(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.State[r.t.ID].ShellPrompt = "sh-3.2$ "
 	r.t.Process = "python3" // the pane as spawn saw it; ListPanes says what runs now
@@ -254,6 +271,7 @@ func TestWaitIdleTakesAShellInFrontAsIdle(t *testing.T) {
 }
 
 func TestMsgNeedsSender(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	ops := NewOps(r.b, nil, r.clock, t.TempDir())
 	_, err := ops.Msg(r.t, "hi", MsgOpts{})
@@ -261,6 +279,7 @@ func TestMsgNeedsSender(t *testing.T) {
 }
 
 func TestSelfAndAmbiguousTargets(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	_, err := r.ops.Pick("me-label")
 	wantCode(t, err, 2)
@@ -276,6 +295,7 @@ func TestSelfAndAmbiguousTargets(t *testing.T) {
 }
 
 func TestSpawnWaitsReadyThenSubmits(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	p, err := r.ops.Spawn("generic", "tab", "/tmp/x", SpawnOpts{Prompt: "do the thing", Label: "worker", Command: "fake-cmd --flag", Timeout: 60})
 	if err != nil {
@@ -290,6 +310,7 @@ func TestSpawnWaitsReadyThenSubmits(t *testing.T) {
 }
 
 func TestSpawnMultilinePromptGoesToFile(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	p, _ := r.ops.Spawn("generic", "tab", "/tmp/x", SpawnOpts{Prompt: "a\nb", Command: "c", Timeout: 60})
 	line := r.b.Typed(p.ID)[0]
@@ -299,6 +320,7 @@ func TestSpawnMultilinePromptGoesToFile(t *testing.T) {
 }
 
 func TestSpawnUsage(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	_, err := r.ops.Spawn("nonsense", "tab", "/tmp", SpawnOpts{})
 	wantCode(t, err, 2)
@@ -308,6 +330,7 @@ func TestSpawnUsage(t *testing.T) {
 }
 
 func TestInterrupt(t *testing.T) {
+	t.Parallel()
 	claude := termtest.MakePane(1, "", "c", "", "claude")
 	open := termtest.MakePane(2, "", "o", "", "opencode")
 	b := termtest.New([]*term.Pane{claude, open}, nil)
@@ -326,6 +349,7 @@ func TestInterrupt(t *testing.T) {
 }
 
 func TestSubmitPressesEnterAgainWhenTheTextStays(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.DropEnters = 1
 	if _, err := r.ops.Msg(r.t, "long text", MsgOpts{}); err != nil {
@@ -341,6 +365,7 @@ func TestSubmitPressesEnterAgainWhenTheTextStays(t *testing.T) {
 }
 
 func TestSubmitFailsLoudlyWhenTheTextNeverGoes(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.DropEnters = 100
 	_, err := r.ops.Msg(r.t, "stuck", MsgOpts{})
@@ -353,6 +378,7 @@ func TestSubmitFailsLoudlyWhenTheTextNeverGoes(t *testing.T) {
 // The incident: a message queued on a busy harness came back as a draft when the turn was interrupted,
 // and interrupt said nothing, so the sender thought the target was working on it.
 func TestInterruptReportsAQueuedMessagePutBack(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	r.b.State[r.t.ID].Queued = tag + strings.Repeat(" padding", 30) + " read the brief"
 	keys, _, err := r.ops.Interrupt(r.t, "")
@@ -363,6 +389,7 @@ func TestInterruptReportsAQueuedMessagePutBack(t *testing.T) {
 }
 
 func TestInterruptWithAnEmptyLineIsFine(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	if _, _, err := r.ops.Interrupt(r.t, ""); err != nil {
 		t.Fatal(err)
@@ -386,6 +413,7 @@ func TestInterruptLeavesAnOlderDraftAlone(t *testing.T) {
 }
 
 func TestMsgSaysWhenTheTargetIsWorking(t *testing.T) {
+	t.Parallel()
 	r := newOps(t)
 	sent, err := r.ops.Msg(r.t, "hello", MsgOpts{})
 	if err != nil || sent.Busy {
@@ -417,6 +445,7 @@ func TestSubmitWarnsWhenItCannotConfirm(t *testing.T) {
 
 // The trust screen from a real start of Claude Code on tmux (2026-11-18), and a screen that only quotes the words.
 func TestStartupPromptReadsTheRealTrustScreen(t *testing.T) {
+	t.Parallel()
 	trust := []string{
 		" Quick safety check: Is this a project you created or one you trust? (Like your",
 		" own code, a well-known open source project, or work from your team). If not,",
@@ -435,11 +464,67 @@ func TestStartupPromptReadsTheRealTrustScreen(t *testing.T) {
 		{"", trust, "trust this folder"},
 		{"waiting: Trust this folder?", nil, "Trust this folder?"},
 		{"waiting", nil, "waiting"},
+		{"blocked: Trust this folder?", nil, "Trust this folder?"},
+		{"blocked", nil, "blocked"},
+		{"blocked: Trust?", []string{strings.Repeat("─", 40), "❯ ", strings.Repeat("─", 40)}, ""},
 		{"idle", []string{"❯ ", "? for shortcuts"}, ""},
 		{"working", nil, ""},
 	} {
 		if got := startupPrompt(c.native, c.lines, Profiles["claude"]); got != c.want {
 			t.Errorf("startupPrompt(%q) = %q, want %q", c.native, got, c.want)
 		}
+	}
+}
+
+func TestDefaultTimingsUntagged(t *testing.T) {
+	t.Parallel()
+	if WatchInterval != 3.0 || IdleWatchInterval != 30.0 || workGrace != 15.0 ||
+		startStable != 3.0 || startAsk != 2.0 || typedLook != 10.0 ||
+		enterDelay != 0.4 || settle != 0.5 || submitSettle != 0.7 ||
+		submitConfirm != 1.0 || poll != 0.25 || shellCheck != 1.0 {
+		t.Fatalf("unexpected untagged production timing: WatchInterval=%v IdleWatchInterval=%v workGrace=%v startStable=%v startAsk=%v typedLook=%v enterDelay=%v settle=%v submitSettle=%v submitConfirm=%v poll=%v shellCheck=%v",
+			WatchInterval, IdleWatchInterval, workGrace, startStable, startAsk, typedLook, enterDelay, settle, submitSettle, submitConfirm, poll, shellCheck)
+	}
+}
+
+type anchoredVanishingFake struct {
+	*termtest.Fake
+	vanishID string
+	anchors  []string
+}
+
+func (a *anchoredVanishingFake) SpawnAt(anchor *term.Pane, where, cmd, cwd, title string) (*term.Pane, error) {
+	a.anchors = append(a.anchors, anchor.ID)
+	if anchor.ID == a.vanishID {
+		kept := a.Panes[:0]
+		for _, p := range a.Panes {
+			if p.ID != a.vanishID {
+				kept = append(kept, p)
+			}
+		}
+		a.Panes = kept
+		return nil, term.BackendErr("can't find pane: %s", anchor.ID)
+	}
+	p, err := a.Fake.Spawn(where, cmd, cwd, title)
+	if err == nil {
+		p.Process = "zsh"
+	}
+	return p, err
+}
+
+func TestSpawnAutoRetriesWhenChosenAnchorCloses(t *testing.T) {
+	t.Parallel()
+	me := termtest.MakePane(1, "lead", "", "/w", "omp")
+	me.IsSelf, me.Tab, me.Width, me.Height = true, "tab1", 100, 50
+	sib := termtest.MakePane(2, "sib", "", "/w", "generic")
+	sib.Tab, sib.Width, sib.Height = "tab1", 100, 50
+	b := &anchoredVanishingFake{Fake: termtest.New([]*term.Pane{me, sib}, nil), vanishID: sib.ID}
+	ops := NewOps(b, me, &termtest.Clock{}, t.TempDir())
+	p, err := ops.Spawn("generic", "auto", "/w", SpawnOpts{Command: "x", Timeout: 10})
+	if err != nil {
+		t.Fatalf("expected retry on fallback anchor, got err=%v (anchors=%v)", err, b.anchors)
+	}
+	if p == nil || len(b.anchors) != 2 || b.anchors[0] != sib.ID || b.anchors[1] != me.ID {
+		t.Fatalf("unexpected retry sequence: p=%+v anchors=%v", p, b.anchors)
 	}
 }

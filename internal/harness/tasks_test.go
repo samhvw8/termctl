@@ -106,6 +106,7 @@ func (r *rig) data() *Data {
 }
 
 func TestNewSpawnsAndSubmitsBriefWithFooter(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "write docs"})
 	if x.Status != "running" || x.Owner != r.owner.ID || x.Depth != 1 {
@@ -128,6 +129,7 @@ func TestNewSpawnsAndSubmitsBriefWithFooter(t *testing.T) {
 }
 
 func TestLongBriefGoesThroughItsFile(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Brief: "line one\nline two"})
 	line := r.b.Texts(x.Pane)[0]
@@ -141,6 +143,7 @@ func TestLongBriefGoesThroughItsFile(t *testing.T) {
 }
 
 func TestNewUsage(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	_, err := r.tasks.New(NewOpts{Harness: "generic", Title: "x", Cwd: "/w", Command: "c"})
 	wantCode(t, err, 2)
@@ -167,6 +170,7 @@ func TestMaxRunningTasksPerOwner(t *testing.T) {
 }
 
 func TestFinishedTasksFreeTheirSlot(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	var first *Task
 	for i := 0; i < 6; i++ {
@@ -205,6 +209,7 @@ func TestDepthLimit(t *testing.T) {
 }
 
 func TestFailedSpawnReleasesTheSlot(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.b.FailSpawn = true
 	_, err := r.new(t, nil, NewOpts{})
@@ -217,6 +222,7 @@ func TestFailedSpawnReleasesTheSlot(t *testing.T) {
 }
 
 func TestHarnessNotReadyMarksFailedAndKeepsPaneClosable(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.tasks.spawnHook = func(p *term.Pane) { r.b.State[p.ID].Busy = 1 << 30 } // its prompt never appears
 	_, err := r.new(t, nil, NewOpts{Timeout: 5})
@@ -231,6 +237,7 @@ func TestHarnessNotReadyMarksFailedAndKeepsPaneClosable(t *testing.T) {
 // itself: task new fails within seconds, not after its 120 s timeout, keeps the pane, and names the way on.
 // The prompt is the user's decision, so nothing answers it. Real screen: the journal of 2026-11-18.
 func TestStartupPromptFailsFastAndThePaneCanBeReused(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	var pane *term.Pane
 	r.tasks.spawnHook = func(p *term.Pane) {
@@ -263,6 +270,7 @@ func TestStartupPromptFailsFastAndThePaneCanBeReused(t *testing.T) {
 // and task new failed with exit 5 (2026-11-19). A native "waiting" counts as a startup prompt only when the
 // profile finds no input line; the harness at its input line is idle.
 func TestNativeWaitingBesideAnInputLineIsNoStartupPrompt(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.tasks.spawnHook = func(p *term.Pane) { r.b.Natives[p.ID] = "waiting: Sign in required" } // its input line is drawn
 	x, err := r.new(t, nil, NewOpts{Harness: "claude"})
@@ -276,6 +284,7 @@ func TestNativeWaitingBesideAnInputLineIsNoStartupPrompt(t *testing.T) {
 
 // tmux and Rex report no status: the prompt on the screen is enough.
 func TestStartupTrustPromptOnTheScreenAlone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.tasks.spawnHook = func(p *term.Pane) {
 		r.b.State[p.ID].Log = []string{" Security guide", "", " ❯ No, exit", "   Yes, I trust this folder", "", " Enter to confirm · Esc to cancel"}
@@ -292,6 +301,7 @@ func TestStartupTrustPromptOnTheScreenAlone(t *testing.T) {
 // terminal's own idle report, held for the profile's stable time, stands in for it; a calibrated profile
 // still needs its input line.
 func TestUncalibratedHarnessIsReadyOnASustainedNativeIdle(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.tasks.spawnHook = func(p *term.Pane) {
 		r.b.State[p.ID].Busy = 1 << 30 // a screen with no input line the generic reader knows
@@ -311,6 +321,7 @@ func TestUncalibratedHarnessIsReadyOnASustainedNativeIdle(t *testing.T) {
 }
 
 func TestDoneSetsStatus(t *testing.T) {
+	t.Parallel()
 	for reported, stored := range map[string]string{"ok": "ready", "failed": "failed", "blocked": "blocked"} {
 		r := newRig(t)
 		x := r.mustNew(t, nil, NewOpts{})
@@ -325,6 +336,7 @@ func TestDoneSetsStatus(t *testing.T) {
 }
 
 func TestDoneTwiceIsRefused(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.as(r.pane(x))
@@ -339,6 +351,7 @@ func TestDoneTwiceIsRefused(t *testing.T) {
 }
 
 func TestBlockedCanFinish(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.as(r.pane(x))
@@ -349,6 +362,7 @@ func TestBlockedCanFinish(t *testing.T) {
 }
 
 func TestDoneUsage(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.as(r.pane(x))
@@ -364,6 +378,7 @@ func TestDoneUsage(t *testing.T) {
 }
 
 func TestUnrelatedPaneCannotReport(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	_, err := r.as(r.other).Done(x.ID, "ok", "not mine", "")
@@ -374,6 +389,7 @@ func TestUnrelatedPaneCannotReport(t *testing.T) {
 }
 
 func TestIDPrefixAndUnknown(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	if r.get(t, x.ID[:4]).ID != x.ID {
@@ -384,6 +400,7 @@ func TestIDPrefixAndUnknown(t *testing.T) {
 }
 
 func TestSend(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	if err := r.tasks.Send(x.ID, "one more thing", false); err != nil {
@@ -397,6 +414,7 @@ func TestSend(t *testing.T) {
 }
 
 func TestSendReopensAFinishedTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "blocked", "stuck")
@@ -409,6 +427,7 @@ func TestSendReopensAFinishedTask(t *testing.T) {
 }
 
 func TestSendToLostTaskRefused(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.Close(r.pane(x))
@@ -416,6 +435,7 @@ func TestSendToLostTaskRefused(t *testing.T) {
 }
 
 func TestGonePaneBecomesLost(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.Close(r.pane(x))
@@ -425,6 +445,7 @@ func TestGonePaneBecomesLost(t *testing.T) {
 }
 
 func TestBackendFailureIsNotLost(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.FailList = true
@@ -434,6 +455,7 @@ func TestBackendFailureIsNotLost(t *testing.T) {
 }
 
 func TestRestartedServerMeansLost(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.reg.Update(func(d *Data) error { taskLease(d, x.ID).Ref = map[string]string{"pid": "111"}; return nil })
@@ -444,6 +466,7 @@ func TestRestartedServerMeansLost(t *testing.T) {
 }
 
 func TestAcceptedTaskIsNotReconciled(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -455,6 +478,7 @@ func TestAcceptedTaskIsNotReconciled(t *testing.T) {
 }
 
 func TestReadyTaskWithGonePaneIsLost(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -465,6 +489,7 @@ func TestReadyTaskWithGonePaneIsLost(t *testing.T) {
 }
 
 func TestStaleReservationBecomesLost(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.reg.Update(func(d *Data) error {
 		seedTask(d, &Task{ID: "tabc", Status: "running", Owner: r.owner.ID, Started: r.clock.T})
@@ -480,6 +505,7 @@ func TestStaleReservationBecomesLost(t *testing.T) {
 }
 
 func TestDoneNotifiesOwner(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "all good")
@@ -493,6 +519,7 @@ func TestDoneNotifiesOwner(t *testing.T) {
 }
 
 func TestDraftOnOwnerKeepsNotificationPending(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.State[r.owner.ID].Input = "owner typing"
@@ -514,6 +541,7 @@ func TestDraftOnOwnerKeepsNotificationPending(t *testing.T) {
 }
 
 func TestPendingDeliveredOnceTheDraftIsGone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	st := r.b.State[r.owner.ID]
@@ -532,6 +560,7 @@ func TestPendingDeliveredOnceTheDraftIsGone(t *testing.T) {
 }
 
 func TestClaimedNotificationIsNotDeliveredTwice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	st := r.b.State[r.owner.ID]
@@ -567,6 +596,7 @@ func (s *slowSend) SendText(p *term.Pane, text string) error {
 
 // A claim outlives the slowest delivery, so a second flusher never takes over a notice still being delivered.
 func TestSlowDeliveryIsNotDeliveredTwice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	st := r.b.State[r.owner.ID]
@@ -594,12 +624,14 @@ func TestSlowDeliveryIsNotDeliveredTwice(t *testing.T) {
 
 // claimTTL must exceed the longest a delivery can take while every backend call stays inside its deadline.
 func TestClaimOutlastsTheLongestDelivery(t *testing.T) {
+	t.Parallel()
 	if bound := deliveryBound(); claimTTL <= bound {
 		t.Fatalf("claimTTL %gs is not above the longest delivery, %gs", claimTTL, bound)
 	}
 }
 
 func TestNotificationToGoneOwner(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.as(r.pane(x))
@@ -611,6 +643,7 @@ func TestNotificationToGoneOwner(t *testing.T) {
 }
 
 func TestPendingExpires(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.State[r.owner.ID].Input = "owner typing"
@@ -623,6 +656,7 @@ func TestPendingExpires(t *testing.T) {
 }
 
 func TestLongSummaryUsesTheFileRule(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", strings.Repeat("z", 900))
@@ -633,6 +667,7 @@ func TestLongSummaryUsesTheFileRule(t *testing.T) {
 }
 
 func TestLs(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	mine := r.mustNew(t, nil, NewOpts{})
 	theirs := r.mustNew(t, r.as(r.other), NewOpts{})
@@ -653,6 +688,7 @@ func TestLs(t *testing.T) {
 }
 
 func TestWait(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.as(r.pane(x))
@@ -667,6 +703,7 @@ func TestWait(t *testing.T) {
 }
 
 func TestWaitTimesOut(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	_, err := r.tasks.Wait(x.ID, false, 10)
@@ -674,6 +711,7 @@ func TestWaitTimesOut(t *testing.T) {
 }
 
 func TestWaitAnyReturnsEachResultOnce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	a := r.mustNew(t, nil, NewOpts{})
 	b := r.mustNew(t, nil, NewOpts{})
@@ -691,6 +729,7 @@ func TestWaitAnyReturnsEachResultOnce(t *testing.T) {
 }
 
 func TestWaitAnyTimesOutWhileRunning(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.mustNew(t, nil, NewOpts{})
 	_, err := r.tasks.Wait("", true, 5)
@@ -698,6 +737,7 @@ func TestWaitAnyTimesOutWhileRunning(t *testing.T) {
 }
 
 func TestWaitReturnsOnLost(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.Close(r.pane(x))
@@ -707,6 +747,7 @@ func TestWaitReturnsOnLost(t *testing.T) {
 }
 
 func TestTaskCloseRules(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	_, err := r.tasks.Close(x.ID, false)
@@ -724,6 +765,7 @@ func TestTaskCloseRules(t *testing.T) {
 }
 
 func TestTaskCloseBeforeAcceptIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"ok", "failed", "blocked"} {
 		r := newRig(t)
 		x := r.mustNew(t, nil, NewOpts{})
@@ -743,6 +785,7 @@ func TestTaskCloseBeforeAcceptIsRefused(t *testing.T) {
 }
 
 func TestCloseAfterAcceptIgnoresBusy(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -759,6 +802,7 @@ func TestCloseAfterAcceptIgnoresBusy(t *testing.T) {
 }
 
 func TestTaskCloseWithPaneAlreadyGone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -772,6 +816,7 @@ func TestTaskCloseWithPaneAlreadyGone(t *testing.T) {
 }
 
 func TestTaskCloseNeverClosesSelf(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.pane(x)
@@ -784,6 +829,7 @@ func TestTaskCloseNeverClosesSelf(t *testing.T) {
 }
 
 func TestReuseClearsThenSubmits(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Reuse: "other"})
 	typedText := r.b.Texts(r.other.ID)
@@ -796,6 +842,7 @@ func TestReuseClearsThenSubmits(t *testing.T) {
 }
 
 func TestReuseRefusals(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.b.Natives[r.other.ID] = "working: something"
 	_, err := r.new(t, nil, NewOpts{Reuse: "other", Timeout: 5})
@@ -823,6 +870,7 @@ func TestReuseRefusals(t *testing.T) {
 }
 
 func TestClosingAReusedTaskLeavesThePane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{Reuse: "other"})
 	r.as(r.other).Done(x.ID, "ok", "x", "")
@@ -843,6 +891,7 @@ func spawned(t *testing.T, r *rig) *term.Pane {
 }
 
 func TestCloseOwnedIdlePane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := spawned(t, r)
 	if r.data().Created[p.ID] == nil {
@@ -857,6 +906,7 @@ func TestCloseOwnedIdlePane(t *testing.T) {
 }
 
 func TestCloseRefusesUnownedPane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	_, err := r.tasks.ClosePane("other", false)
 	wantCode(t, err, 6)
@@ -869,6 +919,7 @@ func TestCloseRefusesUnownedPane(t *testing.T) {
 }
 
 func TestCloseRefusesBusyPane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := spawned(t, r)
 	r.b.Natives[p.ID] = "working: long job"
@@ -883,6 +934,7 @@ func TestCloseRefusesBusyPane(t *testing.T) {
 }
 
 func TestCloseRefusesSelfEvenWithForce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	_, err := r.tasks.ClosePane("owner", true)
 	wantCode(t, err, 2)
@@ -892,6 +944,7 @@ func TestCloseRefusesSelfEvenWithForce(t *testing.T) {
 }
 
 func TestCloseRefusesPaneOfRunningTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	_, err := r.tasks.ClosePane(x.ID, false)
@@ -902,6 +955,7 @@ func TestCloseRefusesPaneOfRunningTask(t *testing.T) {
 }
 
 func TestCloseStaleRecordIsNotOwned(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	p := spawned(t, r)
 	r.reg.Update(func(d *Data) error { d.Created[p.ID].Ref = map[string]string{"pid": "111"}; return nil })
@@ -911,6 +965,7 @@ func TestCloseStaleRecordIsNotOwned(t *testing.T) {
 }
 
 func TestRegistryFieldNamesAreStable(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.mustNew(t, nil, NewOpts{})
 	raw, _ := os.ReadFile(r.reg.Path)
@@ -924,6 +979,7 @@ func TestRegistryFieldNamesAreStable(t *testing.T) {
 // --- lead-owned lifecycle ------------------------------------------------
 
 func TestAcceptFinishesAReadyTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -934,6 +990,7 @@ func TestAcceptFinishesAReadyTask(t *testing.T) {
 }
 
 func TestAcceptClose(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -944,6 +1001,7 @@ func TestAcceptClose(t *testing.T) {
 }
 
 func TestOnlyTheOwnerAccepts(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -957,6 +1015,7 @@ func TestOnlyTheOwnerAccepts(t *testing.T) {
 }
 
 func TestAcceptNeedsAReadyTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	_, err := r.tasks.Accept(x.ID, false) // still running
@@ -970,6 +1029,7 @@ func TestAcceptNeedsAReadyTask(t *testing.T) {
 }
 
 func TestTaskDoneNeverMeansDoneEvenFromTheOwner(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	d, err := r.tasks.Done(x.ID, "ok", "owner reports", "")
@@ -979,6 +1039,7 @@ func TestTaskDoneNeverMeansDoneEvenFromTheOwner(t *testing.T) {
 }
 
 func TestFollowUpRounds(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	if x.Round != 1 {
@@ -1009,6 +1070,7 @@ func TestFollowUpRounds(t *testing.T) {
 }
 
 func TestFooterExplainsReady(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	if !strings.Contains(r.b.Texts(x.Pane)[0], "`task done` tells the lead you are ready; keep this session open.") {
@@ -1017,6 +1079,7 @@ func TestFooterExplainsReady(t *testing.T) {
 }
 
 func TestClosePaneRefusesUnacceptedTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -1025,6 +1088,7 @@ func TestClosePaneRefusesUnacceptedTask(t *testing.T) {
 }
 
 func TestReadyTasksFreeARunningSlotButStillHoldThePane(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
@@ -1035,6 +1099,7 @@ func TestReadyTasksFreeARunningSlotButStillHoldThePane(t *testing.T) {
 // --- harness exit --------------------------------------------------------
 
 func TestSpawnKeepsAShellAfterTheHarness(t *testing.T) {
+	t.Parallel()
 	got := SurvivingCommand("claude --model haiku", "")
 	if !strings.HasPrefix(got, "claude --model haiku; s=$?;") || !strings.HasSuffix(got, `exec "${SHELL:-/bin/sh}" -l`) {
 		t.Fatal(got)
@@ -1046,6 +1111,7 @@ func TestSpawnKeepsAShellAfterTheHarness(t *testing.T) {
 }
 
 func TestTaskSpawnCommandLeavesAShell(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	if !strings.Contains(r.b.Events[0].Text, "exec") || !strings.Contains(r.b.Events[0].Text, "task exited "+x.ID) {
@@ -1054,6 +1120,7 @@ func TestTaskSpawnCommandLeavesAShell(t *testing.T) {
 }
 
 func TestPlainSpawnAlsoLeavesAShell(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	spawned(t, r)
 	if !strings.Contains(r.b.Events[0].Text, "exec") {
@@ -1062,6 +1129,7 @@ func TestPlainSpawnAlsoLeavesAShell(t *testing.T) {
 }
 
 func TestExitedHarnessIsDetectedAndOwnerTold(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.pane(x).Process = "zsh" // the harness is gone, the shell is what remains
@@ -1082,6 +1150,7 @@ func TestExitedHarnessIsDetectedAndOwnerTold(t *testing.T) {
 }
 
 func TestExitedKeepsAReadyWorkersSummary(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	p := r.pane(x)
@@ -1093,6 +1162,7 @@ func TestExitedKeepsAReadyWorkersSummary(t *testing.T) {
 }
 
 func TestFailedStaysFailedWhenTheHarnessExits(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	p := r.pane(x)
@@ -1104,6 +1174,7 @@ func TestFailedStaysFailedWhenTheHarnessExits(t *testing.T) {
 }
 
 func TestShellBeforeLaunchIsNotExited(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.reg.Update(func(d *Data) error { taskLease(d, x.ID).Launched = false; return nil })
@@ -1114,6 +1185,7 @@ func TestShellBeforeLaunchIsNotExited(t *testing.T) {
 }
 
 func TestExitHook(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.as(r.pane(x))
@@ -1134,6 +1206,7 @@ func TestExitHook(t *testing.T) {
 }
 
 func TestExitHookFromAnotherPaneIsRefused(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	_, err := r.as(r.other).Exited(x.ID, 1)
@@ -1141,6 +1214,7 @@ func TestExitHookFromAnotherPaneIsRefused(t *testing.T) {
 }
 
 func TestExitedAfterAcceptChangesNothing(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	w := r.as(r.pane(x))
@@ -1151,7 +1225,29 @@ func TestExitedAfterAcceptChangesNothing(t *testing.T) {
 	}
 }
 
+func TestExitedIgnoresGonePaneAndMarksLost(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.mustNew(t, nil, NewOpts{})
+	kept := r.b.Panes[:0]
+	for _, p := range r.b.Panes {
+		if p.ID != x.Pane {
+			kept = append(kept, p)
+		}
+	}
+	r.b.Panes = kept
+	hookTasks := &Tasks{Reg: r.reg, Backend: r.b, Clock: r.clock, Factory: r.tasks.Factory}
+	got, err := hookTasks.Exited(x.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "lost" {
+		t.Fatalf("expected status lost for already-gone pane, got %+v", got)
+	}
+}
+
 func TestSendToExitedTaskIsRefused(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.pane(x).Process = "zsh"
@@ -1162,6 +1258,7 @@ func TestSendToExitedTaskIsRefused(t *testing.T) {
 }
 
 func TestCloseExitedTaskNeedsForce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.pane(x).Process = "zsh"
@@ -1182,6 +1279,7 @@ func readyTask(t *testing.T, r *rig) *Task {
 }
 
 func TestBlindReviewGetsNoWorkerSummary(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := readyTask(t, r)
 	rv, err := r.tasks.Review(ReviewOpts{ID: x.ID, Blind: true, Harness: "claude", Model: "haiku", Timeout: 60})
@@ -1207,6 +1305,7 @@ func TestBlindReviewGetsNoWorkerSummary(t *testing.T) {
 }
 
 func TestBlindReviewCommandUsesModelAndReadOnlyMode(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := readyTask(t, r)
 	r.tasks.Review(ReviewOpts{ID: x.ID, Blind: true, Harness: "claude", Model: "haiku", Timeout: 60})
@@ -1237,6 +1336,7 @@ func TestBlindReviewWarnsWithoutReadOnlyMode(t *testing.T) {
 }
 
 func TestBlindReviewBriefFile(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := readyTask(t, r)
 	f := filepath.Join(t.TempDir(), "b.md")
@@ -1251,6 +1351,7 @@ func TestBlindReviewBriefFile(t *testing.T) {
 }
 
 func TestReviewUsage(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := readyTask(t, r)
 	_, err := r.tasks.Review(ReviewOpts{ID: x.ID, Harness: "claude"})
@@ -1263,6 +1364,7 @@ func TestReviewUsage(t *testing.T) {
 }
 
 func TestReviewerCannotReadTheReviewedTask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := readyTask(t, r)
 	rv, _ := r.tasks.Review(ReviewOpts{ID: x.ID, Blind: true, Harness: "claude", Timeout: 60})
@@ -1281,6 +1383,7 @@ func TestReviewerCannotReadTheReviewedTask(t *testing.T) {
 }
 
 func TestReviewerReportsLikeATask(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := readyTask(t, r)
 	before := len(r.b.Texts(r.owner.ID))
@@ -1311,6 +1414,7 @@ const oldRegistry = `{
 }`
 
 func TestOldRegistryMigratesOnRead(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	os.MkdirAll(r.reg.Root, 0o755)
 	os.WriteFile(r.reg.Path, []byte(oldRegistry), 0o644)
@@ -1373,6 +1477,7 @@ func TestAutoPlacementSplitsTheCallersTab(t *testing.T) {
 // Teammates address a task by its ID, so a reused pane gets the task ID as its label too,
 // and its pane title updates to the new role. A backend without Titler is skipped silently.
 func TestReuseLabelsThePaneWithTheTaskID(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.other.Title = "advisor"
 	x := r.mustNew(t, nil, NewOpts{Reuse: r.other.ID, Title: "port", SubDepth: 1})
@@ -1415,6 +1520,7 @@ func (f *downFake) ListLive() ([]*term.Pane, error) {
 
 // A server that does not answer is unknown, not gone: its tasks are never marked lost (review F10).
 func TestReconcileKeepsTasksWhileTheServerDoesNotAnswer(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	f := &downFake{Fake: r.b, down: true}
@@ -1538,6 +1644,7 @@ func TestReconcileLosesATaskWhoseServerStaysUnreachable(t *testing.T) {
 // find tells "several tasks" from "no task" by a sentinel, not by its message, and both stay exit 2
 // (review F25).
 func TestFindTellsSeveralFromNone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	tasks := emptyData()
 	seedTask(tasks, &Task{ID: "tabc111"})
@@ -1552,6 +1659,7 @@ func TestFindTellsSeveralFromNone(t *testing.T) {
 // Two notices to one owner in the same second went to one inbox file, and the second overwrote the first:
 // worker A's dialog was gone (agy review A6). The journal's files are created exclusively.
 func TestLongTextFilesNeverCollide(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	o := r.tasks.ops(r.b, nil)
 	f1, err1 := o.writeFile("msg", "worker A dialog", r.owner)
@@ -1615,6 +1723,7 @@ func TestClaimOfADeadDelivererIsTakenAtOnce(t *testing.T) {
 // task new on a cold start: the brief prompt showed late and its Enter was lost, yet task new reported
 // success (2026-11-19, task t93a651). It must press Enter again once the prompt shows.
 func TestNewSubmitsTheBriefWhenTheFirstEnterIsLost(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.b.LateInput = 1
 	x := r.mustNew(t, nil, NewOpts{})
@@ -1626,6 +1735,7 @@ func TestNewSubmitsTheBriefWhenTheFirstEnterIsLost(t *testing.T) {
 // A notice typed into a busy owner that kept it on its input line was retried and arrived again
 // once the line cleared (2026-11-19: three copies). Typed but not confirmed is not sent again.
 func TestUnconfirmedNoticeIsNotTypedTwice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	st := r.b.State[r.owner.ID]
@@ -1661,6 +1771,7 @@ func TestUnconfirmedNoticeIsNotTypedTwice(t *testing.T) {
 // task send whose text stays on the input line (exit 5) may still arrive: the round opens anyway,
 // so the worker's task done for it is not refused as already reported.
 func TestTaskSendOpensTheRoundWhenUnconfirmed(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "finished")
@@ -1677,6 +1788,7 @@ func TestTaskSendOpensTheRoundWhenUnconfirmed(t *testing.T) {
 
 // A notice is typed only into an idle owner: while the owner works it waits, then goes once.
 func TestNoticeWaitsUntilTheOwnerIsIdle(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.Natives[r.owner.ID] = "working"
@@ -1698,6 +1810,7 @@ func TestNoticeWaitsUntilTheOwnerIsIdle(t *testing.T) {
 // An owner that only looks busy (a busy pattern left in its last output, a status stuck on working)
 // still hears, once, after idleWait.
 func TestNoticeGoesAnywayAfterIdleWait(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.Natives[r.owner.ID] = "working"
@@ -1716,6 +1829,7 @@ func TestNoticeGoesAnywayAfterIdleWait(t *testing.T) {
 
 // A result the owner took with task wait while busy is not typed into it later.
 func TestNoticeOfAResultTakenWithWaitIsDropped(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.Natives[r.owner.ID] = "working"
@@ -1736,6 +1850,7 @@ func TestNoticeOfAResultTakenWithWaitIsDropped(t *testing.T) {
 // A notice past PendingTTL that a live process is typing right now is not expired: expiring it would
 // clear its mark and announce it again.
 func TestAPendingNoticeBeingTypedDoesNotExpire(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
 	r.b.Natives[r.owner.ID] = "working"
