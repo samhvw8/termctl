@@ -22,6 +22,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
 
   ls [--json] [--all] [--mine]                panes with harness, label, folder, status; --mine: only the ones you started,
                                               with STATUS "dialog <fp>" where a dialog waits (JSON: "dialog")
+  status [TARGET] [--all] [--json]            program status (state, kind, msg) from terminal OSC 7501 or screen fallback
   which TARGET                                resolve a target; never sends
   read TARGET [-n LINES] [--squeeze]          print a pane's screen (alias: capture); --squeeze writes each run of 4+
                                               of one non-space character as c×N (lossy: for a look, never parse it)
@@ -171,6 +172,16 @@ func (a *App) printTable(panes []*term.Pane) {
 }
 
 func fillStatus(ops *harness.Ops, panes []*term.Pane) {
+	if len(panes) == 0 {
+		return
+	}
+	if r, ok := ops.Backend.(term.StatusReader); ok {
+		got, _ := r.ProgramStatuses(panes)
+		for _, p := range panes {
+			p.Status = ops.Status(p, got[p.ID].String())
+		}
+		return
+	}
 	natives := make([]string, len(panes))
 	var wg sync.WaitGroup
 	gate := make(chan struct{}, 8)
@@ -488,6 +499,8 @@ func (a *App) harness(argv []string) error {
 			return err
 		}
 		return a.ls(o, p.bools["--all"], p.bools["--json"], p.bools["--mine"])
+	case "status":
+		return a.harnessStatus(rest, o)
 	case "whoami", "name":
 		return a.selfCmd(cmd, rest, o)
 	case "watch":

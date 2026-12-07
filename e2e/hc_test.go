@@ -261,11 +261,8 @@ func TestHcFullSession(t *testing.T) {
 	// ls shows it, with hc's own status word and the foreground program.
 	waitFor(t, "worker row", func() bool {
 		s := r.row(r.owner, pane)
-		return s != nil && s.Status == "idle" && s.Label == "w1"
+		return s != nil && s.Status == "idle" && s.Label == "w1" && s.Harness == "fakeharness"
 	})
-	if s := r.row(r.owner, pane); s.Harness != "fakeharness" {
-		t.Fatalf("%+v", s)
-	}
 	t.Logf("ls row: %+v", r.row(r.owner, pane))
 
 	// The agent markers a core inherited must not reach a spawned program.
@@ -684,4 +681,81 @@ func TestHcDecorateMark(t *testing.T) {
 		t.Fatalf("mark self clear labels=%+v", l)
 	}
 	_, _, _ = r.ops(owner, "--backend", "hc", "task", "close", "--force", id)
+}
+
+func TestHcStatusCLI(t *testing.T) {
+	r := newHcRig(t)
+	r.startCore()
+	owner := r.mustHc("run", "--bg", "--json", "--name", "owner", "--", "sleep", "600")
+	var own struct {
+		Address string `json:"address"`
+	}
+	if err := json.Unmarshal([]byte(owner), &own); err != nil || own.Address == "" {
+		t.Fatalf("owner run: %v %s", err, owner)
+	}
+	script := "printf '\\033]7501;state=working:kind=tool:msg=UnVuIHg/\\007'; sleep 600"
+	var worker struct {
+		Address string `json:"address"`
+	}
+	if err := json.Unmarshal([]byte(r.mustHc("run", "--bg", "--json", "--name", "worker", "--", "/bin/sh", "-c", script)), &worker); err != nil || worker.Address == "" {
+		t.Fatalf("worker run: %v", err)
+	}
+	pane := "hc:" + worker.Address
+
+	termctlRun := func(args ...string) (int, string, string) {
+		t.Helper()
+		cmd := exec.Command(filepath.Join(binDir, "termctl"), append([]string{"--backend", "hc"}, args...)...)
+		cmd.Env = append(append([]string{}, r.env...), "HC_TERMINAL_ID="+own.Address, "HC_TERMINAL_SOCKET="+r.socket)
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return code, stdout.String(), stderr.String()
+	}
+
+	var st struct {
+		State     string `json:"state"`
+		Kind      string `json:"kind"`
+		Msg       string `json:"msg"`
+		Supported bool   `json:"supported"`
+	}
+	waitFor(t, "hc OSC 7501 working", func() bool {
+		code, out, _ := termctlRun("status", pane, "--json")
+		if code != 0 {
+			return false
+		}
+		return json.Unmarshal([]byte(out), &st) == nil && st.State == "working"
+	})
+	if st.Msg != "Run x?" || !st.Supported {
+		t.Fatalf("termctl status: %+v", st)
+	}
+
+	code, out, stderr := termctlRun("ls", "--json")
+	if code != 0 {
+		t.Fatalf("termctl ls: %d %s", code, stderr)
+	}
+	var rows []struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.ID == pane {
+			found = true
+			if row.Status != "working" {
+				t.Fatalf("hc ls status = %q, want %q", row.Status, "working")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("pane %s missing in termctl ls", pane)
+	}
 }

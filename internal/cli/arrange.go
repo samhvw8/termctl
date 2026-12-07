@@ -246,7 +246,8 @@ func (a *App) harnessLayout(cmd string, rest []string, o *Options) error {
 // waitsOnPerson says an agent waits on a person: a dialog on its screen, its prompt idle, or the
 // terminal's own report (blocked, idle, done). A pane with no harness never waits.
 func waitsOnPerson(ops *harness.Ops, b term.Backend, p *term.Pane) bool {
-	switch ops.Status(p, b.NativeStatus(p)) {
+	state, _, _ := strings.Cut(ops.Status(p, b.NativeStatus(p)), ":")
+	switch strings.TrimSpace(state) {
 	case "idle", "blocked", "waiting", "done":
 		return true
 	}

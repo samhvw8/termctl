@@ -93,7 +93,20 @@ type Backend interface {
 // iTerm2's "waiting" (its name for an OSC 7501 "blocked") is given as "blocked". Kind and Msg are the
 // program's own reason ("permission", the request), when the terminal keeps them.
 type ProgramStatus struct {
-	State, Kind, Msg string
+	State string `json:"state"`
+	Kind  string `json:"kind,omitempty"`
+	Msg   string `json:"msg,omitempty"`
+}
+
+// String formats the status as "state: msg" (or "state" when msg is empty, "" when unset).
+func (s ProgramStatus) String() string {
+	if s.State == "" {
+		return ""
+	}
+	if s.Msg != "" {
+		return s.State + ": " + s.Msg
+	}
+	return s.State
 }
 
 // Blocked says the program reported that it waits on a person. It is a hint, never proof of a dialog.

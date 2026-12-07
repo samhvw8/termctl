@@ -17,6 +17,7 @@ const termctlUsage = `usage: termctl [--backend NAME] [-L SOCKET] COMMAND
 Drive terminal panes through backends (iterm2, tmux, rex, hc, ghostty).
 
   ls [--json] [--all]             list panes
+  status [TARGET] [--all] [--json] read OSC 7501 program status from the terminal
   which TARGET                    resolve a target to one pane
   spawn [--where auto|tab|split|window] [--cwd D] [--title T] [CMD...]
   send-text TARGET TEXT...        type text literally, without Enter (refused on hc)
@@ -44,7 +45,7 @@ var labelRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,40}$`)
 
 func (a *App) printPanes(panes []*term.Pane) {
 	w := idWidth(panes)
-	fmt.Fprintf(a.Out, "%-*s %-6s %-12s %-14s %-34s FOLDER\n", w, "ID", "TAB", "PROCESS", "LABEL", "TITLE")
+	fmt.Fprintf(a.Out, "%-*s %-6s %-12s %-14s %-34s %-36s STATUS\n", w, "ID", "TAB", "PROCESS", "LABEL", "TITLE", "FOLDER")
 	for _, p := range panes {
 		mark := ""
 		if p.IsSelf {
@@ -53,7 +54,8 @@ func (a *App) printPanes(panes []*term.Pane) {
 		if p.Hidden {
 			mark += " (hidden)"
 		}
-		fmt.Fprintf(a.Out, "%-*s %-6s %-12s %-14s %-34s %s\n", w, p.Short(), tabOr(p), term.Cut(p.Process, 12), term.Cut(p.Label, 14), term.Cut(term.Cut(p.Title, 28)+mark, 34), p.Folder)
+		fmt.Fprintf(a.Out, "%-*s %-6s %-12s %-14s %-34s %-36s %s\n", w, p.Short(), tabOr(p), term.Cut(p.Process, 12), term.Cut(p.Label, 14),
+			term.Cut(term.Cut(p.Title, 28)+mark, 34), term.Cut(p.Folder, 36), term.Cut(p.Status, 60))
 	}
 }
 
@@ -140,6 +142,8 @@ func (a *App) termctl(argv []string) error {
 			a.printPanes(panes)
 		}
 		return nil
+	case "status":
+		return a.termctlStatus(rest, o)
 	case "spawn":
 		p, err := parseArgs(rest, nil, []string{"--where", "--cwd", "--title"}, 0)
 		if err != nil {
@@ -189,6 +193,7 @@ func (a *App) termctl(argv []string) error {
 			return term.UsageErr("cannot tell which pane this runs in")
 		}
 		if cmd == "whoami" {
+			fillTermStatus(b, []*term.Pane{me})
 			a.printPanes([]*term.Pane{me})
 			return nil
 		}
@@ -225,6 +230,7 @@ func (a *App) termctl(argv []string) error {
 		}
 		switch cmd {
 		case "which":
+			fillTermStatus(b, []*term.Pane{pane})
 			a.printPanes([]*term.Pane{pane})
 			return nil
 		case "capture":
@@ -268,7 +274,12 @@ func (a *App) listPanes(o *Options, all bool) ([]*term.Pane, error) {
 		if err != nil {
 			return nil, err
 		}
-		return b.ListPanes()
+		found, err := b.ListPanes()
+		if err != nil {
+			return nil, err
+		}
+		fillTermStatus(b, found)
+		return found, nil
 	}
 	var panes []*term.Pane
 	for _, name := range term.BackendNames {
@@ -286,6 +297,7 @@ func (a *App) listPanes(o *Options, all bool) ([]*term.Pane, error) {
 		if err != nil {
 			return nil, err
 		}
+		fillTermStatus(b, found)
 		panes = append(panes, found...)
 	}
 	return panes, nil

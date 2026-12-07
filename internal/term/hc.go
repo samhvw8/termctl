@@ -813,10 +813,24 @@ func (b *HcBackend) Decorate(p *Pane, d PaneDecor) error {
 }
 
 // ProgramStatuses reads every terminal's status word with one hc ls, and the reason (kind, msg) of a
-// blocked one with hc get: ls has the word only.
+// blocked one with hc get: ls has the word only. A single-pane query uses one hc get directly so it
+// gets Kind and Msg for every state.
 func (b *HcBackend) ProgramStatuses(panes []*Pane) (map[string]ProgramStatus, error) {
 	out := map[string]ProgramStatus{}
 	if len(panes) == 0 || !b.running() {
+		return out, nil
+	}
+	if len(panes) == 1 {
+		t, err := b.get(panes[0].Native)
+		if err != nil {
+			if hcGone(err) {
+				return out, nil
+			}
+			return nil, err
+		}
+		if t.Status != nil && t.Status.State != "" {
+			out[panes[0].ID] = ProgramStatus{State: strings.ToLower(t.Status.State), Kind: t.Status.Kind, Msg: t.Status.Msg}
+		}
 		return out, nil
 	}
 	entries, err := b.list()
@@ -842,11 +856,11 @@ func (b *HcBackend) ProgramStatuses(panes []*Pane) (map[string]ProgramStatus, er
 	return out, nil
 }
 
-// NativeStatus is hc's status word: idle, working, done, blocked, error. "" when the program never said.
+// NativeStatus is hc's OSC 7501 status ("state" or "state: msg"). "" when the program never said.
 func (b *HcBackend) NativeStatus(p *Pane) string {
 	t, err := b.get(p.Native)
-	if err != nil || t.Status == nil {
+	if err != nil || t.Status == nil || t.Status.State == "" {
 		return ""
 	}
-	return t.Status.State
+	return ProgramStatus{State: strings.ToLower(t.Status.State), Kind: t.Status.Kind, Msg: t.Status.Msg}.String()
 }

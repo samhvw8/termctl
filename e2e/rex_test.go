@@ -565,3 +565,111 @@ func TestRexDecorateAndMark(t *testing.T) {
 	r.ok("termctl", "close", worker)
 	r.ok("termctl", "close", lead)
 }
+
+func TestRexProgramStatusCLI(t *testing.T) {
+	r := newRexRig(t)
+	goIdle := filepath.Join(r.dir, "go-idle")
+	script := "printf '\\033]7501;state=blocked:kind=permission:msg=UnVuIHg/\\007'; " +
+		"until [ -e " + goIdle + " ]; do sleep 0.05; done; " +
+		"printf '\\033]7501;state=idle\\007'; sleep 600"
+	var win struct {
+		BlockIDs []string `json:"block_ids"`
+	}
+	json.Unmarshal([]byte(r.rex("window", "new", "-s", r.session, "--focus=false", "--json", "--shell=none", "--", "/bin/sh", "-c", script)), &win)
+	if len(win.BlockIDs) != 1 {
+		t.Fatalf("no block: %+v", win)
+	}
+	pane := "rex:" + uuid(win.BlockIDs[0])
+
+	// Wait until Rex records the OSC 7501 blocked status, then check termctl status, termctl ls, harness-ops ls, harness-ops status.
+	var st struct {
+		State     string `json:"state"`
+		Kind      string `json:"kind"`
+		Msg       string `json:"msg"`
+		Supported bool   `json:"supported"`
+	}
+	waitFor(t, "rex OSC 7501 blocked", func() bool {
+		code, out, _ := r.run("termctl", "status", pane, "--json")
+		if code != 0 {
+			return false
+		}
+		return json.Unmarshal([]byte(out), &st) == nil && st.State == "blocked"
+	})
+	if st.Kind != "permission" || st.Msg != "Run x?" || !st.Supported {
+		t.Fatalf("termctl status: %+v", st)
+	}
+
+	var termRows []struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(r.ok("termctl", "ls", "--json")), &termRows); err != nil {
+		t.Fatal(err)
+	}
+	foundTerm := false
+	for _, row := range termRows {
+		if row.ID == pane {
+			foundTerm = true
+			if row.Status != "blocked: Run x?" {
+				t.Fatalf("termctl ls status = %q, want %q", row.Status, "blocked: Run x?")
+			}
+		}
+	}
+	if !foundTerm {
+		t.Fatalf("pane %s missing in termctl ls", pane)
+	}
+
+	var hRows []struct {
+		PaneID string `json:"pane_id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(r.ok("harness-ops", "ls", "--json")), &hRows); err != nil {
+		t.Fatal(err)
+	}
+	foundH := false
+	for _, row := range hRows {
+		if row.PaneID == pane {
+			foundH = true
+			if row.Status != "blocked: Run x?" {
+				t.Fatalf("harness-ops ls status = %q, want %q", row.Status, "blocked: Run x?")
+			}
+		}
+	}
+	if !foundH {
+		t.Fatalf("pane %s missing in harness-ops ls", pane)
+	}
+
+	var hs struct {
+		State  string `json:"state"`
+		Kind   string `json:"kind"`
+		Msg    string `json:"msg"`
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal([]byte(r.ok("harness-ops", "status", pane, "--json")), &hs); err != nil {
+		t.Fatal(err)
+	}
+	if hs.State != "blocked" || hs.Kind != "permission" || hs.Msg != "Run x?" || hs.Source != "terminal" {
+		t.Fatalf("harness-ops status: %+v", hs)
+	}
+
+	// Transition to idle: kind and msg should clear.
+	if err := os.WriteFile(goIdle, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "rex OSC 7501 idle", func() bool {
+		code, out, _ := r.run("termctl", "status", pane, "--json")
+		if code != 0 {
+			return false
+		}
+		st = struct {
+			State     string `json:"state"`
+			Kind      string `json:"kind"`
+			Msg       string `json:"msg"`
+			Supported bool   `json:"supported"`
+		}{}
+		return json.Unmarshal([]byte(out), &st) == nil && st.State == "idle"
+	})
+	if st.Kind != "" || st.Msg != "" || !st.Supported {
+		t.Fatalf("idle termctl status: %+v", st)
+	}
+}

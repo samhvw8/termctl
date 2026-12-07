@@ -742,7 +742,14 @@ func (b *RexBackend) Decorate(p *Pane, d PaneDecor) error {
 	return err
 }
 
-func (b *RexBackend) NativeStatus(*Pane) string { return "" }
+// NativeStatus is Rex's OSC 7501 status ("state" or "state: msg"), or "" when unset or unreachable.
+func (b *RexBackend) NativeStatus(p *Pane) string {
+	st, err := b.ProgramStatuses([]*Pane{p})
+	if err != nil {
+		return ""
+	}
+	return st[p.ID].String()
+}
 
 // rexStatusRecord is one OSC 7501 record of a block, as its program_status method gives it. A block
 // keeps one record per id the program reported under.
@@ -819,16 +826,32 @@ func (b *RexBackend) ProgramStatuses(panes []*Pane) (map[string]ProgramStatus, e
 	if err != nil {
 		return nil, err
 	}
-	var got map[string]struct {
-		Records []rexStatusRecord `json:"records"`
-	}
+	var got map[string]json.RawMessage
 	if t := strings.TrimSpace(raw); t != "" && t != "{}" && t != "null" && t != "[]" {
 		if err := json.Unmarshal([]byte(t), &got); err != nil {
 			return nil, BackendErr("rex program_status: bad JSON: %v", err)
 		}
 	}
-	for id, v := range got {
-		if st, ok := rexProgramStatus(v.Records); ok {
+	for id, rawBlock := range got {
+		bt := strings.TrimSpace(string(rawBlock))
+		if bt == "" || bt == "{}" || bt == "[]" || bt == "null" {
+			continue // Lua encodes an empty table as {} or []
+		}
+		var block struct {
+			Records json.RawMessage `json:"records"`
+		}
+		if err := json.Unmarshal(rawBlock, &block); err != nil {
+			return nil, BackendErr("rex program_status: bad JSON: %v", err)
+		}
+		rt := strings.TrimSpace(string(block.Records))
+		if rt == "" || rt == "{}" || rt == "[]" || rt == "null" {
+			continue
+		}
+		var recs []rexStatusRecord
+		if err := json.Unmarshal(block.Records, &recs); err != nil {
+			return nil, BackendErr("rex program_status: bad JSON: %v", err)
+		}
+		if st, ok := rexProgramStatus(recs); ok {
 			out["rex:"+rexID(id)] = st
 		}
 	}
