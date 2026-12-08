@@ -13,9 +13,11 @@ termctl close <target>
 termctl move <target> --to <tab>             # into another tab; <tab>: new, self, tab-of:<pane>, or a tab ID from ls
 termctl pull <target>                        # into your tab (move --to self)
 termctl swap <a> <b>                         # trade places
-termctl arrange [<tab>] --layout even|rows|columns|tiled|main-left|main-top [--main <pane>]
+termctl arrange [<tab>] --layout even|rows|columns|tiled|main-left|main-top|lens|focus-left|focus-wrap [--main <pane>]
 termctl arrange active --layout main-top       # for a hotkey: the tab in front, its focused pane as main
-termctl arrange active --layout next           # cycle main-top, main-left, tiled
+termctl arrange active --layout next           # cycle main-top, main-left, tiled, focus-left, focus-wrap
+termctl expand [<tab>] [--mode toggle|cycle|lens|focus-left|focus-wrap] [--main <pane>]
+termctl expand active --mode cycle             # for Cmd+Ctrl+Shift+L: cycle lens -> focus-left -> focus-wrap -> restore
 termctl name <label>
 termctl whoami
 
@@ -28,7 +30,7 @@ harness-ops wait-idle [--timeout S] <target>
 harness-ops spawn <harness> [--where auto|tab|split|window] --cwd D [--prompt T | --prompt-file F] [--label L] [--mark TEXT] [--command CMD] [--transfer]
 harness-ops close [--force] <target>         # only panes made by spawn/task new; never your own
 harness-ops interrupt [--key K] <target>     # stop the current turn (Esc on claude, omp and agy)
-harness-ops move|pull|swap|arrange ...       # as termctl; a moved pane keeps its label and task
+harness-ops move|pull|swap|arrange|expand ...   # as termctl; a moved pane keeps its label and task; arrange supports --prioritize
 harness-ops read [-n 40] [--squeeze] [--image [--gray] [--px N]] <target>   # the screen as text, or the path of a PNG
 harness-ops mark (<target> | self) (TEXT... | --clear)   # mark a pane's job (alias: badge); --mark on spawn/attach/task new
 harness-ops which|name|whoami                # as agent-ops; send = msg
@@ -56,12 +58,13 @@ harness-ops resume <id>|<dir> [--tree]               # --tree: one line per task
 
 ## Moving panes
 
-`move`, `pull`, `swap` and `arrange` regroup running panes. The program keeps running: same PID, scrollback, label, task and registry record. A busy harness may be moved; your own pane may not, and a target must resolve to exactly one pane (exit 2).
+`move`, `pull`, `swap`, `arrange` and `expand` regroup running panes. The program keeps running: same PID, scrollback, label, task and registry record. A busy harness may be moved; your own pane may not, and a target must resolve to exactly one pane (exit 2).
 
 - A tab is named `self`, `tab-of:<pane>`, or by the tab ID in the TAB column of `ls` (IDs, not positions, which shift). `move --to new` gives the pane a tab of its own, right after its old one.
 - A moved pane splits the largest pane of the destination tab, and that tab is evened out, as after a spawn.
-- `arrange` lays out a whole tab (default: yours). Main is `--main`, else you when you are in the tab.
-- From a hotkey, name the tab `active`: the tab in front, with its focused pane as main. `harness-ops arrange --take` makes the next agent that waits on you (a dialog or an idle prompt; else simply the next pane) main and focuses it, so one key walks you through the agents. Focus works on tmux and iTerm2.
+- `arrange` lays out a whole tab (default: yours). Main is `--main`, else you when you are in the tab. `tiled`, `main-left` (45%), and `main-top` (50%) fit their grids to the tab's aspect ratio; `harness-ops arrange --prioritize` places waiting/blocked/done panes ahead of working ones.
+- `expand` enlarges the focused (or `--main`) pane while keeping all other panes visible (`lens` in-place, `focus-left` 62% stage, `focus-wrap` 65%×70% L-wrap), or restores to `even`/`tiled`.
+- From a hotkey, name the tab `active`: the tab in front, with its focused pane as main (e.g. `Cmd+Ctrl+Shift+L` runs `termctl expand active --mode cycle`). `harness-ops arrange --take` makes the next agent that waits on you (a dialog or an idle prompt; else simply the next pane) main and focuses it, so one key walks you through the agents. Focus works on tmux and iTerm2.
 
 | Backend | move, pull | move --to new | swap | arrange |
 |---|---|---|---|---|
