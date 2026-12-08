@@ -24,15 +24,30 @@ type Swapper interface {
 	SwapPanes(a, b *Pane) error
 }
 
-// Arranger lays out every pane of a tab again, evenly sized. For the main-* layouts, main is the
-// pane that gets the big half; nil leaves the tab's first pane there.
+// Arranger lays out every pane of a tab again. For main-* and focus-* layouts, main is the
+// pane that gets the primary area; nil leaves the tab's first pane there.
 type Arranger interface {
 	Arrange(tab, layout string, main *Pane) error
 }
 
+// OrderedArranger lays out every pane of a tab in a caller-given order (first pane is main for
+// layouts with a main pane).
+type OrderedArranger interface {
+	ArrangeOrdered(tab, layout string, order []*Pane) error
+}
+
+// ExpandReader reports whether a tab currently has a focus-expanded layout ("lens", "focus-left",
+// or "focus-wrap") and which native pane ID is expanded.
+type ExpandReader interface {
+	ExpandState(tab string) (mode string, expandedNative string, err error)
+}
+
 // Layouts lists the arrange --layout values. even keeps the tab's shape where the backend can
 // (iTerm2) and tiles it where it cannot (tmux), as a spawn does.
-var Layouts = []string{"even", "rows", "columns", "tiled", "main-left", "main-top"}
+var Layouts = []string{"even", "rows", "columns", "tiled", "main-left", "main-top", "lens", "focus-left", "focus-wrap"}
+
+// ExpandModes lists the expand --mode values.
+var ExpandModes = []string{"toggle", "cycle", "lens", "focus-left", "focus-wrap"}
 
 func CheckLayout(layout string) error {
 	for _, l := range Layouts {
@@ -43,7 +58,23 @@ func CheckLayout(layout string) error {
 	return UsageErr("--layout must be one of %s", strings.Join(Layouts, ", "))
 }
 
-func hasMainPane(layout string) bool { return strings.HasPrefix(layout, "main-") }
+// CheckExpandMode validates an expand --mode value.
+func CheckExpandMode(mode string) error {
+	for _, m := range ExpandModes {
+		if m == mode {
+			return nil
+		}
+	}
+	return UsageErr("--mode must be one of %s", strings.Join(ExpandModes, ", "))
+}
+
+func hasMainPane(layout string) bool {
+	switch layout {
+	case "main-left", "main-top", "lens", "focus-left", "focus-wrap":
+		return true
+	}
+	return false
+}
 
 // TabTargets describes a tab target, for messages.
 const TabTargets = "self, tab-of:<pane>, or a tab ID from ls"
@@ -200,9 +231,31 @@ type Arranged struct {
 	Layout string // the layout applied (for --layout next, the one it stepped to)
 }
 
+func resolveArrangeTab(b Backend, panes []*Pane, tabTarget string) (tab string, in []*Pane, focused *Pane, err error) {
+	if tabTarget == "" {
+		tabTarget = "self"
+	}
+	if tabTarget == ActiveTab {
+		f, err := ActivePane(b, panes)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		focused, tabTarget = f, "tab-of:"+f.ID
+	}
+	tab, _, err = ResolveTab(panes, tabTarget)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if tab == "" {
+		return "", nil, nil, notSupported(b, "arrange a tab")
+	}
+	return tab, TabPanes(panes, tab), focused, nil
+}
+
 // Arrange lays out the tab named by tabTarget (a tab target; "" is the caller's tab). mainTarget
-// names the main pane of a main-* layout; without it the focused pane is main for the "active" tab,
-// the caller's pane when it is in the tab, else the tab's first pane. A tab with one pane is left as it is.
+// names the main pane of a main-*/focus-*/lens layout; without it the focused pane is main for the
+// "active" tab, the caller's pane when it is in the tab, else the tab's first pane. A tab with one
+// pane is left as it is.
 func Arrange(b Backend, panes []*Pane, tabTarget, layout, mainTarget string) (*Arranged, error) {
 	ar, ok := b.(Arranger)
 	if !ok {
@@ -213,25 +266,10 @@ func Arrange(b Backend, panes []*Pane, tabTarget, layout, mainTarget string) (*A
 			return nil, err
 		}
 	}
-	if tabTarget == "" {
-		tabTarget = "self"
-	}
-	var focused *Pane
-	if tabTarget == ActiveTab {
-		f, err := ActivePane(b, panes)
-		if err != nil {
-			return nil, err
-		}
-		focused, tabTarget = f, "tab-of:"+f.ID
-	}
-	tab, _, err := ResolveTab(panes, tabTarget)
+	tab, in, focused, err := resolveArrangeTab(b, panes, tabTarget)
 	if err != nil {
 		return nil, err
 	}
-	if tab == "" {
-		return nil, notSupported(b, "arrange a tab")
-	}
-	in := TabPanes(panes, tab)
 	if layout == NextLayoutName {
 		lr, ok := b.(LayoutReader)
 		if !ok {
@@ -247,7 +285,7 @@ func Arrange(b Backend, panes []*Pane, tabTarget, layout, mainTarget string) (*A
 	switch {
 	case mainTarget != "":
 		if !hasMainPane(layout) {
-			return nil, UsageErr("--main needs a main-left or main-top layout")
+			return nil, UsageErr("--main needs a main-left, main-top, lens, focus-left, or focus-wrap layout")
 		}
 		if main, err = Resolve(panes, mainTarget); err != nil {
 			return nil, err
@@ -268,6 +306,116 @@ func Arrange(b Backend, panes []*Pane, tabTarget, layout, mainTarget string) (*A
 	if len(in) < 2 {
 		return done, nil
 	}
+	return done, ar.Arrange(tab, layout, main)
+}
+
+// ArrangeOrdered lays out a tab in the caller-given pane order (for prioritized ordering).
+func ArrangeOrdered(b Backend, panes []*Pane, tabTarget, layout string, order []*Pane) (*Arranged, error) {
+	oa, ok := b.(OrderedArranger)
+	if !ok {
+		return nil, notSupported(b, "arrange a tab in priority order")
+	}
+	if err := CheckLayout(layout); err != nil {
+		return nil, err
+	}
+	tab, in, _, err := resolveArrangeTab(b, panes, tabTarget)
+	if err != nil {
+		return nil, err
+	}
+	var main *Pane
+	if hasMainPane(layout) && len(order) > 0 {
+		main = order[0]
+	}
+	done := &Arranged{Tab: tab, Panes: len(in), Main: main, Layout: layout}
+	if len(in) < 2 {
+		return done, nil
+	}
+	return done, oa.ArrangeOrdered(tab, layout, order)
+}
+
+// Expand enlarges the focused (or specified) pane while keeping the other panes visible, or restores
+// an expanded tab. Mode is "toggle" (default), "cycle", "lens", "focus-left", or "focus-wrap".
+func Expand(b Backend, panes []*Pane, tabTarget, mode, mainTarget string) (*Arranged, error) {
+	ar, ok := b.(Arranger)
+	if !ok {
+		return nil, notSupported(b, "arrange a tab")
+	}
+	if mode == "" {
+		mode = "toggle"
+	}
+	if err := CheckExpandMode(mode); err != nil {
+		return nil, err
+	}
+	tab, in, focused, err := resolveArrangeTab(b, panes, tabTarget)
+	if err != nil {
+		return nil, err
+	}
+	if len(in) < 2 {
+		return &Arranged{Tab: tab, Panes: len(in), Layout: mode}, nil
+	}
+	var target *Pane
+	switch {
+	case mainTarget != "":
+		if target, err = Resolve(panes, mainTarget); err != nil {
+			return nil, err
+		}
+		if target.Tab != tab {
+			return nil, UsageErr("%s is not in tab %s", target.Address(), tab)
+		}
+	case focused != nil:
+		target = focused
+	default:
+		for _, p := range in {
+			if p.IsSelf {
+				target = p
+				break
+			}
+		}
+		if target == nil {
+			target = in[0]
+		}
+	}
+	var layout string
+	var main *Pane
+	switch mode {
+	case "toggle", "cycle":
+		er, ok := b.(ExpandReader)
+		if !ok {
+			return nil, notSupported(b, "read a tab's expand state")
+		}
+		curMode, curNative, err := er.ExpandState(tab)
+		if err != nil {
+			return nil, err
+		}
+		if mode == "toggle" {
+			if curMode != "" && curNative == target.Native {
+				layout = "tiled"
+				if curMode == "lens" {
+					layout = "even"
+				}
+			} else {
+				layout, main = "lens", target
+			}
+		} else {
+			switch {
+			case curMode == "" || curNative != target.Native:
+				layout, main = "lens", target
+			case curMode == "lens":
+				layout, main = "focus-left", target
+			case curMode == "focus-left":
+				if len(in) >= 3 {
+					layout, main = "focus-wrap", target
+				} else {
+					layout = "even"
+				}
+			default:
+				layout = "tiled"
+			}
+		}
+	default:
+		layout, main = mode, target
+	}
+	done := &Arranged{Tab: tab, Panes: len(in), Main: main, Layout: layout}
 	return done, ar.Arrange(tab, layout, main)
 }
 

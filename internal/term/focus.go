@@ -79,16 +79,16 @@ type LayoutReader interface {
 // NextLayoutName is the --layout value that steps to the next layout of the cycle.
 const NextLayoutName = "next"
 
-// CycleLayouts is the order the next layout steps through. A tab of two panes skips tiled, which
-// would only repeat main-left there.
-var CycleLayouts = []string{"main-top", "main-left", "tiled"}
+// CycleLayouts is the order the next layout steps through. A tab of two panes skips tiled and
+// focus-wrap, which would only repeat earlier shapes there.
+var CycleLayouts = []string{"main-top", "main-left", "tiled", "focus-left", "focus-wrap"}
 
 // NextLayout returns the layout after cur for a tab of n panes. rows and columns count as main-top
 // and main-left, which they equal with two panes; anything else starts the cycle.
 func NextLayout(cur string, n int) string {
 	cycle := CycleLayouts
 	if n <= 2 {
-		cycle = cycle[:2]
+		cycle = []string{"main-top", "main-left", "focus-left"}
 	}
 	switch cur {
 	case "rows":

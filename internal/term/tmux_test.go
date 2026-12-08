@@ -357,10 +357,44 @@ func TestTmuxMoveBreakSwapArrangeKeepTheProcess(t *testing.T) {
 	if _, err := Arrange(b, panes, winY, "main-left", x.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, left, top, w, _ := tmuxInfo(t, b.Socket, x.Native); left != 0 || top != 0 || w < 75 || w > 85 {
-		t.Fatalf("main-left: x at %d,%d width %d, want the left half of 160", left, top, w)
+	if _, _, left, top, w, _ := tmuxInfo(t, b.Socket, x.Native); left != 0 || top != 0 || w < 68 || w > 76 {
+		t.Fatalf("main-left: x at %d,%d width %d, want ~45%% of 160", left, top, w)
 	}
 	same("arrange")
+
+	// ExpandState, lens, focus-left, focus-wrap, and Expand toggle/cycle on tmux.
+	_, panes = listed(t, b, x.ID)
+	if _, err := Expand(b, panes, winY, "cycle", x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if mode, nat, err := b.ExpandState(winY); err != nil || mode != "lens" || nat != x.Native {
+		t.Fatalf("after cycle 1: mode=%q nat=%q err=%v", mode, nat, err)
+	}
+	if _, _, _, _, w, h := tmuxInfo(t, b.Socket, x.Native); w < 85 || h < 22 {
+		t.Fatalf("lens x size %dx%d too small", w, h)
+	}
+	if _, err := Expand(b, panes, winY, "cycle", x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if mode, nat, err := b.ExpandState(winY); err != nil || mode != "focus-left" || nat != x.Native {
+		t.Fatalf("after cycle 2: mode=%q nat=%q err=%v", mode, nat, err)
+	}
+	if _, _, _, _, w, _ := tmuxInfo(t, b.Socket, x.Native); w < 94 {
+		t.Fatalf("focus-left x width %d, want >= 94", w)
+	}
+	if _, err := Expand(b, panes, winY, "cycle", x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if mode, nat, err := b.ExpandState(winY); err != nil || mode != "focus-wrap" || nat != x.Native {
+		t.Fatalf("after cycle 3: mode=%q nat=%q err=%v", mode, nat, err)
+	}
+	if _, err := Expand(b, panes, winY, "toggle", x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if mode, _, err := b.ExpandState(winY); err != nil || mode != "" {
+		t.Fatalf("after toggle restore: mode=%q err=%v", mode, err)
+	}
+	same("expand")
 }
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }

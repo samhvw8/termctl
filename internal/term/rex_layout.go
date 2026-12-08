@@ -50,10 +50,11 @@ func (b *RexBackend) batch(session string, calls []rexCall) error {
 // by side, "vertical" one above the other). Rex's own splits have two kids; a target layout may
 // have more.
 type rexTree struct {
-	Block string
-	Dir   string
-	Ratio float64 // Rex's: the share of the first kid
-	Kids  []*rexTree
+	Block  string
+	Dir    string
+	Ratio  float64 // Rex's: the share of the first kid
+	Weight float64 // target first-kid share when > 0
+	Kids   []*rexTree
 }
 
 type rexViewNode struct {
@@ -211,9 +212,52 @@ func (t *rexTree) evenCalls() []rexCall {
 	return append(append(calls, t.Kids[0].evenCalls()...), t.Kids[1].evenCalls()...)
 }
 
+// lensCalls emits session.resize_pane calls along the path to target so target expands in place
+// (~58% width, ~64% height per split) while keeping the existing split tree.
+func (t *rexTree) lensCalls(target string) []rexCall {
+	if t == nil || t.Block != "" || len(t.Kids) != 2 {
+		return nil
+	}
+	in0 := t.Kids[0].has(target)
+	in1 := t.Kids[1].has(target)
+	if !in0 && !in1 {
+		return t.evenCalls()
+	}
+	boost := 0.64
+	if t.Dir == "horizontal" {
+		boost = 0.58
+	}
+	before, after := t.Kids[0].span(t.Dir), t.Kids[1].span(t.Dir)
+	evenRatio := float64(before) / float64(before+after)
+	ratio := boost
+	if in1 {
+		ratio = 1 - boost
+		if ratio > evenRatio {
+			ratio = evenRatio
+		}
+	} else if ratio < evenRatio {
+		ratio = evenRatio
+	}
+	var calls []rexCall
+	if math.Abs(ratio-t.Ratio) > 0.001 {
+		calls = append(calls, rexCall{"session.resize_pane", map[string]any{
+			"direction": t.Dir, "ratio": ratio,
+			"before_block_id": "block:" + t.Kids[0].blocks()[0], "after_block_id": "block:" + t.Kids[1].blocks()[0],
+		}})
+	}
+	if in0 {
+		calls = append(calls, t.Kids[0].lensCalls(target)...)
+		calls = append(calls, t.Kids[1].evenCalls()...)
+	} else {
+		calls = append(calls, t.Kids[0].evenCalls()...)
+		calls = append(calls, t.Kids[1].lensCalls(target)...)
+	}
+	return calls
+}
+
 // placeCalls builds the target tree t out of blocks that are all detached but t's first block,
 // which fills t's space. Each step moves the first block of the rest beside the first block of
-// the first kid, with the ratio that gives every block an even share, so no even pass is needed.
+// the first kid, with the ratio that gives every block an even or weighted share.
 func (t *rexTree) placeCalls() []rexCall {
 	if t.Block != "" || len(t.Kids) == 0 {
 		return nil
@@ -225,7 +269,10 @@ func (t *rexTree) placeCalls() []rexCall {
 	if len(t.Kids) == 2 {
 		rest = t.Kids[1]
 	}
-	share := float64(head.span(t.Dir)) / float64(t.span(t.Dir))
+	share := t.Weight
+	if share <= 0 {
+		share = float64(head.span(t.Dir)) / float64(t.span(t.Dir))
+	}
 	calls := []rexCall{{"session.move_block", map[string]any{
 		"block_id": "block:" + rest.blocks()[0], "anchor_block_id": "block:" + head.blocks()[0],
 		"direction": t.Dir, "side": "after", "ratio": share,
@@ -250,7 +297,29 @@ func rexLayoutTree(layout string, ids []string) *rexTree {
 		}
 		return t
 	}
-	return conv(layoutTree(layout, ids))
+	t := conv(layoutTree(layout, ids))
+	switch layout {
+	case "main-left":
+		if len(ids) == 2 {
+			t.Weight = 0.50
+		} else {
+			t.Weight = 0.45
+		}
+	case "main-top":
+		t.Weight = 0.50
+	case "focus-left":
+		t.Weight = 0.62
+	case "focus-wrap":
+		if len(ids) == 2 {
+			t.Weight = 0.62
+		} else {
+			t.Weight = 0.70
+			if len(t.Kids) > 0 && len(t.Kids[0].Kids) >= 2 {
+				t.Kids[0].Weight = 0.65
+			}
+		}
+	}
+	return t
 }
 
 // even evens out the window that holds block. It is cosmetic, so a failure only warns.
@@ -323,10 +392,10 @@ func (b *RexBackend) SwapPanes(x, y *Pane) error {
 	return err
 }
 
-// Arrange lays out a window again. even keeps the split tree and evens the sizes; the other
-// layouts detach every block but the first (main), which then fills the window, and place the rest
-// one by one with even ratios. Detached blocks keep running. Focus goes back to the block that had
-// it when the window is the active one.
+// Arrange lays out a window again. even keeps the split tree and evens the sizes; lens resizes
+// along the path to main without changing the tree; the other layouts detach every block but the
+// first (main), which then fills the window, and place the rest one by one. Detached blocks keep
+// running. Focus goes back to the block that had it when the window is the active one.
 func (b *RexBackend) Arrange(tab, layout string, main *Pane) error {
 	if err := CheckLayout(layout); err != nil {
 		return err
@@ -347,6 +416,49 @@ func (b *RexBackend) Arrange(tab, layout string, main *Pane) error {
 			}
 		}
 		ids = ordered
+	}
+	return b.arrangeWithIDs(w, layout, ids)
+}
+
+// ArrangeOrdered lays out a Rex window in the caller-given pane order.
+func (b *RexBackend) ArrangeOrdered(tab, layout string, order []*Pane) error {
+	if err := CheckLayout(layout); err != nil {
+		return err
+	}
+	w, err := b.window("", tab)
+	if err != nil {
+		return err
+	}
+	if layout == "even" {
+		return b.batch(w.session, w.tree.evenCalls())
+	}
+	existing := w.tree.blocks()
+	present := map[string]bool{}
+	for _, id := range existing {
+		present[id] = true
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, p := range order {
+		if present[p.Native] && !seen[p.Native] {
+			seen[p.Native] = true
+			ids = append(ids, p.Native)
+		}
+	}
+	for _, id := range existing {
+		if !seen[id] {
+			ids = append(ids, id)
+		}
+	}
+	return b.arrangeWithIDs(w, layout, ids)
+}
+
+func (b *RexBackend) arrangeWithIDs(w *rexWindow, layout string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if layout == "lens" {
+		return b.batch(w.session, w.tree.lensCalls(ids[0]))
 	}
 	var calls []rexCall
 	for _, id := range ids[1:] {

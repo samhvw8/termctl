@@ -445,7 +445,7 @@ func TestRexArrangeMainLeft(t *testing.T) {
 	a, y, z, x := short(rexA), short(rexY), short(rexZ), short(rexX)
 	want := []string{
 		"session.detach_block " + a, "session.detach_block " + z, "session.detach_block " + x,
-		"move " + a + " beside " + y + " horizontal after 0.500", // Y | rest
+		"move " + a + " beside " + y + " horizontal after 0.450", // Y (45%) | rest (55%)
 		"move " + z + " beside " + a + " vertical after 0.333",   // A over (Z over X)
 		"move " + x + " beside " + z + " vertical after 0.500",
 		"session.focus_block " + x,
@@ -606,5 +606,44 @@ func TestRexDecorateAndListRoundTrip(t *testing.T) {
 	}
 	if panes[0].Label != "t1a2b3c" || panes[0].Title != "QA LEAD · t1a2b3c · tools/termctl · auth fix" {
 		t.Fatalf("round-trip pane = %+v", panes[0])
+	}
+}
+
+func TestRexLensFocusLayoutsAndOrdered(t *testing.T) {
+	// lens on rexX (nested inside Y | (A / (Z / X))) resizes along the existing tree without detaching.
+	s := &rexStub{replies: []rexReply{{out: rexListJSON}, {out: rexViewJSON}}}
+	if err := newRexStub(s).Arrange("80d378", "lens", &Pane{Native: rexX}); err != nil {
+		t.Fatal(err)
+	}
+	calls := rexBatchCalls(t, s.cmds(t)[2])
+	for _, c := range calls {
+		if c.Method == "session.detach_block" {
+			t.Fatalf("lens must not detach blocks: %+v", calls)
+		}
+	}
+	if len(calls) < 2 || calls[0].Method != "session.resize_pane" {
+		t.Fatalf("lens calls = %+v", calls)
+	}
+
+	// focus-left gives main 0.62; focus-wrap gives top 0.70 and hero 0.65.
+	fl := rexLayoutTree("focus-left", []string{"m", "a", "b", "c"})
+	if fl.Weight != 0.62 {
+		t.Fatalf("focus-left weight = %v, want 0.62", fl.Weight)
+	}
+	fw := rexLayoutTree("focus-wrap", []string{"m", "a", "b", "c"})
+	if fw.Weight != 0.70 || fw.Kids[0].Weight != 0.65 {
+		t.Fatalf("focus-wrap weights = %v, %v", fw.Weight, fw.Kids[0].Weight)
+	}
+
+	// ArrangeOrdered puts the given order first.
+	s2 := &rexStub{replies: []rexReply{{out: rexListJSON}, {out: rexViewJSON}}}
+	order := []*Pane{{Native: rexZ}, {Native: rexX}, {Native: rexA}, {Native: rexY}}
+	if err := newRexStub(s2).ArrangeOrdered("80d378", "focus-left", order); err != nil {
+		t.Fatal(err)
+	}
+	orderedCalls := rexBatchCalls(t, s2.cmds(t)[2])
+	short := func(v any) string { id := v.(string); return id[len(id)-4:] }
+	if orderedCalls[3].Method != "session.move_block" || short(orderedCalls[3].Params["anchor_block_id"]) != short(rexZ) {
+		t.Fatalf("ArrangeOrdered first anchor = %+v", orderedCalls[3])
 	}
 }

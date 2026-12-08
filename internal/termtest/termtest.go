@@ -155,6 +155,8 @@ type Fake struct {
 	Focused string
 	// TabLayouts is the layout Arrange last applied to each tab, as CurrentLayout reports it.
 	TabLayouts map[string]string
+	// TabExpanded records the expanded pane's native ID per tab for lens/focus-left/focus-wrap.
+	TabExpanded map[string]string
 }
 
 // HistoryIsSafe makes the fake a term.SafeHistory when History is set.
@@ -508,12 +510,48 @@ func (f *Fake) Arrange(tab, layout string, main *term.Pane) error {
 	if f.TabLayouts == nil {
 		f.TabLayouts = map[string]string{}
 	}
+	if f.TabExpanded == nil {
+		f.TabExpanded = map[string]string{}
+	}
 	f.TabLayouts[tab] = layout
 	id := ""
+	native := ""
 	if main != nil {
 		id = main.ID
+		native = main.Native
+	}
+	switch layout {
+	case "lens", "focus-left", "focus-wrap":
+		f.TabExpanded[tab] = native
+	default:
+		delete(f.TabExpanded, tab)
 	}
 	f.Events = append(f.Events, Event{Kind: "arrange", Pane: tab, Text: layout + "|" + id})
+	return nil
+}
+
+// ArrangeOrdered records "arrange-ordered" with "<layout>|<id1>,<id2>,..." and updates TabLayouts.
+func (f *Fake) ArrangeOrdered(tab, layout string, order []*term.Pane) error {
+	if f.TabLayouts == nil {
+		f.TabLayouts = map[string]string{}
+	}
+	if f.TabExpanded == nil {
+		f.TabExpanded = map[string]string{}
+	}
+	f.TabLayouts[tab] = layout
+	ids := make([]string, len(order))
+	for i, p := range order {
+		ids[i] = p.ID
+	}
+	switch layout {
+	case "lens", "focus-left", "focus-wrap":
+		if len(order) > 0 {
+			f.TabExpanded[tab] = order[0].Native
+		}
+	default:
+		delete(f.TabExpanded, tab)
+	}
+	f.Events = append(f.Events, Event{Kind: "arrange-ordered", Pane: tab, Text: layout + "|" + strings.Join(ids, ",")})
 	return nil
 }
 
@@ -650,3 +688,13 @@ func (f *Fake) FocusPane(p *term.Pane) error {
 
 // CurrentLayout reports the layout Arrange last applied to tab.
 func (f *Fake) CurrentLayout(tab string) (string, error) { return f.TabLayouts[tab], nil }
+
+// ExpandState reports the expanded mode and native pane ID for tab.
+func (f *Fake) ExpandState(tab string) (string, string, error) {
+	mode := f.TabLayouts[tab]
+	switch mode {
+	case "lens", "focus-left", "focus-wrap":
+		return mode, f.TabExpanded[tab], nil
+	}
+	return "", "", nil
+}

@@ -219,7 +219,8 @@ func (b *ITerm2Backend) SwapPanes(x, y *Pane) error {
 }
 
 // Arrange lays out a tab again. even keeps the split tree and evens the sizes, as after a spawn;
-// the other layouts build a new tree from the tab's sessions, main first, then even the sizes.
+// lens expands main in place without changing the split tree; the other layouts build a new tree
+// from the tab's sessions, main first, then apply layout-specific sizes.
 func (b *ITerm2Backend) Arrange(tab, layout string, main *Pane) error {
 	if err := CheckLayout(layout); err != nil {
 		return err
@@ -248,11 +249,97 @@ func (b *ITerm2Backend) Arrange(tab, layout string, main *Pane) error {
 		}
 		ids = ordered
 	}
-	if err := b.applyLayout(map[string]any{"tabs": []any{map[string]any{"tab_id": tab, "root": layoutTree(layout, ids)}}}); err != nil {
+	return b.arrangeWithIDs(tab, layout, ids, t)
+}
+
+// ArrangeOrdered lays out a tab in the caller-given pane order.
+func (b *ITerm2Backend) ArrangeOrdered(tab, layout string, order []*Pane) error {
+	if err := CheckLayout(layout); err != nil {
 		return err
 	}
-	if err := b.evenTab(tab); err != nil {
-		return BackendErr("laid out tab %s as %s, but could not even out the sizes: %v", tab, layout, err)
+	if layout == "even" {
+		return b.evenTab(tab)
+	}
+	tabs, err := b.tabs()
+	if err != nil {
+		return err
+	}
+	t := tabByID(tabs, tab)
+	if t == nil {
+		return TargetErr("iTerm2 has no tab %s", tab)
+	}
+	if err := maximizedErr(t); err != nil {
+		return err
+	}
+	present := map[string]bool{}
+	existing := sessionIDs(t.root)
+	for _, id := range existing {
+		present[id] = true
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, p := range order {
+		if present[p.Native] && !seen[p.Native] {
+			seen[p.Native] = true
+			ids = append(ids, p.Native)
+		}
+	}
+	for _, id := range existing {
+		if !seen[id] {
+			ids = append(ids, id)
+		}
+	}
+	return b.arrangeWithIDs(tab, layout, ids, t)
+}
+
+func (b *ITerm2Backend) arrangeWithIDs(tab, layout string, ids []string, t *itermTab) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if layout == "lens" {
+		root := lensTree(t.root, ids[0])
+		if root == nil {
+			return nil
+		}
+		return b.setLayout(tab, root)
+	}
+	w, h, _ := treeSize(t.root)
+	if err := b.applyLayout(map[string]any{"tabs": []any{map[string]any{"tab_id": tab, "root": layoutTreeSized(layout, ids, w, h)}}}); err != nil {
+		return err
+	}
+	tabs, err := b.tabs()
+	if err != nil {
+		return BackendErr("laid out tab %s as %s, but could not read back sizes: %v", tab, layout, err)
+	}
+	updated := tabByID(tabs, tab)
+	if updated == nil {
+		return BackendErr("laid out tab %s as %s, but tab vanished", tab, layout)
+	}
+	if err := maximizedErr(updated); err != nil {
+		return err
+	}
+	var sized *api.SplitTreeNode
+	switch layout {
+	case "main-left":
+		ratio := 0.45
+		if len(ids) == 2 {
+			ratio = 0.50
+		}
+		sized = weightedMainTree(updated.root, ratio)
+	case "main-top":
+		sized = weightedMainTree(updated.root, 0.50)
+	case "focus-left":
+		sized = weightedMainTree(updated.root, 0.62)
+	case "focus-wrap":
+		sized = focusWrapTree(updated.root)
+	default:
+		sized = evenTree(updated.root)
+	}
+	if sized == nil {
+		return nil
+	}
+	if err := b.setLayout(tab, sized); err != nil {
+		return BackendErr("laid out tab %s as %s, but could not size the panes: %v", tab, layout, err)
 	}
 	return nil
 }
@@ -332,39 +419,98 @@ func leaves(ids []string) []any {
 	return out
 }
 
-// layoutTree builds the apply_layout tree of a layout, ids[0] being the main pane. tiled fills
-// rows of ceil(sqrt(n)) panes, as tmux's tiled does.
+// layoutTree builds the apply_layout tree of a layout using a default 240x60 aspect hint.
 func layoutTree(layout string, ids []string) map[string]any {
+	return layoutTreeSized(layout, ids, 0, 0)
+}
+
+func distributeGroups(rest []string, groups int, leafVertical bool) []any {
+	if groups < 1 {
+		groups = 1
+	}
+	if groups > len(rest) {
+		groups = len(rest)
+	}
+	var strips []any
+	for g, at := 0, 0; g < groups; g++ {
+		n := (len(rest) - at + (groups - g) - 1) / (groups - g)
+		strips = append(strips, splitter(leafVertical, leaves(rest[at:at+n])))
+		at += n
+	}
+	return strips
+}
+
+// layoutTreeSized builds the apply_layout tree of a layout for a w x h tab, ids[0] being the main pane.
+func layoutTreeSized(layout string, ids []string, w, h int) map[string]any {
+	if len(ids) == 0 {
+		return map[string]any{}
+	}
+	if len(ids) == 1 {
+		return specLeaf(ids[0])
+	}
+	effW, effH := w, h
+	if effW <= 0 || effH <= 0 {
+		effW, effH = 240, 60
+	}
 	switch layout {
 	case "columns":
 		return splitter(true, leaves(ids))
 	case "rows":
 		return splitter(false, leaves(ids))
-	case "main-left", "main-top":
-		// The others beside main: one strip of up to 3, else strips of up to 3 each (a grid), so no
-		// agent gets a pane too narrow to read. main-left: columns of stacked panes to the right;
-		// main-top: rows of side-by-side panes below.
-		side := layout == "main-left"
+	case "main-left", "focus-left":
 		rest := ids[1:]
-		groups := (len(rest) + 2) / 3
-		var strips []any
-		for g, at := 0, 0; g < groups; g++ {
-			n := (len(rest) - at + (groups - g) - 1) / (groups - g)
-			strips = append(strips, splitter(!side, leaves(rest[at:at+n])))
-			at += n
+		if len(rest) == 1 {
+			return splitter(true, leaves(ids))
 		}
-		return splitter(side, append([]any{specLeaf(ids[0])}, strips...))
+		ratio := 0.45
+		if layout == "focus-left" {
+			ratio = 0.62
+		}
+		sideW := int(math.Round(float64(effW) * (1 - ratio)))
+		groups, _ := gridDims(len(rest), sideW, effH)
+		if maxG := len(rest) / 2; groups > maxG {
+			groups = maxG
+		}
+		strips := distributeGroups(rest, groups, false)
+		return splitter(true, append([]any{specLeaf(ids[0])}, strips...))
+	case "main-top":
+		rest := ids[1:]
+		if len(rest) == 1 {
+			return splitter(false, leaves(ids))
+		}
+		_, groups := gridDims(len(rest), effW, effH/2)
+		if maxG := len(rest) / 2; groups > maxG {
+			groups = maxG
+		}
+		strips := distributeGroups(rest, groups, true)
+		return splitter(false, append([]any{specLeaf(ids[0])}, strips...))
+	case "focus-wrap":
+		if len(ids) == 2 {
+			return splitter(true, leaves(ids))
+		}
+		rest := ids[1:]
+		rightCount := len(rest) * 45 / 100
+		if rightCount < 1 {
+			rightCount = 1
+		}
+		if rightCount >= len(rest) {
+			rightCount = len(rest) - 1
+		}
+		rightNode := splitter(false, leaves(rest[:rightCount]))
+		topNode := splitter(true, []any{specLeaf(ids[0]), rightNode})
+		bottomNode := splitter(true, leaves(rest[rightCount:]))
+		return splitter(false, []any{topNode, bottomNode})
 	}
-	cols := int(math.Ceil(math.Sqrt(float64(len(ids)))))
-	var rows []any
-	for i := 0; i < len(ids); i += cols {
-		rows = append(rows, splitter(true, leaves(ids[i:min(i+cols, len(ids))])))
+	_, rows := gridDims(len(ids), effW, effH)
+	if len(ids) >= 3 && rows < 2 {
+		rows = 2
 	}
-	return splitter(false, rows)
+	rowNodes := distributeGroups(ids, rows, true)
+	return splitter(false, rowNodes)
 }
 
 // CurrentLayout reads which layout a tab has from its split tree: main-top, main-left, tiled,
-// rows or columns, or "" for a shape none of them makes.
+// focus-left, focus-wrap, rows or columns, or "" for a shape none of them makes.
 func (b *ITerm2Backend) CurrentLayout(tab string) (string, error) {
 	tabs, err := b.tabs()
 	if err != nil {
@@ -374,7 +520,145 @@ func (b *ITerm2Backend) CurrentLayout(tab string) (string, error) {
 	if t == nil {
 		return "", TargetErr("iTerm2 has no tab %s", tab)
 	}
-	return detectLayout(layoutSpec(t.root)), nil
+	return detectLayoutWithSizes(t.root), nil
+}
+
+// ExpandState reports whether tab is currently in an expanded mode ("lens", "focus-left", or
+// "focus-wrap") and which native session ID is expanded.
+func (b *ITerm2Backend) ExpandState(tab string) (string, string, error) {
+	tabs, err := b.tabs()
+	if err != nil {
+		return "", "", err
+	}
+	t := tabByID(tabs, tab)
+	if t == nil {
+		return "", "", TargetErr("iTerm2 has no tab %s", tab)
+	}
+	cur := detectLayoutWithSizes(t.root)
+	switch cur {
+	case "focus-left", "focus-wrap":
+		ids := sessionIDs(t.root)
+		if len(ids) > 0 {
+			return cur, ids[0], nil
+		}
+		return cur, "", nil
+	}
+	var baseline *api.SplitTreeNode
+	switch cur {
+	case "main-left":
+		ratio := 0.45
+		if len(sessionIDs(t.root)) == 2 {
+			ratio = 0.50
+		}
+		baseline = weightedMainTree(t.root, ratio)
+	case "main-top":
+		baseline = weightedMainTree(t.root, 0.50)
+	}
+	if id := lensExpandedSession(t.root, baseline); id != "" {
+		return "lens", id, nil
+	}
+	return "", "", nil
+}
+
+func flattenTreeLinks(n *api.SplitTreeNode) (vertical bool, links []*api.SplitTreeNode_SplitTreeLink) {
+	if n == nil {
+		return false, nil
+	}
+	for len(n.GetLinks()) == 1 && n.GetLinks()[0].GetNode() != nil {
+		n = n.GetLinks()[0].GetNode()
+	}
+	vertical = n.GetVertical()
+	for _, l := range n.GetLinks() {
+		if c := l.GetNode(); c != nil {
+			cv, clinks := flattenTreeLinks(c)
+			if cv == vertical {
+				links = append(links, clinks...)
+				continue
+			}
+		}
+		links = append(links, l)
+	}
+	return vertical, links
+}
+
+func linkSize(l *api.SplitTreeNode_SplitTreeLink) (w, h int, ok bool) {
+	if s := l.GetSession(); s != nil {
+		g := s.GetGridSize()
+		if g == nil || g.GetWidth() <= 0 || g.GetHeight() <= 0 {
+			return 0, 0, false
+		}
+		return int(g.GetWidth()), int(g.GetHeight()), true
+	}
+	if c := l.GetNode(); c != nil {
+		return treeSize(c)
+	}
+	return 0, 0, false
+}
+
+// detectLayoutWithSizes reads a tab's layout from its split tree and pane sizes, distinguishing
+// focus-left from main-left/columns and focus-wrap from tiled/main-top.
+func detectLayoutWithSizes(root *api.SplitTreeNode) string {
+	if root == nil {
+		return ""
+	}
+	vertical, kids := flattenTreeLinks(root)
+	if len(kids) < 2 {
+		return ""
+	}
+	totalW, totalH, sized := treeSize(root)
+	isLeaf := func(l *api.SplitTreeNode_SplitTreeLink) bool { return l.GetSession() != nil }
+
+	// Check focus-wrap: !vertical root of 2 kids where kids[0] is vertical [hero | rightRail].
+	if !vertical && len(kids) == 2 && kids[0].GetNode() != nil {
+		tv, tkids := flattenTreeLinks(kids[0].GetNode())
+		if tv && len(tkids) == 2 && isLeaf(tkids[0]) {
+			if sized {
+				_, topH, okTop := linkSize(kids[0])
+				heroW, _, okHero := linkSize(tkids[0])
+				if okTop && okHero && totalW > 0 && totalH > 0 {
+					topFrac := float64(topH) / float64(totalH)
+					heroFrac := float64(heroW) / float64(totalW)
+					if (topFrac >= 0.67 && heroFrac >= 0.62) || (!isLeaf(tkids[1]) && topFrac >= 0.60 && heroFrac >= 0.56) {
+						return "focus-wrap"
+					}
+				}
+			} else if !isLeaf(tkids[1]) {
+				return "focus-wrap"
+			}
+		}
+	}
+
+	allLeaves, restNodes := true, true
+	for i, k := range kids {
+		if !isLeaf(k) {
+			allLeaves = false
+		} else if i > 0 {
+			restNodes = false
+		}
+	}
+	switch {
+	case allLeaves && vertical:
+		if len(kids) == 2 && sized && totalW > 0 {
+			if w0, _, ok0 := linkSize(kids[0]); ok0 && float64(w0)/float64(totalW) >= 0.60 {
+				return "focus-left"
+			}
+		}
+		return "columns"
+	case allLeaves:
+		return "rows"
+	case isLeaf(kids[0]) && restNodes && vertical:
+		if sized && totalW > 0 {
+			if w0, _, ok0 := linkSize(kids[0]); ok0 && float64(w0)/float64(totalW) >= 0.60 {
+				return "focus-left"
+			}
+		}
+		return "main-left"
+	case isLeaf(kids[0]) && restNodes:
+		return "main-top"
+	case !vertical && !isLeaf(kids[0]):
+		return "tiled"
+	}
+	return ""
 }
 
 // detectLayout names the layout of an apply_layout tree, as layoutTree builds them.
@@ -385,6 +669,15 @@ func detectLayout(n map[string]any) string {
 	}
 	vertical, _ := n["vertical"].(bool)
 	isLeaf := func(k any) bool { _, ok := k.(map[string]any)["session_id"]; return ok }
+	if !vertical && len(kids) == 2 {
+		if top, ok := kids[0].(map[string]any); ok {
+			if tv, _ := top["vertical"].(bool); tv {
+				if tkids, _ := top["children"].([]any); len(tkids) == 2 && isLeaf(tkids[0]) && !isLeaf(tkids[1]) {
+					return "focus-wrap"
+				}
+			}
+		}
+	}
 	allLeaves, restNodes := true, true
 	for i, k := range kids {
 		if !isLeaf(k) {

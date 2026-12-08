@@ -357,43 +357,113 @@ func (b *TmuxBackend) SwapPanes(x, y *Pane) error {
 var tmuxLayouts = map[string]string{
 	"even": "tiled", "tiled": "tiled", "rows": "even-vertical", "columns": "even-horizontal",
 	"main-left": "main-vertical", "main-top": "main-horizontal",
+	"focus-left": "main-vertical", "focus-wrap": "main-horizontal",
 }
 
-// Arrange applies one of tmux's own layouts to a window. tmux has no layout that keeps the split
-// tree and evens the sizes, so even tiles, as a spawn does. A main-* layout puts main first (tmux
-// gives the first pane the big side) and sets the window's main-pane-width or -height to 50%.
+// Arrange applies one of tmux's own layouts to a window (or resizes the target pane in place for
+// lens). tmux has no layout that keeps the split tree and evens the sizes, so even tiles, as a
+// spawn does. A main-*/focus-* layout puts main first and sets main-pane-width or -height.
 func (b *TmuxBackend) Arrange(tab, layout string, main *Pane) error {
+	if err := CheckLayout(layout); err != nil {
+		return err
+	}
+	out, err := b.run("list-panes", "-t", tab, "-F", "#{pane_id}")
+	if err != nil {
+		return err
+	}
+	panes := strings.Fields(out)
+	if len(panes) == 0 {
+		return TargetErr("tmux has no panes in %s", tab)
+	}
+	if layout == "lens" {
+		target := panes[0]
+		if main != nil {
+			target = main.Native
+		}
+		if _, err := b.run("resize-pane", "-t", target, "-x", "58%", "-y", "64%"); err != nil {
+			return err
+		}
+		if _, err := b.run("set-option", "-w", "-t", tab, "@termctl_layout", layout); err != nil {
+			return err
+		}
+		_, err := b.run("set-option", "-w", "-t", tab, "@termctl_expanded_pane", target)
+		return err
+	}
 	name, ok := tmuxLayouts[layout]
 	if !ok {
 		return CheckLayout(layout)
 	}
 	switch layout {
 	case "main-left":
-		if _, err := b.run("set-option", "-w", "-t", tab, "main-pane-width", "50%"); err != nil {
+		pct := "45%"
+		if len(panes) == 2 {
+			pct = "50%"
+		}
+		if _, err := b.run("set-option", "-w", "-t", tab, "main-pane-width", pct); err != nil {
 			return err
 		}
 	case "main-top":
 		if _, err := b.run("set-option", "-w", "-t", tab, "main-pane-height", "50%"); err != nil {
 			return err
 		}
-	}
-	if main != nil {
-		out, err := b.run("list-panes", "-t", tab, "-F", "#{pane_id}")
-		if err != nil {
+	case "focus-left":
+		if _, err := b.run("set-option", "-w", "-t", tab, "main-pane-width", "62%"); err != nil {
 			return err
 		}
-		if first := strings.Fields(out); len(first) > 0 && first[0] != main.Native {
-			if _, err := b.run("swap-pane", "-d", "-s", main.Native, "-t", first[0]); err != nil {
-				return err
-			}
+	case "focus-wrap":
+		if _, err := b.run("set-option", "-w", "-t", tab, "main-pane-height", "70%"); err != nil {
+			return err
 		}
+	}
+	first := panes[0]
+	if main != nil && first != main.Native {
+		if _, err := b.run("swap-pane", "-d", "-s", main.Native, "-t", first); err != nil {
+			return err
+		}
+		first = main.Native
 	}
 	if _, err := b.run("select-layout", "-t", tab, name); err != nil {
 		return err
 	}
 	// tmux keeps no name for a layout once panes are resized, so remember the one applied.
-	_, err := b.run("set-option", "-w", "-t", tab, "@termctl_layout", layout)
-	return err
+	if _, err := b.run("set-option", "-w", "-t", tab, "@termctl_layout", layout); err != nil {
+		return err
+	}
+	if layout == "focus-left" || layout == "focus-wrap" {
+		_, err := b.run("set-option", "-w", "-t", tab, "@termctl_expanded_pane", first)
+		return err
+	}
+	_, _ = b.run("set-option", "-w", "-u", "-t", tab, "@termctl_expanded_pane")
+	return nil
+}
+
+// ArrangeOrdered reorders the window's panes to match order, then lays out the window.
+func (b *TmuxBackend) ArrangeOrdered(tab, layout string, order []*Pane) error {
+	if err := CheckLayout(layout); err != nil {
+		return err
+	}
+	var main *Pane
+	if len(order) > 0 {
+		main = order[0]
+	}
+	if layout != "lens" && len(order) > 1 {
+		for i, want := range order {
+			out, err := b.run("list-panes", "-t", tab, "-F", "#{pane_id}")
+			if err != nil {
+				return err
+			}
+			cur := strings.Fields(out)
+			if i >= len(cur) {
+				break
+			}
+			if cur[i] != want.Native {
+				if _, err := b.run("swap-pane", "-d", "-s", want.Native, "-t", cur[i]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return b.Arrange(tab, layout, main)
 }
 
 // CurrentLayout is the layout arrange last applied to the window, or "".
@@ -403,6 +473,23 @@ func (b *TmuxBackend) CurrentLayout(tab string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// ExpandState reads @termctl_layout and @termctl_expanded_pane when the window is expanded.
+func (b *TmuxBackend) ExpandState(tab string) (string, string, error) {
+	mode, err := b.CurrentLayout(tab)
+	if err != nil {
+		return "", "", err
+	}
+	switch mode {
+	case "lens", "focus-left", "focus-wrap":
+		out, err := b.run("show-options", "-w", "-q", "-v", "-t", tab, "@termctl_expanded_pane")
+		if err != nil {
+			return "", "", err
+		}
+		return mode, strings.TrimSpace(out), nil
+	}
+	return "", "", nil
 }
 
 // FocusedPane is the current pane of the current client, as tmux picks it for a command with no
