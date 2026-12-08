@@ -66,11 +66,13 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               TAB: new (a tab of its own), self, tab-of:PANE, or a tab ID from ls
   pull TARGET                                 move a pane into your tab (move --to self)
   swap A B                                    trade the places of two panes
-  arrange [TAB] --layout L [--main PANE]      lay out a tab again, evenly sized (default: your tab)
+  arrange [TAB] --layout L [--main PANE] [--prioritize]   lay out a tab again (default: your tab)
                                               TAB active: the tab in front; its focused pane is main
+                                              --prioritize: order panes waiting-on-you -> working -> other
   arrange --take [--layout main-top|main-left]   in the tab in front, make the next agent that waits on you
                                               (dialog or idle prompt; else simply the next pane) main, and focus it
-                                              L: even, rows, columns, tiled, main-left, main-top
+                                              L: even, rows, columns, tiled, main-left, main-top, lens, focus-left, focus-wrap
+  expand [TAB] [--mode M] [--main PANE]       enlarge focused pane while keeping others visible (M: toggle|cycle|lens|focus-left|focus-wrap)
   name LABEL                                  label the current pane
   mark (TARGET | self) (TEXT... | --clear)    mark a pane's job on its tab title / backend decorator: your own pane, a task
                                               or scope you lead, or one below it (never your lead's). The real role follows it
@@ -523,7 +525,7 @@ func (a *App) harness(argv []string) error {
 		return a.resumeCmd(rest, o)
 	case "note":
 		return a.noteCmd(rest, tail, dashed, o)
-	case "move", "pull", "swap", "arrange":
+	case "move", "pull", "swap", "arrange", "expand":
 		return a.harnessLayout(cmd, rest, o)
 	case "which", "read", "capture":
 		return a.lookCmd(cmd, rest, o)

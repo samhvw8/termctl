@@ -205,7 +205,7 @@ func TestArrangeActiveTabAndTake(t *testing.T) {
 	}
 }
 
-// --layout next steps through main-top, main-left, tiled on the tab in front, focused pane as main.
+// --layout next steps through main-top, main-left, tiled, focus-left, focus-wrap on the tab in front, focused pane as main.
 func TestArrangeNextCycles(t *testing.T) {
 	e := layoutEnv(t)
 	for _, p := range e.b.Panes {
@@ -215,17 +215,96 @@ func TestArrangeNextCycles(t *testing.T) {
 		}
 	}
 	var seen []string
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 6; i++ {
 		code, out, stderr := e.termctl("arrange", "active", "--layout", "next")
 		if code != 0 {
 			t.Fatal(code, out, stderr)
 		}
 		seen = append(seen, lastChange(e.b).Text)
 	}
-	if got := strings.Join(seen, " "); got != "main-top|fake:3 main-left|fake:3 tiled| main-top|fake:3" {
-		t.Fatal(got)
+	want := "main-top|fake:3 main-left|fake:3 tiled| focus-left|fake:3 focus-wrap|fake:3 main-top|fake:3"
+	if got := strings.Join(seen, " "); got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 	if code, out, _ := e.termctl("arrange", "--layout", "nope"); code != 2 {
 		t.Fatal(code, out)
+	}
+}
+
+func TestExpandCommand(t *testing.T) {
+	e := layoutEnv(t)
+	for _, p := range e.b.Panes {
+		if p.ID == "fake:3" {
+			p.Tab = "T1" // T1: fake:1, fake:2, fake:3
+		}
+	}
+	e.b.Focused = e.b.Panes[1].Native // fake:2
+	// Default mode is toggle: lens -> even.
+	if code, out, stderr := e.termctl("expand", "active"); code != 0 || !strings.Contains(out, "expanded fake:2 in tab T1 (3 panes) as lens") {
+		t.Fatal(code, out, stderr)
+	}
+	if code, out, stderr := e.termctl("expand", "active"); code != 0 || !strings.Contains(out, "restored tab T1 (3 panes) as even") {
+		t.Fatal(code, out, stderr)
+	}
+	// Cycle mode: lens -> focus-left -> focus-wrap -> tiled.
+	var seen []string
+	for i := 0; i < 4; i++ {
+		code, out, stderr := e.termctl("expand", "active", "--mode", "cycle")
+		if code != 0 {
+			t.Fatal(code, out, stderr)
+		}
+		seen = append(seen, lastChange(e.b).Text)
+	}
+	if got := strings.Join(seen, " "); got != "lens|fake:2 focus-left|fake:2 focus-wrap|fake:2 tiled|" {
+		t.Fatalf("cycle got %q", got)
+	}
+	// Switching focused pane mid-cycle restarts at lens for the newly focused pane.
+	if code, _, stderr := e.termctl("expand", "active", "--mode", "cycle"); code != 0 {
+		t.Fatal(code, stderr)
+	}
+	e.b.Focused = e.b.Panes[0].Native // fake:1
+	if code, out, stderr := e.run("expand", "active", "--mode", "cycle"); code != 0 || !strings.Contains(out, "as lens") || lastChange(e.b).Text != "lens|fake:1" {
+		t.Fatal(code, out, stderr, lastChange(e.b))
+	}
+	// Refusals: unknown mode, --take on expand, --mode on arrange.
+	for _, bad := range [][]string{{"expand", "--mode", "huge"}, {"expand", "--take"}, {"arrange", "--layout", "even", "--mode", "lens"}} {
+		if code, _, _ := e.termctl(bad...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", bad, code)
+		}
+	}
+}
+
+func TestArrangePrioritize(t *testing.T) {
+	e := layoutEnv(t)
+	// Put fake:1, fake:2, fake:3, fake:4 in T1. fake:4 is main/focused.
+	e.b.Panes = append(e.b.Panes, &term.Pane{ID: "fake:4", Backend: "fake", Native: "n4", Title: "lead", Process: "claude", Tab: "T1"})
+	for _, p := range e.b.Panes {
+		if p.ID == "fake:1" || p.ID == "fake:2" || p.ID == "fake:3" {
+			p.Tab = "T1"
+		}
+	}
+	e.b.Statuses = map[string]term.ProgramStatus{
+		"fake:1": {State: "working"},
+		"fake:2": {State: "waiting"},
+		"fake:3": {State: "working"},
+		"fake:4": {State: "idle"},
+	}
+	code, out, stderr := e.run("arrange", "T1", "--layout", "main-left", "--main", "fake:4", "--prioritize")
+	if code != 0 {
+		t.Fatal(code, out, stderr)
+	}
+	var got string
+	for i := len(e.b.Events) - 1; i >= 0; i-- {
+		if e.b.Events[i].Kind == "arrange-ordered" {
+			got = e.b.Events[i].Text
+			break
+		}
+	}
+	// main fake:4 first, then waiting (fake:2), then working (fake:1, fake:3).
+	if got != "main-left|fake:4,fake:2,fake:1,fake:3" {
+		t.Fatalf("prioritized order = %q", got)
+	}
+	if code, _, stderr := e.termctl("arrange", "T1", "--layout", "main-left", "--prioritize"); code != 2 || !strings.Contains(stderr, "harness-ops arrange --prioritize") {
+		t.Fatal(code, stderr)
 	}
 }

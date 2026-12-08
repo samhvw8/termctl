@@ -61,11 +61,20 @@ func TestActiveArrangeAndTakeOnTmux(t *testing.T) {
 	if len(seen) != len(panes) {
 		t.Fatalf("take visited %d of %d panes: %v", len(seen), len(panes), seen)
 	}
-	for _, want := range []string{"main-left", "tiled", "main-top"} {
+	for _, want := range []string{"main-left", "tiled", "focus-left", "focus-wrap", "main-top"} {
 		out := runShell("termctl", "arrange", "active", "--layout", "next")
 		if !strings.Contains(out, "as "+want) || r.tmux("show-options", "-w", "-q", "-v", "-t", win, "@termctl_layout") != want {
 			t.Fatalf("next: %q, want %s", out, want)
 		}
 		alive("next " + want)
+	}
+
+	// expand active --mode cycle steps lens -> focus-left -> focus-wrap -> tiled, keeping every PID.
+	for _, want := range []string{"lens", "focus-left", "focus-wrap", "tiled"} {
+		out := runShell("termctl", "expand", "active", "--mode", "cycle")
+		if !strings.Contains(out, "as "+want) {
+			t.Fatalf("expand cycle: %q, want %s", out, want)
+		}
+		alive("expand " + want)
 	}
 }

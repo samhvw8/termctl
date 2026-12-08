@@ -11,29 +11,51 @@ import (
 // move, pull, swap and arrange, shared by termctl and harness-ops.
 
 type layoutArgs struct {
-	cmd              string
-	targets          []string // the panes to move or swap; arrange's optional tab target
-	to, layout, main string
-	take             bool // arrange --take (harness-ops): the next waiting pane of the tab in front becomes main
+	cmd                    string
+	targets                []string // the panes to move or swap; arrange/expand's optional tab target
+	to, layout, main, mode string
+	take                   bool // arrange --take (harness-ops): the next waiting pane of the tab in front becomes main
+	prioritize             bool // arrange --prioritize (harness-ops): order panes by waiting, then working, then idle/other
 }
 
 func parseLayoutCmd(cmd string, rest []string, o *Options) (*layoutArgs, error) {
-	p, err := parseArgs(rest, []string{"--take"}, []string{"--to", "--layout", "--main"}, -1)
+	p, err := parseArgs(rest, []string{"--take", "--prioritize"}, []string{"--to", "--layout", "--main", "--mode"}, -1)
 	if err != nil {
 		return nil, err
 	}
 	if err := applyOptions(p, o); err != nil {
 		return nil, err
 	}
-	l := &layoutArgs{cmd: cmd, targets: p.pos, to: p.vals["--to"], layout: p.vals["--layout"], main: p.vals["--main"], take: p.bools["--take"]}
-	allowed := map[string][]string{"move": {"--to"}, "pull": nil, "swap": nil, "arrange": {"--layout", "--main"}}[cmd]
-	for _, f := range []string{"--to", "--layout", "--main"} {
+	l := &layoutArgs{
+		cmd:        cmd,
+		targets:    p.pos,
+		to:         p.vals["--to"],
+		layout:     p.vals["--layout"],
+		main:       p.vals["--main"],
+		mode:       p.vals["--mode"],
+		take:       p.bools["--take"],
+		prioritize: p.bools["--prioritize"],
+	}
+	allowed := map[string][]string{
+		"move":    {"--to"},
+		"pull":    nil,
+		"swap":    nil,
+		"arrange": {"--layout", "--main"},
+		"expand":  {"--mode", "--main"},
+	}[cmd]
+	for _, f := range []string{"--to", "--layout", "--main", "--mode"} {
 		if _, set := p.vals[f]; set && !has(allowed, f) {
 			return nil, term.UsageErr("%s takes no %s", cmd, f)
 		}
 	}
 	if l.take && cmd != "arrange" {
 		return nil, term.UsageErr("%s takes no --take", cmd)
+	}
+	if l.prioritize && cmd != "arrange" {
+		return nil, term.UsageErr("%s takes no --prioritize", cmd)
+	}
+	if l.take && l.prioritize {
+		return nil, term.UsageErr("cannot combine --take and --prioritize")
 	}
 	switch cmd {
 	case "move":
@@ -67,6 +89,15 @@ func parseLayoutCmd(cmd string, rest []string, o *Options) (*layoutArgs, error) 
 		}
 		if l.layout != term.NextLayoutName {
 			if err := term.CheckLayout(l.layout); err != nil {
+				return nil, err
+			}
+		}
+	case "expand":
+		if len(p.pos) > 1 {
+			return nil, term.UsageErr("usage: expand [<tab>] [--mode %s] [--main <pane>]  (tab: %s, or active for the tab in front; default self)", strings.Join(term.ExpandModes, "|"), term.TabTargets)
+		}
+		if l.mode != "" {
+			if err := term.CheckExpandMode(l.mode); err != nil {
 				return nil, err
 			}
 		}
@@ -126,6 +157,18 @@ func (a *App) describeArrange(r *term.Arranged, layout string) {
 	fmt.Fprintf(a.Out, "arranged tab %s (%d panes) as %s%s\n", r.Tab, r.Panes, layout, main)
 }
 
+func (a *App) describeExpand(r *term.Arranged) {
+	if r.Panes < 2 {
+		fmt.Fprintf(a.Out, "tab %s holds %d pane; nothing to expand\n", r.Tab, r.Panes)
+		return
+	}
+	if r.Main == nil {
+		fmt.Fprintf(a.Out, "restored tab %s (%d panes) as %s\n", r.Tab, r.Panes, r.Layout)
+		return
+	}
+	fmt.Fprintf(a.Out, "expanded %s in tab %s (%d panes) as %s\n", r.Main.Short(), r.Tab, r.Panes, r.Layout)
+}
+
 // termctlLayout runs move, pull, swap and arrange for termctl: no registry, the caller's pane refused.
 func (a *App) termctlLayout(cmd string, rest []string, o *Options) error {
 	l, err := parseLayoutCmd(cmd, rest, o)
@@ -180,17 +223,26 @@ func (a *App) termctlLayout(cmd string, rest []string, o *Options) error {
 		if l.take {
 			return term.UsageErr("--take reads each agent's status: run it as harness-ops arrange --take")
 		}
+		if l.prioritize {
+			return term.UsageErr("--prioritize reads each agent's status: run it as harness-ops arrange --prioritize")
+		}
 		r, err := term.Arrange(b, panes, l.tab(), l.layout, l.main)
 		if err != nil {
 			return err
 		}
 		a.describeArrange(r, l.layout)
+	case "expand":
+		r, err := term.Expand(b, panes, l.tab(), l.mode, l.main)
+		if err != nil {
+			return err
+		}
+		a.describeExpand(r)
 	}
 	return nil
 }
 
-// harnessLayout runs move, pull, swap and arrange for harness-ops: the same mechanism, with the
-// caller taken from the sender and each pane named with its harness and task.
+// harnessLayout runs move, pull, swap, arrange, and expand for harness-ops: the same mechanism, with
+// the caller taken from the sender and each pane named with its harness and task.
 func (a *App) harnessLayout(cmd string, rest []string, o *Options) error {
 	l, err := parseLayoutCmd(cmd, rest, o)
 	if err != nil {
@@ -234,19 +286,60 @@ func (a *App) harnessLayout(cmd string, rest []string, o *Options) error {
 			a.describeTake(t, l.layout, about)
 			return nil
 		}
+		if l.prioritize {
+			ops := a.newOps(b, tasks.Sender)
+			r, err := tasks.ArrangeTabPrioritized(l.tab(), l.layout, l.main, func(p *term.Pane) int {
+				return priorityRank(ops, b, p)
+			})
+			if err != nil {
+				return err
+			}
+			a.describeArrange(r, l.layout)
+			return nil
+		}
 		r, err := tasks.ArrangeTab(l.tab(), l.layout, l.main)
 		if err != nil {
 			return err
 		}
 		a.describeArrange(r, l.layout)
+	case "expand":
+		r, err := tasks.ExpandTab(l.tab(), l.mode, l.main)
+		if err != nil {
+			return err
+		}
+		a.describeExpand(r)
 	}
 	return nil
+}
+
+func paneStatus(ops *harness.Ops, b term.Backend, p *term.Pane) string {
+	native := ""
+	if r, ok := b.(term.StatusReader); ok {
+		if got, err := r.ProgramStatuses([]*term.Pane{p}); err == nil {
+			native = got[p.ID].String()
+		}
+	}
+	if native == "" {
+		native = b.NativeStatus(p)
+	}
+	return ops.Status(p, native)
+}
+
+func priorityRank(ops *harness.Ops, b term.Backend, p *term.Pane) int {
+	if waitsOnPerson(ops, b, p) {
+		return 0
+	}
+	state, _, _ := strings.Cut(paneStatus(ops, b, p), ":")
+	if strings.TrimSpace(state) == "working" {
+		return 1
+	}
+	return 2
 }
 
 // waitsOnPerson says an agent waits on a person: a dialog on its screen, its prompt idle, or the
 // terminal's own report (blocked, idle, done). A pane with no harness never waits.
 func waitsOnPerson(ops *harness.Ops, b term.Backend, p *term.Pane) bool {
-	state, _, _ := strings.Cut(ops.Status(p, b.NativeStatus(p)), ":")
+	state, _, _ := strings.Cut(paneStatus(ops, b, p), ":")
 	switch strings.TrimSpace(state) {
 	case "idle", "blocked", "waiting", "done":
 		return true

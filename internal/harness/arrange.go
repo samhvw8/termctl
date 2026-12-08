@@ -1,6 +1,10 @@
 package harness
 
-import "github.com/samhvw8/termctl/internal/term"
+import (
+	"sort"
+
+	"github.com/samhvw8/termctl/internal/term"
+)
 
 // Moving and arranging panes for harness-ops. The mechanism is Layer 1 (term.Move, term.Swap,
 // term.Arrange); this adds the caller's guards. A busy harness may be moved: its program keeps
@@ -65,6 +69,104 @@ func (t *Tasks) ArrangeTab(tab, layout, main string) (*term.Arranged, error) {
 		return nil, err
 	}
 	return term.Arrange(t.Backend, panes, t.selfTab(tab), layout, main)
+}
+
+// ExpandTab expands the focused or named pane in a tab, or restores it.
+func (t *Tasks) ExpandTab(tab, mode, main string) (*term.Arranged, error) {
+	panes, err := t.Backend.ListPanes()
+	if err != nil {
+		return nil, err
+	}
+	return term.Expand(t.Backend, panes, t.selfTab(tab), mode, main)
+}
+
+// ArrangeTabPrioritized lays out a tab with panes ordered by rank (lower first, tie-broken by ID).
+// For layouts with a main pane, main stays in slot 0 and the remaining panes follow by rank.
+func (t *Tasks) ArrangeTabPrioritized(tab, layout, main string, rank func(*term.Pane) int) (*term.Arranged, error) {
+	panes, err := t.Backend.ListPanes()
+	if err != nil {
+		return nil, err
+	}
+	tabTarget := t.selfTab(tab)
+	if tabTarget == "" {
+		tabTarget = "self"
+	}
+	var focused *term.Pane
+	if tabTarget == term.ActiveTab {
+		f, err := term.ActivePane(t.Backend, panes)
+		if err != nil {
+			return nil, err
+		}
+		focused, tabTarget = f, "tab-of:"+f.ID
+	}
+	resolvedTab, _, err := term.ResolveTab(panes, tabTarget)
+	if err != nil {
+		return nil, err
+	}
+	in := term.TabPanes(panes, resolvedTab)
+	if layout == term.NextLayoutName {
+		lr, ok := t.Backend.(term.LayoutReader)
+		if !ok {
+			return nil, term.BackendErr("not supported on %s: cannot read a tab's layout; nothing was changed", t.Backend.Name())
+		}
+		cur, err := lr.CurrentLayout(resolvedTab)
+		if err != nil {
+			return nil, err
+		}
+		layout = term.NextLayout(cur, len(in))
+	}
+	if err := term.CheckLayout(layout); err != nil {
+		return nil, err
+	}
+	hasMain := layout == "main-left" || layout == "main-top" || layout == "lens" || layout == "focus-left" || layout == "focus-wrap"
+	var mainPane *term.Pane
+	switch {
+	case main != "":
+		if !hasMain {
+			return nil, term.UsageErr("--main needs a main-left, main-top, lens, focus-left, or focus-wrap layout")
+		}
+		if mainPane, err = term.Resolve(panes, main); err != nil {
+			return nil, err
+		}
+		if mainPane.Tab != resolvedTab {
+			return nil, term.UsageErr("%s is not in tab %s", mainPane.Address(), resolvedTab)
+		}
+	case hasMain && focused != nil:
+		mainPane = focused
+	case hasMain:
+		for _, p := range in {
+			if p.IsSelf {
+				mainPane = p
+			}
+		}
+	}
+	var rest []*term.Pane
+	for _, p := range in {
+		if mainPane != nil && p.ID == mainPane.ID {
+			continue
+		}
+		rest = append(rest, p)
+	}
+	sort.SliceStable(rest, func(i, j int) bool {
+		ri, rj := 0, 0
+		if rank != nil {
+			ri, rj = rank(rest[i]), rank(rest[j])
+		}
+		if ri != rj {
+			return ri < rj
+		}
+		ai, aj := rest[i].ID, rest[j].ID
+		if len(ai) != len(aj) {
+			return len(ai) < len(aj)
+		}
+		return ai < aj
+	})
+	var order []*term.Pane
+	if mainPane != nil {
+		order = append(order, mainPane)
+	}
+	order = append(order, rest...)
+	return term.ArrangeOrdered(t.Backend, panes, resolvedTab, layout, order)
 }
 
 // TaskOn names the open task a pane holds, or "".

@@ -29,10 +29,13 @@ Drive terminal panes through backends (iterm2, tmux, rex, hc, ghostty).
                                   TAB: new (a tab of its own), self, tab-of:PANE, or a tab ID from ls
   pull TARGET                     move a pane into your tab (move --to self)
   swap A B                        trade the places of two panes
-  arrange [TAB] --layout L [--main PANE]   lay out a tab again, evenly sized (default: your tab)
+  arrange [TAB] --layout L [--main PANE]   lay out a tab again (default: your tab)
                                   TAB active: the tab in front (for a hotkey); its focused pane is main
-                                  L next: the next of main-top, main-left, tiled
-                                  L: even, rows, columns, tiled, main-left, main-top
+                                  L next: step main-top -> main-left -> tiled -> focus-left -> focus-wrap
+                                  L: even, rows, columns, tiled, main-left, main-top, lens, focus-left, focus-wrap
+  expand [TAB] [--mode M] [--main PANE]     enlarge focused pane while keeping others visible
+                                  M: toggle (default: lens <-> restore), cycle (lens -> focus-left -> focus-wrap -> restore),
+                                  lens, focus-left, focus-wrap
   name LABEL                      label the current pane
   whoami                          print the current pane
   config [get KEY | set KEY VALUE | unset KEY]   settings in ~/.config/termctl/config, shared with harness-ops
@@ -207,7 +210,7 @@ func (a *App) termctl(argv []string) error {
 		}
 		fmt.Fprintf(a.Out, "labelled this pane: %s\n", p.pos[0])
 		return nil
-	case "move", "pull", "swap", "arrange":
+	case "move", "pull", "swap", "arrange", "expand":
 		return a.termctlLayout(cmd, rest, o)
 	case "which", "capture", "close", "send-key", "send-text":
 		restAfter := -1

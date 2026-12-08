@@ -163,8 +163,11 @@ func TestMoveOnITerm2(t *testing.T) {
 	run("termctl", "arrange", "tab-of:"+a1.ID, "--layout", "main-left", "--main", b1.ID)
 	main := now(b1)
 	for _, p := range tabPanes(tabA) {
-		if p.ID != main.ID && (p.Width > main.Width+2 || p.Width < main.Width-2) {
-			t.Fatalf("main-left: main is %dx%d, %s is %dx%d; want half the width each", main.Width, main.Height, p.ID, p.Width, p.Height)
+		if p.ID != main.ID {
+			ratio := float64(main.Width) / float64(main.Width+p.Width)
+			if ratio < 0.42 || ratio > 0.48 {
+				t.Fatalf("main-left: main is %dx%d, %s is %dx%d (ratio %.2f); want ~45%% width", main.Width, main.Height, p.ID, p.Width, p.Height, ratio)
+			}
 		}
 		if p.ID != main.ID && p.Height*2 > main.Height+2 {
 			t.Fatalf("main-left: %s is %d tall, main %d; want the others stacked", p.ID, p.Height, main.Height)
