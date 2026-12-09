@@ -22,7 +22,7 @@ termctl name <label>
 termctl whoami
 
 harness-ops ls [--json] [--all] [--mine]     # --mine: only panes you started
-harness-ops msg [--force] [--clear-first] [--again] [--defer [--wait-ack [S]]] [--timeout S] <target> <text...>
+harness-ops msg [--force] [--clear-first] [--again] [--no-queue | --queue] [--defer [--wait-ack [S]]] [--timeout S] <target> <text...>
 harness-ops ack <id> [note...]               # the one reply to a deferred task or message; nothing is typed
 harness-ops slash [--force] [--wait] <target> </command>
 harness-ops clear [--force] <target>         # /clear alone, then wait for idle
@@ -34,7 +34,7 @@ harness-ops move|pull|swap|arrange|expand ...   # as termctl; a moved pane keeps
 harness-ops read [-n 40] [--squeeze] [--image [--gray] [--px N]] <target>   # the screen as text, or the path of a PNG
 harness-ops mark (<target> | self) (TEXT... | --clear)   # mark a pane's job (alias: badge); --mark on spawn/attach/task new
 harness-ops which|name|whoami                # as agent-ops; send = msg
-harness-ops config [get KEY | set KEY VALUE | unset KEY]   # settings (spawn-backend); termctl config is the same
+harness-ops config [get KEY | set KEY VALUE | unset KEY]   # settings (spawn-backend, batch-window); termctl config is the same
 harness-ops profile ls [--json]                              # list embedded + external TOML harness profiles
 harness-ops profile show <name> [--json]                     # show resolved profile configuration
 harness-ops profile test <name> (--pane P | --file F) [--json]   # test input, busy, dialog and trust parsers on a screen
@@ -138,6 +138,7 @@ No match, several matches, or your own pane exits 2 and lists candidates. It nev
 - A calibrated harness (claude, omp, agy) whose input line cannot be read also refuses. Others warn and proceed.
 - `--force` wipes the draft with ctrl-u, then sends (`msg`, `send`, `task send`, `slash`). It never joins a draft to the message. When the input line cannot be read, it warns and sends.
 - `msg --clear-first` sends `/clear` alone, waits for idle, re-checks the input line, then sends.
+- `msg` / `send` automatically queues into a watched target's notice batch when `batch-window` is enabled (default `auto`: turns batching on when recent deliveries occur in the last 30 s, using a trailing quiet-gap debounce `500ms`/`1s`/`1.5s` capped at `2.5s`/`4s`/`6s`, and turns off `0s` when quiet; override with a fixed duration up to `60s` or `0s`/`off` via `TERMCTL_BATCH_WINDOW` or `config set batch-window <val>`; live-reloaded by watchers). Pass `--no-queue` to send immediately (or `--clear-first`/`--force`/`--defer`, which bypass queuing). When no wakeable watcher runs on the target, messages flush immediately so nothing is stranded.
 - A message over 800 characters or with line breaks goes to a file in `~/.local/state/termctl/projects/<project>/`. Every message and task event is a line of the journal: `harness-ops log` and `harness-ops resume` read it back.
 - Every message and notice ends with ` — <pane> via harness-ops`, for example `tests pass — 6F2A91C0 via harness-ops`: the sender's pane, to reply to, and the tool to reply with. A task's first prompt reads `task <id>: <brief> ... — <pane> via harness-ops`. Before v0.15.0 the line started with `[agent-ops from <name> (<harness>) id=<pane> folder=<dir>]`.
 - Put options before the target; everything after the target is message text. Use `--` to send text starting with a flag.

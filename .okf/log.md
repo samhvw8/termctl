@@ -1,6 +1,9 @@
 # Update Log
 
 ## 2026-12-08
+* 20:36 **Update**: Replaced fixed `3s` `batch-window` default with adaptive `batch-window = auto` (rate-based auto on/off over a `30s` rolling window per owner + trailing quiet-gap debounce `500ms`/`1s`/`1.5s` capped at `2.5s`/`4s`/`6s`, with Task-aware Nagle and `0s`/`off`/fixed duration overrides preserved). Runs: nothing new.
+* 19:59 **Update**: Made `harness-ops msg` / `send` batch queuing opt-out (`--no-queue` to send immediately; queues automatically when target has a live wakeable watcher and `batch-window > 0`, with `--queue` retained as an alias). Runs: nothing new.
+* 19:55 **Feature**: Added parent-pane notice batching queue (`batch-window`, default `3s`, `TERMCTL_BATCH_WINDOW` env override, `0s`/`off` to disable, live-reloaded by watchers) with Task-aware Nagle, owner-scoped `FlushOwner`, urgent solo `dialog` lane, and `harness-ops msg --queue` / `send --queue` with claim-check file pointers. Runs: nothing new.
 * 14:43 **Update**: Added aspect-aware tiled/main grids, weighted main-left/main-top, harness-ops arrange --prioritize, focus-expanded layouts (lens, focus-left, focus-wrap), expand command, and 5-layout next cycle.
 
 ## 2026-12-07
