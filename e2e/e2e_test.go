@@ -96,10 +96,11 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("TERMCTL_STATE_DIR", state)
-	// and the user's own config (spawn-backend) must not move the tests' panes to another backend
+	// and the user's own config (spawn-backend, batch-window) must not affect these tests
 	os.Setenv("TERMCTL_CONFIG", filepath.Join(state, "config"))
 	os.Setenv("TERMCTL_HARNESS_DIR", filepath.Join(state, "harnesses"))
 	os.Unsetenv("TERMCTL_SPAWN_BACKEND")
+	os.Setenv("TERMCTL_BATCH_WINDOW", "0s")
 	code := m.Run()
 	os.RemoveAll(state)
 	os.RemoveAll(dir)
@@ -786,4 +787,196 @@ pattern = '^\s*>\s?(.*)$'
 	waitFor(t, "external harness second message", func() bool {
 		return strings.Contains(strings.Join(readLog(botLog), "\n"), "second external message")
 	})
+}
+
+func TestBatchWindowCollapsesWorkerBurstAndQueueMsg(t *testing.T) {
+	r := newRig(t)
+	lead, leadLog := r.lead()
+	// Give this rig its own config file and clear TERMCTL_BATCH_WINDOW so config governs both
+	// commands and detached watchers spawned from here.
+	r.extraEnv = []string{
+		"TERMCTL_CONFIG=" + filepath.Join(r.tmp, "config"),
+		"TERMCTL_BATCH_WINDOW=",
+	}
+	if code, _, stderr := r.ops(lead, "config", "set", "batch-window", "2s"); code != 0 {
+		t.Fatalf("config set batch-window: %d %s", code, stderr)
+	}
+
+	startWorker := func(title, harnessName, cmd string) (string, string) {
+		t.Helper()
+		code, out, stderr := r.ops(lead, "task", "new", harnessName, "--title", title, "--brief", "work "+title, "--cwd", r.tmp, "--command", cmd, "--timeout", "30")
+		if code != 0 {
+			t.Fatalf("task new %s: %d %s %s", title, code, out, stderr)
+		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		id := lines[len(lines)-1]
+		code, showOut, stderr := r.ops(lead, "task", "show", id, "--json")
+		if code != 0 {
+			t.Fatalf("task show %s: %d %s", id, code, stderr)
+		}
+		var task map[string]any
+		if err := json.Unmarshal([]byte(showOut), &task); err != nil {
+			t.Fatal(err)
+		}
+		return id, workerPane(task)
+	}
+
+	w1Log := filepath.Join(r.tmp, "bw1.log")
+	w2Log := filepath.Join(r.tmp, "bw2.log")
+	w3Log := filepath.Join(r.tmp, "bw3.log")
+	id1, p1 := startWorker("bw1", "generic", fakeCmd(w1Log))
+	id2, p2 := startWorker("bw2", "generic", fakeCmd(w2Log))
+	id3, p3 := startWorker("bw3", "generic", filepath.Join(binDir, "agy", "agy")+" "+w3Log)
+	waitFor(t, "w1 brief", func() bool { return len(readLog(w1Log)) > 0 })
+	waitFor(t, "w2 brief", func() bool { return len(readLog(w2Log)) > 0 })
+	waitFor(t, "w3 brief", func() bool { return len(readLog(w3Log)) > 0 })
+	waitFor(t, "w3 reads as agy", func() bool {
+		_, out, _ := r.ops(lead, "which", "tmux:"+p3)
+		return strings.Contains(out, " agy ")
+	})
+
+	// Two workers finish + plain send (opt-out auto-queue) while w3 stays running -> all 3 collapse into 1 batch.
+	if code, _, stderr := r.ops(p1, "task", "done", id1, "--status", "ok", "--summary", "part one"); code != 0 {
+		t.Fatalf("done 1: %d %s", code, stderr)
+	}
+	if code, _, stderr := r.ops(p2, "task", "done", id2, "--status", "ok", "--summary", "part two"); code != 0 {
+		t.Fatalf("done 2: %d %s", code, stderr)
+	}
+	if code, out, stderr := r.ops(r.sender, "send", "tmux:"+lead, "extra queued note"); code != 0 || !strings.Contains(out, "queued for") {
+		t.Fatalf("auto-queue send: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+
+	waitFor(t, "collapsed batch delivered to lead", func() bool {
+		return len(readLog(leadLog)) >= 1
+	})
+	// Give an extra beat to confirm all 3 arrived as ONE message, not 3 separate messages.
+	time.Sleep(300 * time.Millisecond)
+	lines := readLog(leadLog)
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "BATCH (3 notices):") ||
+		!strings.Contains(lines[0], id1) || !strings.Contains(lines[0], id2) ||
+		!strings.Contains(lines[0], "extra queued note") ||
+		!strings.HasSuffix(lines[0], " — batch via harness-ops") {
+		t.Fatalf("expected 1 collapsed batch of 3 notices, got %d lines: %q", len(lines), lines)
+	}
+
+	// Both tasks have a per-lease msg entry in the journal.
+	for _, id := range []string{id1, id2} {
+		code, logOut, stderr := r.ops(lead, "log", "--task", id)
+		if code != 0 || !strings.Contains(logOut, " msg ") {
+			t.Fatalf("expected msg journal entry for %s: code=%d out=%q err=%s", id, code, logOut, stderr)
+		}
+	}
+
+	// --no-queue bypasses batching even while batch-window = 2s.
+	if code, out, stderr := r.ops(r.sender, "send", "--no-queue", "tmux:"+lead, "urgent direct note"); code != 0 || !strings.Contains(out, "sent to") {
+		t.Fatalf("send --no-queue: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+	waitFor(t, "no-queue note arrives immediately", func() bool {
+		for _, ln := range readLog(leadLog) {
+			if strings.Contains(ln, "urgent direct note") && !strings.Contains(ln, "BATCH") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// While an auto-queued notice holds on batch-window, a dialog on w3 bypasses the hold urgently.
+	if code, _, stderr := r.ops(r.sender, "send", "tmux:"+lead, "waiting behind dialog"); code != 0 {
+		t.Fatalf("auto-queue send 2: %d %s", code, stderr)
+	}
+	r.tmux("send-keys", "-t", p3, "/dialog", "Enter")
+	waitFor(t, "dialog arrives before queued note", func() bool {
+		for _, ln := range readLog(leadLog) {
+			if strings.Contains(ln, "task "+id3) && strings.Contains(ln, "DIALOG") {
+				return true
+			}
+		}
+		return false
+	})
+	var dlgLine string
+	for _, ln := range readLog(leadLog) {
+		if strings.Contains(ln, "task "+id3) && strings.Contains(ln, "DIALOG") {
+			dlgLine = ln
+			break
+		}
+	}
+	fp := dialogFP.FindStringSubmatch(dlgLine)[1]
+	if code, _, stderr := r.ops(lead, "answer", id3, "3", "--expect", fp); code != 0 {
+		t.Fatalf("answer w3 dialog: %d %s", code, stderr)
+	}
+
+	// Live config change without restarting the watcher: batch-window = 0s flushes w3 immediately.
+	waitFor(t, "queued note flushed", func() bool {
+		return strings.Contains(strings.Join(readLog(leadLog), "\n"), "waiting behind dialog")
+	})
+	if code, _, stderr := r.ops(lead, "config", "set", "batch-window", "0s"); code != 0 {
+		t.Fatalf("config set 0s: %d %s", code, stderr)
+	}
+	if code, _, stderr := r.ops(p3, "task", "done", id3, "--status", "ok", "--summary", "part three immediate"); code != 0 {
+		t.Fatalf("done 3: %d %s", code, stderr)
+	}
+	waitFor(t, "w3 result delivered", func() bool {
+		return strings.Contains(strings.Join(readLog(leadLog), "\n"), "RE: task "+id3)
+	})
+}
+
+func TestBatchWindowAutoDynamicOnOffAndQuietGap(t *testing.T) {
+	r := newRig(t)
+	lead, leadLog := r.lead()
+	r.extraEnv = []string{
+		"TERMCTL_CONFIG=" + filepath.Join(r.tmp, "config"),
+		"TERMCTL_BATCH_WINDOW=",
+	}
+
+	if code, out, stderr := r.ops(lead, "config"); code != 0 || !strings.Contains(out, "batch-window = auto\t# default;") {
+		t.Fatalf("default config should be auto: code=%d out=%q err=%s", code, out, stderr)
+	}
+
+	startWorker := func(title string) (string, string, string) {
+		t.Helper()
+		wlog := filepath.Join(r.tmp, title+".log")
+		code, out, stderr := r.ops(lead, "task", "new", "generic", "--title", title, "--brief", "work "+title, "--cwd", r.tmp, "--command", fakeCmd(wlog), "--timeout", "30")
+		if code != 0 {
+			t.Fatalf("task new %s: %d %s %s", title, code, out, stderr)
+		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		id := lines[len(lines)-1]
+		code, showOut, stderr := r.ops(lead, "task", "show", id, "--json")
+		if code != 0 {
+			t.Fatalf("task show %s: %d %s", id, code, stderr)
+		}
+		var task map[string]any
+		if err := json.Unmarshal([]byte(showOut), &task); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, title+" brief", func() bool { return len(readLog(wlog)) > 0 })
+		return id, workerPane(task), wlog
+	}
+
+	id1, p1, _ := startWorker("aw1")
+	id2, p2, _ := startWorker("aw2")
+	_, _, _ = startWorker("aw3")
+	_, _, _ = startWorker("aw4")
+
+	// Quiet session -> Auto OFF: w1 finishes alone and arrives immediately (no BATCH wrapper).
+	if code, _, stderr := r.ops(p1, "task", "done", id1, "--status", "ok", "--summary", "solo first"); code != 0 {
+		t.Fatalf("done 1: %d %s", code, stderr)
+	}
+	waitFor(t, "solo first delivered", func() bool { return len(readLog(leadLog)) >= 1 })
+	if lines := readLog(leadLog); len(lines) != 1 || !strings.Contains(lines[0], "RE: task "+id1) || strings.Contains(lines[0], "BATCH") {
+		t.Fatalf("expected solo immediate delivery under quiet auto mode, got %q", lines)
+	}
+
+	// Immediately after (<30s recent window), Auto ON -> w2 done + plain send collapse into 1 BATCH via quiet-gap.
+	if code, _, stderr := r.ops(p2, "task", "done", id2, "--status", "ok", "--summary", "wave second"); code != 0 {
+		t.Fatalf("done 2: %d %s", code, stderr)
+	}
+	if code, out, stderr := r.ops(r.sender, "send", "tmux:"+lead, "wave msg"); code != 0 || !strings.Contains(out, "queued for") {
+		t.Fatalf("auto-queue send in wave: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+	waitFor(t, "wave batch delivered", func() bool { return len(readLog(leadLog)) >= 2 })
+	lines := readLog(leadLog)
+	if !strings.HasPrefix(lines[1], "BATCH (2 notices):") || !strings.Contains(lines[1], id2) || !strings.Contains(lines[1], "wave msg") {
+		t.Fatalf("expected collapsed wave batch, got %q", lines)
+	}
 }

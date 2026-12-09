@@ -16,6 +16,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("TERMCTL_CONFIG", filepath.Join(dir, "config"))
 	os.Setenv("TERMCTL_HARNESS_DIR", filepath.Join(dir, "harnesses"))
 	os.Unsetenv("TERMCTL_SPAWN_BACKEND")
+	os.Setenv("TERMCTL_BATCH_WINDOW", "0s")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

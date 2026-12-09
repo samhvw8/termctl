@@ -16,6 +16,7 @@ import (
 type setting struct {
 	key, env, about string
 	check           func(string) error
+	defaultVal      func() (val, from string)
 }
 
 var settings = []setting{
@@ -26,6 +27,22 @@ var settings = []setting{
 				return term.UsageErr("spawn-backend: unknown backend '%s'. Known: %s", v, strings.Join(term.BackendNames, ", "))
 			}
 			return nil
+		},
+		defaultVal: func() (string, string) {
+			v := term.DetectEnv()
+			if v == "" {
+				v = "(none detected)"
+			}
+			return v, "default: the terminal you run in"
+		}},
+	{key: "batch-window", env: "TERMCTL_BATCH_WINDOW",
+		about: "how long a parent pane's watcher holds notices to batch them (auto, 0s/off, or up to 60s)",
+		check: func(v string) error {
+			_, err := harness.ParseBatchWindow(v)
+			return err
+		},
+		defaultVal: func() (string, string) {
+			return "auto", "default"
 		}},
 }
 
@@ -124,6 +141,18 @@ func spawnOptions(o *Options) (*Options, error) {
 	return &n, nil
 }
 
+// batchWindowConfig returns the configured batch window in seconds, defaulting to harness.DefaultBatchWindow.
+func batchWindowConfig() (float64, error) {
+	v, _, err := configValue("batch-window")
+	if err != nil {
+		return 0, err
+	}
+	if v == "" {
+		return harness.DefaultBatchWindow, nil
+	}
+	return harness.ParseBatchWindow(v)
+}
+
 const configUsage = `usage: config                    every setting, its value and where it comes from
        config get KEY
        config set KEY VALUE      write it to the config file
@@ -139,11 +168,8 @@ func (a *App) configCmd(rest []string) error {
 			if err != nil {
 				return err
 			}
-			if from == "" {
-				v, from = term.DetectEnv(), "default: the terminal you run in"
-				if v == "" {
-					v = "(none detected)"
-				}
+			if from == "" && s.defaultVal != nil {
+				v, from = s.defaultVal()
 			}
 			fmt.Fprintf(a.Out, "%s = %s\t# %s; %s\n", s.key, v, from, s.about)
 		}

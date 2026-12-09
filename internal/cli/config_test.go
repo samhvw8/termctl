@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/samhvw8/termctl/internal/term"
@@ -155,5 +158,112 @@ func TestLsMineAlsoListsTheSpawnBackend(t *testing.T) {
 	e.run("ls")
 	if strings.Join(*asked, ",") != "" {
 		t.Fatalf("plain ls stays on your terminal: %v", *asked)
+	}
+}
+
+func TestBatchWindowConfigSetGetUnsetAndValidation(t *testing.T) {
+	path := withConfig(t, "")
+	t.Setenv("TERMCTL_BATCH_WINDOW", "")
+	e := newEnv(t)
+
+	if code, out, stderr := e.run("config"); code != 0 || !strings.Contains(out, "batch-window = auto\t# default;") {
+		t.Fatalf("default config list: %d out=%q err=%q", code, out, stderr)
+	}
+	if code, out, stderr := e.run("config", "set", "batch-window", "auto"); code != 0 || !strings.Contains(out, "batch-window = auto") {
+		t.Fatalf("set batch-window auto: %d out=%q err=%q", code, out, stderr)
+	}
+	t.Setenv("TERMCTL_BATCH_WINDOW", "auto")
+	if code, out, _ := e.run("config", "get", "batch-window"); code != 0 || out != "auto\n" {
+		t.Fatalf("env auto override: %d out=%q", code, out)
+	}
+	t.Setenv("TERMCTL_BATCH_WINDOW", "")
+	if code, out, stderr := e.run("config", "set", "batch-window", "5s"); code != 0 || !strings.Contains(out, "batch-window = 5s") {
+		t.Fatalf("set batch-window: %d out=%q err=%q", code, out, stderr)
+	}
+	if code, out, stderr := e.run("config", "get", "batch-window"); code != 0 || out != "5s\n" {
+		t.Fatalf("get batch-window: %d out=%q err=%q", code, out, stderr)
+	}
+	t.Setenv("TERMCTL_BATCH_WINDOW", "2s")
+	if code, out, _ := e.run("config", "get", "batch-window"); code != 0 || out != "2s\n" {
+		t.Fatalf("env override: %d out=%q", code, out)
+	}
+	t.Setenv("TERMCTL_BATCH_WINDOW", "")
+	if code, _, stderr := e.run("config", "unset", "batch-window"); code != 0 {
+		t.Fatalf("unset: %d err=%q", code, stderr)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "" {
+		t.Fatalf("after unset: %q", data)
+	}
+	for _, bad := range []string{"-1", "-1s", "90s", "nope"} {
+		if code, _, _ := e.run("config", "set", "batch-window", bad); code != 2 {
+			t.Fatalf("expected exit 2 for %q, got %d", bad, code)
+		}
+	}
+}
+
+func TestMsgQueueFlagsAndDirectFlush(t *testing.T) {
+	t.Setenv("TERMCTL_BATCH_WINDOW", "3s")
+	e := newEnv(t)
+	e.app.Factory = func(string, map[string]string) (term.Backend, error) { return e.b, nil }
+
+	for _, bad := range [][]string{
+		{"msg", "--queue", "--no-queue", "target", "hi"},
+		{"msg", "--queue", "--clear-first", "target", "hi"},
+		{"msg", "--queue", "--force", "target", "hi"},
+		{"msg", "--queue", "--defer", "target", "hi"},
+	} {
+		if code, _, stderr := e.run(bad...); code != 2 || !strings.Contains(stderr, "--queue") {
+			t.Fatalf("%v: exit %d err=%q", bad, code, stderr)
+		}
+	}
+
+	// Without a running watcher for target, plain send and send --queue flush immediately so nothing is stranded.
+	if code, out, stderr := e.run("send", "target", "unwatched", "direct"); code != 0 || !strings.Contains(out, "sent to") {
+		t.Fatalf("unwatched send: %d out=%q err=%q", code, out, stderr)
+	}
+	if code, out, stderr := e.run("send", "--queue", "target", "hello", "batch"); code != 0 || !strings.Contains(out, "sent to") {
+		t.Fatalf("send --queue: %d out=%q err=%q", code, out, stderr)
+	}
+	got := e.b.Texts(e.b.Panes[0].ID)
+	if len(got) != 2 || !strings.Contains(got[0], "unwatched direct") || !strings.Contains(got[1], "hello batch") {
+		t.Fatalf("target texts: %v", got)
+	}
+
+	// With a wakeable watcher on target and batch-window > 0, send auto-queues (opt-out) while --no-queue bypasses it.
+	sigCh := make(chan os.Signal, 8)
+	signal.Notify(sigCh, syscall.SIGUSR1)
+	defer signal.Stop(sigCh)
+	lockDir := filepath.Join(os.Getenv("TERMCTL_STATE_DIR"), "watch")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockFile, err := os.OpenFile(filepath.Join(lockDir, "fake_1.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lockFile.Close()
+		t.Fatal(err)
+	}
+	_, _ = fmt.Fprintf(lockFile, "%d wake\n", os.Getpid())
+	defer lockFile.Close()
+
+	if code, out, stderr := e.run("send", "target", "auto", "queued"); code != 0 || !strings.Contains(out, "queued for") {
+		t.Fatalf("auto-queue send: %d out=%q err=%q", code, out, stderr)
+	}
+	t.Setenv("TERMCTL_BATCH_WINDOW", "auto")
+	if code, out, stderr := e.run("send", "target", "adaptive", "queued"); code != 0 || !strings.Contains(out, "queued for") {
+		t.Fatalf("adaptive auto-queue send: %d out=%q err=%q", code, out, stderr)
+	}
+	t.Setenv("TERMCTL_BATCH_WINDOW", "3s")
+	if len(e.b.Texts(e.b.Panes[0].ID)) != 2 {
+		t.Fatalf("auto-queued message should not type immediately: %v", e.b.Texts(e.b.Panes[0].ID))
+	}
+	if code, out, stderr := e.run("send", "--no-queue", "target", "bypass", "queue"); code != 0 || !strings.Contains(out, "sent to") {
+		t.Fatalf("send --no-queue: %d out=%q err=%q", code, out, stderr)
+	}
+	got = e.b.Texts(e.b.Panes[0].ID)
+	if len(got) != 3 || !strings.Contains(got[2], "bypass queue") {
+		t.Fatalf("--no-queue should type immediately: %v", got)
 	}
 }
