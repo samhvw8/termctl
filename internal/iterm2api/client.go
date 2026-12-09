@@ -78,7 +78,13 @@ func requestCookie(ctx context.Context, name string) (string, string, error) {
 	cmd.Stdin = strings.NewReader(script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", "", fmt.Errorf("osascript: %s", strings.TrimSpace(string(out)))
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", "", fmt.Errorf("osascript: %w", ctx.Err())
+		}
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return "", "", fmt.Errorf("osascript: %s", msg)
+		}
+		return "", "", fmt.Errorf("osascript: %w", err)
 	}
 	parts := strings.Fields(string(out))
 	if len(parts) != 2 {

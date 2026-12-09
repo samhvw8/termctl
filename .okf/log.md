@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-09
+* 14:47 **Fix**: Classify iTerm2 API connect errors (sandbox, LaunchServices, AppleEvents, Automation, permission, timeout) in iterm2ConnectHint instead of always hinting to enable the Python API; preserve osascript timeout and exec errors in requestCookie. Tests: TestITerm2ConnectErrorHints. Runs: nothing new.
+
 ## 2026-12-08
 * 20:36 **Update**: Replaced fixed `3s` `batch-window` default with adaptive `batch-window = auto` (rate-based auto on/off over a `30s` rolling window per owner + trailing quiet-gap debounce `500ms`/`1s`/`1.5s` capped at `2.5s`/`4s`/`6s`, with Task-aware Nagle and `0s`/`off`/fixed duration overrides preserved). Runs: nothing new.
 * 19:59 **Update**: Made `harness-ops msg` / `send` batch queuing opt-out (`--no-queue` to send immediately; queues automatically when target has a live wakeable watcher and `batch-window > 0`, with `--queue` retained as an alias). Runs: nothing new.

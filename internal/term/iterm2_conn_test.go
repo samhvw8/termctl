@@ -3,9 +3,11 @@ package term
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -247,5 +249,115 @@ func TestShortFolder(t *testing.T) {
 		if got := ShortFolder(c.in); got != c.want {
 			t.Errorf("ShortFolder(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestITerm2ConnectErrorHints(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		want     []string
+		notWant  []string
+	}{
+		{
+			name:    "codex sandbox -2740",
+			err:     errors.New("osascript: 29:43: syntax error: A identifier can’t go after this identifier. (-2740)"),
+			want:    []string{"sandbox", "LaunchServices"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "launchservices -1728",
+			err:     errors.New(`osascript: 5:43: syntax error: Can’t get application "iTerm2". (-1728)`),
+			want:    []string{"sandbox"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "launchservices -10810",
+			err:     errors.New("osascript: execution error: (-10810)"),
+			want:    []string{"sandbox"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "launchservices -10814",
+			err:     errors.New("osascript: execution error: (-10814)"),
+			want:    []string{"sandbox"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "launchservices -10827",
+			err:     errors.New("osascript: execution error: (-10827)"),
+			want:    []string{"sandbox"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "appleevents -600",
+			err:     errors.New("osascript: 29:79: execution error: iTerm got an error: Application isn’t running. (-600)"),
+			want:    []string{"not running", "sandbox"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "automation -1743",
+			err:     errors.New("osascript: execution error: Not authorized to send Apple events to iTerm2. (-1743)"),
+			want:    []string{"Automation", "sandbox"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "socket syscall EPERM",
+			err:     fmt.Errorf("dial unix /tmp/s: %w", syscall.EPERM),
+			want:    []string{"denied", "sandbox"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "socket os ErrPermission",
+			err:     fmt.Errorf("dial unix /tmp/s: %w", os.ErrPermission),
+			want:    []string{"denied", "sandbox"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name:    "timeout",
+			err:     fmt.Errorf("osascript: %w", context.DeadlineExceeded),
+			want:    []string{"modal dialog"},
+			notWant: []string{"Enable Python API"},
+		},
+		{
+			name: "missing socket ENOENT",
+			err:  fmt.Errorf("dial unix /tmp/s: %w", syscall.ENOENT),
+			want: []string{"Enable Python API"},
+		},
+		{
+			name: "unauthorized cookie",
+			err:  api.ErrUnauthorized,
+			want: []string{"Enable Python API"},
+		},
+		{
+			name: "python api disabled",
+			err:  errors.New("osascript: execution error: iTerm got an error: The Python API is not enabled."),
+			want: []string{"Enable Python API"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &ITerm2Backend{connect: func(context.Context) (itermConn, error) { return nil, tc.err }}
+			_, err := b.call(&api.ClientOriginatedMessage{})
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			var te *Error
+			if !errors.As(err, &te) || te.Code != CodeBackend {
+				t.Fatalf("err = %T (%v), want *Error with CodeBackend (%d)", err, err, CodeBackend)
+			}
+			msg := err.Error()
+			for _, w := range tc.want {
+				if !strings.Contains(msg, w) {
+					t.Errorf("err %q missing %q", msg, w)
+				}
+			}
+			for _, nw := range tc.notWant {
+				if strings.Contains(msg, nw) {
+					t.Errorf("err %q unexpectedly contains %q", msg, nw)
+				}
+			}
+		})
 	}
 }

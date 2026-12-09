@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	api "github.com/samhvw8/termctl/internal/iterm2api"
 	"google.golang.org/protobuf/proto"
@@ -123,7 +124,7 @@ func (b *ITerm2Backend) call(req *api.ClientOriginatedMessage) (*api.ServerOrigi
 		}
 		c, err := connect(ctx)
 		if err != nil {
-			return nil, BackendErr("cannot reach the iTerm2 API: %v. Is the Python API enabled (Settings > General > Magic > Enable Python API)?", err)
+			return nil, BackendErr("cannot reach the iTerm2 API: %v. %s", err, iterm2ConnectHint(err))
 		}
 		b.client = c
 	}
@@ -140,6 +141,32 @@ func (b *ITerm2Backend) call(req *api.ClientOriginatedMessage) (*api.ServerOrigi
 		return nil, BackendErr("iTerm2 API error: %v", err)
 	}
 	return resp, nil
+}
+
+func iterm2ConnectHint(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "iTerm2 did not answer in time (check whether a modal dialog is open in iTerm2)."
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "(-1743)") || strings.Contains(msg, "Not authorized to send Apple events") {
+		return "macOS Automation permission for iTerm2 was denied, or a sandbox blocked AppleEvents. Allow Automation in System Settings > Privacy & Security > Automation, or run outside the sandbox."
+	}
+	if strings.Contains(msg, "(-600)") {
+		return "iTerm2 is not running, or a macOS sandbox blocked AppleEvents (run outside the sandbox if iTerm2 is open)."
+	}
+	if strings.Contains(msg, "osascript:") {
+		for _, code := range []string{"(-2740)", "(-1728)", "(-10810)", "(-10814)", "(-10827)"} {
+			if strings.Contains(msg, code) {
+				return "osascript could not reach iTerm2's scripting dictionary (usually a macOS sandbox blocking LaunchServices/AppleEvents); run outside the sandbox."
+			}
+		}
+	}
+	lower := strings.ToLower(msg)
+	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
+		strings.Contains(lower, "operation not permitted") || strings.Contains(lower, "permission denied") {
+		return "Access to iTerm2's API socket or osascript was denied (usually a macOS sandbox); run outside the sandbox."
+	}
+	return "Is the Python API enabled (Settings > General > Magic > Enable Python API)?"
 }
 
 type itermSession struct {
