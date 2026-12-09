@@ -199,15 +199,16 @@ type Scope struct {
 	Unknown    Unknown `json:"-"`
 }
 
-// Notice is a message to a lead that has not reached it yet, about one Lease: a task result ("result"), or
-// a "dialog", "progress", "stall", "escalate" or "adopt" notice.
+// Notice is a message to a lead that has not reached it yet: a task result ("result"), a "dialog",
+// "progress", "stall", "escalate", "adopt", "exited", or a queued direct message ("msg").
 type Notice struct {
-	ID       string            `json:"id"`    // "n" + 6 hex
-	Lease    string            `json:"lease"` // d.Leases[Lease]
+	ID       string            `json:"id"`              // "n" + 6 hex
+	Lease    string            `json:"lease,omitempty"` // d.Leases[Lease]; empty for "msg"
 	Owner    string            `json:"owner"`
 	OwnerRef map[string]string `json:"owner_ref,omitempty"`
 	Tag      string            `json:"tag"`
 	Text     string            `json:"text"`
+	File     string            `json:"file,omitempty"`
 	Kind     string            `json:"kind"`
 	Dialog   string            `json:"fingerprint,omitempty"` // the dialog a "dialog" or "escalate" notice is about
 	Created  float64           `json:"created"`

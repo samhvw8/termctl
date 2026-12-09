@@ -663,7 +663,8 @@ var ErrBusy = errors.New("the harness is busy; nothing typed")
 type Sent struct {
 	Line  string
 	Busy  bool
-	Typed bool // the line was typed: an error after it is no refusal, and a retry could deliver it twice
+	Typed bool   // the line was typed: an error after it is no refusal, and a retry could deliver it twice
+	File  string // journal file path if the body spilled to a file
 }
 
 // Msg sends a tagged message.
@@ -741,7 +742,7 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 	if err == nil || !opts.Retry || unconfirmed { // a retried delivery records only its last try
 		o.Journal.Record(e)
 	}
-	return Sent{line, busy, typed}, err
+	return Sent{Line: line, Busy: busy, Typed: typed, File: file}, err
 }
 
 // busy is one look: the terminal reports the harness working or blocked, or a busy pattern is on screen.

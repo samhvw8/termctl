@@ -953,23 +953,27 @@ func (t *Tasks) Report(text string, notify bool) (*ReportResult, error) {
 		t.journal().Record(e)
 	}
 	if queued {
-		delivered, ferr := t.FlushPending()
-		if ferr != nil {
-			Warn(fmt.Sprintf("could not deliver report notice: %v", ferr))
-		}
-		needWake := ferr != nil || delivered == 0
-		if !needWake && queuedNoticeID != "" {
-			if d2, rerr := t.Reg.Read(); rerr == nil {
-				for _, n := range d2.Notices {
-					if n.ID == queuedNoticeID {
-						needWake = true
-						break
+		if t.batchEnabled() && t.WatchingWakeable(outLease.Owner, outLease.OwnerRef) {
+			t.WakeWatcherFor(outLease.Owner, outLease.OwnerRef)
+		} else {
+			delivered, ferr := t.FlushOwner(outLease.Owner, outLease.OwnerRef)
+			if ferr != nil {
+				Warn(fmt.Sprintf("could not deliver report notice: %v", ferr))
+			}
+			needWake := ferr != nil || delivered == 0
+			if !needWake && queuedNoticeID != "" {
+				if d2, rerr := t.Reg.Read(); rerr == nil {
+					for _, n := range d2.Notices {
+						if n.ID == queuedNoticeID {
+							needWake = true
+							break
+						}
 					}
 				}
 			}
-		}
-		if needWake {
-			t.WakeWatcherFor(outLease.Owner, outLease.OwnerRef)
+			if needWake {
+				t.WakeWatcherFor(outLease.Owner, outLease.OwnerRef)
+			}
 		}
 	}
 	return &ReportResult{Scope: sv, Pane: me.ID, Notified: queued, OwnerGone: ownerGone}, nil

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,24 +13,30 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/samhvw8/termctl/internal/term"
 )
 
 const (
-	defaultMaxTasks  = 6
-	taskInline       = 500 // a brief up to this long is typed directly; longer goes through its file
-	WaitTimeout      = 600.0
-	waitPoll         = 3.0
-	notifyRetry      = 10.0 // how long `task done` keeps trying before it leaves the result pending
-	notifyPoll       = 2.0
-	PendingTTL       = 3600.0
-	idleWait         = 600.0 // how long a notice waits for its owner to look idle before it is typed anyway
-	claimTTL         = 600.0 // a claim older than this belongs to a process that died; above deliveryBound
-	reservationTTL   = 600.0 // a task with no pane after this long never got one
-	unreachableTTL   = 600.0 // a server that has not answered for this long is gone for good
-	stallAfter       = 600.0 // a running worker idle this long with no done and no progress looks stalled
-	reuseIdleTimeout = 5.0
+	defaultMaxTasks    = 6
+	taskInline         = 500 // a brief up to this long is typed directly; longer goes through its file
+	WaitTimeout        = 600.0
+	waitPoll           = 3.0
+	notifyRetry        = 10.0 // how long `task done` keeps trying before it leaves the result pending
+	notifyPoll         = 2.0
+	PendingTTL         = 3600.0
+	BatchWindowAuto    = -1.0 // sentinel for adaptive batching (rate-based on/off + quiet-gap debounce)
+	DefaultBatchWindow = BatchWindowAuto
+	MaxBatchWindow     = 60.0 // upper bound on fixed batch-window
+	autoRateWindow     = 30.0 // rolling window (s) for auto batching rate count
+	autoRateCap        = 64   // max delivery timestamps kept per owner
+	idleWait           = 600.0 // how long a notice waits for its owner to look idle before it is typed anyway
+	claimTTL           = 600.0 // a claim older than this belongs to a process that died; above deliveryBound
+	reservationTTL     = 600.0 // a task with no pane after this long never got one
+	unreachableTTL     = 600.0 // a server that has not answered for this long is gone for good
+	stallAfter         = 600.0 // a running worker idle this long with no done and no progress looks stalled
+	reuseIdleTimeout   = 5.0
 )
 
 // statusOf maps what a worker reports. Nothing a worker says is final: only the lead's accept makes a task done.
@@ -79,27 +86,137 @@ func envInt(name string, def int) (int, error) {
 	return n, nil
 }
 
+// ParseBatchWindow parses "auto", "0"/"off" to disable, or a positive duration up to MaxBatchWindow.
+func ParseBatchWindow(s string) (float64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, term.UsageErr("batch-window requires auto, off, or a duration from 0s to %gs", MaxBatchWindow)
+	}
+	if strings.EqualFold(s, "auto") {
+		return BatchWindowAuto, nil
+	}
+	if s == "0" || strings.EqualFold(s, "off") {
+		return 0, nil
+	}
+	if sec, err := strconv.ParseFloat(s, 64); err == nil {
+		if math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 0 || sec > MaxBatchWindow {
+			return 0, term.UsageErr("batch-window must be auto, off, or between 0s and %gs, got %q", MaxBatchWindow, s)
+		}
+		return sec, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, term.UsageErr("invalid batch-window %q (use auto, 3s, 5s, 0s, or off)", s)
+	}
+	sec := d.Seconds()
+	if sec < 0 || sec > MaxBatchWindow {
+		return 0, term.UsageErr("batch-window must be auto, off, or between 0s and %gs, got %q", MaxBatchWindow, s)
+	}
+	return sec, nil
+}
+
 // Tasks tracks jobs given to other harness sessions, and which panes were created here.
 type Tasks struct {
-	Reg       *Registry
-	Backend   term.Backend
-	Sender    *term.Pane
-	SenderRef map[string]string
-	Factory   func(paneID string, ref map[string]string) (term.Backend, error)
-	Clock     Clock
+	Reg             *Registry
+	Backend         term.Backend
+	Sender          *term.Pane
+	SenderRef       map[string]string
+	Factory         func(paneID string, ref map[string]string) (term.Backend, error)
+	Clock           Clock
+	BatchWindow     float64        // BatchWindowAuto (-1), 0 (off), or fixed seconds for watched owners
+	BatchWindowFunc func() float64 // optional live reader overriding BatchWindow when non-nil
 
-	memo      *paneMemo // one pane list per backend server while a watch round runs
-	viewMu    sync.Mutex
-	views     map[string]viewSeen // by pane: when its screen last changed (viewFresh)
-	stallSay  func(string)        // the watcher's log while it applies a round: a new stall is written there
-	downMu    sync.Mutex
-	downSeen  map[string]bool  // tasks of other owners whose server this process could not reach, warned once
-	spawnHook func(*term.Pane) // tests
-	sleepHook func(int)        // tests
+	memo            *paneMemo // one pane list per backend server while a watch round runs
+	viewMu          sync.Mutex
+	views           map[string]viewSeen // by pane: when its screen last changed (viewFresh)
+	rateMu          sync.Mutex
+	recentDelivered map[ownerKey][]float64 // rolling delivery timestamps per owner for auto mode
+	stallSay        func(string)           // the watcher's log while it applies a round: a new stall is written there
+	downMu          sync.Mutex
+	downSeen        map[string]bool  // tasks of other owners whose server this process could not reach, warned once
+	spawnHook       func(*term.Pane) // tests
+	sleepHook       func(int)        // tests
 	// streamHandled (tests) is called by a watcher's stream reader after it handled each event, so a
 	// fake stream (termtest.Stream.Handled) knows its event was taken in.
 	streamHandled func(term.StatusEvent)
 	sleeps        int
+}
+
+func (t *Tasks) batchWindow() float64 {
+	if t.BatchWindowFunc != nil {
+		return t.BatchWindowFunc()
+	}
+	return t.BatchWindow
+}
+
+func (t *Tasks) batchEnabled() bool {
+	return t.batchWindow() != 0
+}
+
+func (t *Tasks) recordDelivered(owner string, ref map[string]string, count int, now float64) {
+	if count <= 0 || owner == "" {
+		return
+	}
+	k := noticeOwnerKey(owner, ref)
+	cutoff := now - autoRateWindow
+	t.rateMu.Lock()
+	defer t.rateMu.Unlock()
+	if t.recentDelivered == nil {
+		t.recentDelivered = map[ownerKey][]float64{}
+	}
+	ts := t.recentDelivered[k]
+	kept := ts[:0]
+	for _, x := range ts {
+		if x >= cutoff && x <= now {
+			kept = append(kept, x)
+		}
+	}
+	for i := 0; i < count; i++ {
+		kept = append(kept, now)
+	}
+	if len(kept) > autoRateCap {
+		kept = append([]float64(nil), kept[len(kept)-autoRateCap:]...)
+	}
+	t.recentDelivered[k] = kept
+}
+
+func (t *Tasks) recentCount(owner string, ref map[string]string, now float64) int {
+	if owner == "" {
+		return 0
+	}
+	k := noticeOwnerKey(owner, ref)
+	cutoff := now - autoRateWindow
+	t.rateMu.Lock()
+	defer t.rateMu.Unlock()
+	ts := t.recentDelivered[k]
+	if len(ts) == 0 {
+		return 0
+	}
+	n := 0
+	for _, x := range ts {
+		if x >= cutoff && x <= now {
+			n++
+		}
+	}
+	return n
+}
+
+func autoBatchParams(recent, queued int) (quietGap, maxWait float64) {
+	if recent <= 0 && queued <= 1 {
+		return 0, 0
+	}
+	load := recent
+	if load <= 0 {
+		load = queued - 1
+	}
+	switch {
+	case load <= 2:
+		return 0.5, 2.5
+	case load <= 5:
+		return 1.0, 4.0
+	default:
+		return 1.5, 6.0
+	}
 }
 
 func (t *Tasks) clock() Clock {
@@ -1581,9 +1698,17 @@ func (t *Tasks) Done(id, status, summary, summaryFile string) (*Task, error) {
 		}
 		return d.TaskView(tid), nil
 	}
+	if t.batchEnabled() && t.WatchingWakeable(doneLease.Owner, doneLease.OwnerRef) {
+		t.WakeWatcherFor(doneLease.Owner, doneLease.OwnerRef)
+		d, err := t.Reg.Read()
+		if err != nil {
+			return nil, err
+		}
+		return d.TaskView(tid), nil
+	}
 	deadline := t.clock().Now() + notifyRetry
 	for {
-		if _, err := t.FlushPending(); err != nil {
+		if _, err := t.FlushOwner(doneLease.Owner, doneLease.OwnerRef); err != nil {
 			return nil, err
 		}
 		d, err := t.Reg.Read()
@@ -1644,7 +1769,9 @@ func (t *Tasks) Progress(id, text string, notify bool) (*Task, error) {
 	}
 	t.logTask("task.progress", &outJob, &outLease, outJob.Status, text)
 	if queued {
-		if _, err := t.FlushPending(); err != nil {
+		if t.batchEnabled() && t.WatchingWakeable(outLease.Owner, outLease.OwnerRef) {
+			t.WakeWatcherFor(outLease.Owner, outLease.OwnerRef)
+		} else if _, err := t.FlushOwner(outLease.Owner, outLease.OwnerRef); err != nil {
 			return nil, err
 		}
 	}
@@ -1753,61 +1880,413 @@ func claimerDead(pid int) bool {
 	return pid > 0 && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
-// FlushPending delivers held-back results. A claim under the lock stops two processes delivering the same one.
-func (t *Tasks) FlushPending() (int, error) {
+type ownerKey struct {
+	owner  string
+	server string
+}
+
+func noticeOwnerKey(owner string, ref map[string]string) ownerKey {
+	return ownerKey{owner: owner, server: serverKey(ref)}
+}
+
+func noticeMatchesOwner(n *Notice, filterOwner string, filterRef map[string]string) bool {
+	return filterOwner == "" || (n.Owner == filterOwner && sameServer(n.OwnerRef, filterRef))
+}
+
+func noticeLaneIsDialog(n *Notice) bool {
+	return n.Kind == "dialog"
+}
+
+func noticeStaleOrPrunable(d *Data, n *Notice, now float64) (expired, inactive, seen bool) {
+	liveClaim := n.Claimed != 0 && now-n.Claimed <= claimTTL && !claimerDead(n.ClaimPid)
+	j := d.jobOf(d.Leases[n.Lease])
+	if now-n.Created > PendingTTL && !liveClaim {
+		return true, false, false
+	}
+	if !noticeLive(d, n) && (n.Kind == "dialog" || !liveClaim) {
+		return false, true, false
+	}
+	if n.Kind == "result" && j != nil && (j.Seen || j.Closed) && !liveClaim {
+		return false, false, true
+	}
+	return false, false, false
+}
+
+// ownerNormalDue decides whether an owner's normal (non-dialog) notices are due to flush using
+// Task-aware Nagle and, in auto mode (w < 0), rate-based auto on/off + trailing quiet-gap debounce.
+func ownerNormalDue(d *Data, owner string, ref map[string]string, normal []*Notice, now, w float64, recent int, watching bool) (dueAt float64, due bool) {
+	if len(normal) == 0 {
+		return 0, false
+	}
+	firstCreated := normal[0].Created
+	lastCreated := normal[0].Created
+	hasQueuedMsg := false
+	hasUrgentControl := false
+	hasScopeNotice := false
+	representedLeases := make(map[string]bool, len(normal))
+	for _, n := range normal {
+		if n.Created < firstCreated {
+			firstCreated = n.Created
+		}
+		if n.Created > lastCreated {
+			lastCreated = n.Created
+		}
+		if n.Kind == "msg" {
+			hasQueuedMsg = true
+		}
+		if n.Kind == "escalate" || n.Kind == "adopt" {
+			hasUrgentControl = true
+		}
+		if n.Lease != "" {
+			representedLeases[n.Lease] = true
+			if l := d.Leases[n.Lease]; l != nil && l.Scope != "" {
+				hasScopeNotice = true
+			}
+		}
+	}
+	if w == 0 || !watching || hasUrgentControl {
+		return firstCreated, true
+	}
+	if !hasQueuedMsg {
+		remainingPeers := 0
+		for _, l := range d.Leases {
+			if l == nil || l.State != "active" || l.Owner != owner || !sameServer(l.OwnerRef, ref) || representedLeases[l.ID] {
+				continue
+			}
+			if l.Job != "" {
+				if j := d.Jobs[l.Job]; j != nil && j.Status == "running" && !j.Closed &&
+					d.canNotify(&Notice{Lease: l.ID, Owner: owner, OwnerRef: ref, Kind: "result"}) {
+					remainingPeers++
+					break
+				}
+			} else if hasScopeNotice && l.Scope != "" {
+				if s := d.Scopes[l.Scope]; s != nil && !s.Dropped &&
+					d.canNotify(&Notice{Lease: l.ID, Owner: owner, OwnerRef: ref, Kind: "progress"}) {
+					remainingPeers++
+					break
+				}
+			}
+		}
+		if remainingPeers == 0 {
+			return firstCreated, true
+		}
+	}
+	if w < 0 {
+		quietGap, maxWait := autoBatchParams(recent, len(normal))
+		if maxWait <= 0 {
+			return firstCreated, true
+		}
+		dueAt = min(firstCreated+maxWait, lastCreated+quietGap)
+		return dueAt, now >= dueAt
+	}
+	dueAt = firstCreated + w
+	return dueAt, now >= dueAt
+}
+
+// nextBatchDue reports when the owner's next queued batch becomes due, or (_, false) when nothing
+// unclaimed awaits flushing (or a live claim already owns that lane).
+func (t *Tasks) nextBatchDue(d *Data, owner string, ref map[string]string) (float64, bool) {
+	if d == nil || len(d.Notices) == 0 {
+		return 0, false
+	}
+	now := t.clock().Now()
+	w := t.batchWindow()
+	dialogInFlight := false
+	normalInFlight := false
+	hasUnclaimedDialog := false
+	var unclaimedNormal []*Notice
+	for _, n := range d.Notices {
+		if !noticeMatchesOwner(n, owner, ref) {
+			continue
+		}
+		exp, inact, seen := noticeStaleOrPrunable(d, n, now)
+		if exp || inact || seen {
+			continue
+		}
+		liveClaim := n.Claimed != 0 && now-n.Claimed <= claimTTL && !claimerDead(n.ClaimPid)
+		if noticeLaneIsDialog(n) {
+			if liveClaim {
+				dialogInFlight = true
+			} else {
+				hasUnclaimedDialog = true
+			}
+		} else {
+			if liveClaim {
+				normalInFlight = true
+			} else {
+				unclaimedNormal = append(unclaimedNormal, n)
+			}
+		}
+	}
+	if hasUnclaimedDialog && !dialogInFlight {
+		return now, true
+	}
+	if len(unclaimedNormal) == 0 || normalInFlight {
+		return 0, false
+	}
+	dueAt, _ := ownerNormalDue(d, owner, ref, unclaimedNormal, now, w, t.recentCount(owner, ref, now), true)
+	return dueAt, true
+}
+
+// QueueMsg appends a direct message notice ("msg") for pane to d.Notices, storing large or multiline
+// payloads in a claim-check journal file while keeping n.Text non-empty for mixed-version safety, then
+// wakes pane's watcher (or flushes immediately if none is wakeable).
+func (t *Tasks) QueueMsg(ops *Ops, pane *term.Pane, targetRef map[string]string, text, tag, key string, again bool) (bool, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false, term.UsageErr("empty message")
+	}
+	if key != "" && !again {
+		nowSec := int64(ops.Clock.Now())
+		if prev, err := ops.Journal.FindKey(key, nowSec-keyWindow); err != nil {
+			return false, err
+		} else if prev != nil {
+			return false, term.Errf(term.CodeGuard, "the same message went to %s at %s (%ds ago); not sent again. Pass --again to send it anyway",
+				pane.Address(), time.Unix(prev.T, 0).Format("15:04:05"), nowSec-prev.T)
+		}
+	}
+	if err := ops.refuseShell(pane); err != nil {
+		return false, err
+	}
+	storedText, file := text, ""
+	if strings.Contains(text, "\n") || len([]rune(text)) > MaxInline {
+		var err error
+		if file, err = ops.writeFile("msg", tag+"\n\n"+text+"\n", pane); err != nil {
+			return false, err
+		}
+		storedText = "Long message; read the file " + file
+	}
+	now := t.clock().Now()
+	if err := t.Reg.Update(func(d *Data) error {
+		d.enqueueNotice(&Notice{
+			Owner:    pane.ID,
+			OwnerRef: targetRef,
+			Tag:      tag,
+			Text:     storedText,
+			File:     file,
+			Kind:     "msg",
+			Created:  now,
+		})
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	if t.WatchingWakeable(pane.ID, targetRef) {
+		t.WakeWatcherFor(pane.ID, targetRef)
+		return false, nil
+	}
+	n, err := t.FlushOwner(pane.ID, targetRef)
+	return n > 0, err
+}
+
+// FlushOrWakePending delivers notices for owners without a wakeable watcher and wakes running watchers
+// whose next batch deadline has arrived.
+func (t *Tasks) FlushOrWakePending() (int, error) {
 	d, err := t.Reg.Read()
 	if err != nil || len(d.Notices) == 0 {
 		return 0, err
 	}
 	now := t.clock().Now()
-	var claimed []Notice
+	seen := map[ownerKey]bool{}
+	delivered := 0
+	for _, n := range d.Notices {
+		k := noticeOwnerKey(n.Owner, n.OwnerRef)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if t.WatchingWakeable(n.Owner, n.OwnerRef) {
+			if dueAt, ok := t.nextBatchDue(d, n.Owner, n.OwnerRef); ok && dueAt <= now {
+				t.WakeWatcherFor(n.Owner, n.OwnerRef)
+			}
+			continue
+		}
+		c, ferr := t.FlushOwner(n.Owner, n.OwnerRef)
+		delivered += c
+		if ferr != nil {
+			return delivered, ferr
+		}
+	}
+	return delivered, nil
+}
+
+// FlushPending delivers held-back results across all owners.
+func (t *Tasks) FlushPending() (int, error) {
+	return t.flush("", nil)
+}
+
+// FlushOwner delivers held-back results only for (owner, ref), leaving other owners' notices untouched.
+func (t *Tasks) FlushOwner(owner string, ref map[string]string) (int, error) {
+	return t.flush(owner, ref)
+}
+
+func (t *Tasks) flush(filterOwner string, filterRef map[string]string) (int, error) {
+	d0, err := t.Reg.Read()
+	if err != nil || len(d0.Notices) == 0 {
+		return 0, err
+	}
+	w := t.batchWindow()
+	now := t.clock().Now()
+	if filterOwner != "" {
+		// Fast read-only check before taking registry.lock so watchers holding a batch do zero disk writes.
+		needUpdate := false
+		dialogInFlight := false
+		normalInFlight := false
+		var unclaimedDialog []*Notice
+		var unclaimedNormal []*Notice
+		for _, n := range d0.Notices {
+			if !noticeMatchesOwner(n, filterOwner, filterRef) {
+				continue
+			}
+			exp, inact, seen := noticeStaleOrPrunable(d0, n, now)
+			if exp || inact || seen {
+				needUpdate = true
+				break
+			}
+			liveClaim := n.Claimed != 0 && now-n.Claimed <= claimTTL && !claimerDead(n.ClaimPid)
+			if noticeLaneIsDialog(n) {
+				if liveClaim {
+					dialogInFlight = true
+				} else {
+					unclaimedDialog = append(unclaimedDialog, n)
+				}
+			} else {
+				if liveClaim {
+					normalInFlight = true
+				} else {
+					unclaimedNormal = append(unclaimedNormal, n)
+				}
+			}
+		}
+		if !needUpdate {
+			if len(unclaimedDialog) > 0 && !dialogInFlight {
+				needUpdate = true
+			} else if len(unclaimedNormal) > 0 && !normalInFlight {
+				watching := t.WatchingFor(filterOwner, filterRef) != 0
+				if _, due := ownerNormalDue(d0, filterOwner, filterRef, unclaimedNormal, now, w, t.recentCount(filterOwner, filterRef, now), watching); due {
+					needUpdate = true
+				}
+			}
+		}
+		if !needUpdate {
+			return 0, nil
+		}
+	}
+
+	var claimedDialogs []Notice
+	var claimedNormal [][]Notice
+	watchCache := map[ownerKey]bool{}
+	isWatching := func(owner string, ref map[string]string) bool {
+		k := noticeOwnerKey(owner, ref)
+		if v, ok := watchCache[k]; ok {
+			return v
+		}
+		v := t.WatchingFor(owner, ref) != 0
+		watchCache[k] = v
+		return v
+	}
+
 	if err := t.Reg.Update(func(d *Data) error {
 		keep := d.Notices[:0]
+		dialogInFlight := map[ownerKey]bool{}
+		normalInFlight := map[ownerKey]bool{}
+		var dialogOrder, normalOrder []ownerKey
+		dialogByOwner := map[ownerKey][]*Notice{}
+		normalByOwner := map[ownerKey][]*Notice{}
+
 		for _, n := range d.Notices {
-			liveClaim := n.Claimed != 0 && now-n.Claimed <= claimTTL && !claimerDead(n.ClaimPid)
+			if !noticeMatchesOwner(n, filterOwner, filterRef) {
+				keep = append(keep, n)
+				continue
+			}
+			exp, inact, seen := noticeStaleOrPrunable(d, n, now)
 			j := d.jobOf(d.Leases[n.Lease])
-			if now-n.Created > PendingTTL && !liveClaim { // expiring a notice being typed would announce it again
+			if exp { // expiring a notice being typed would announce it again
 				if j != nil && n.Kind == "result" {
 					j.Notify = "expired"
 				}
 				untold(d, n)
 				continue
 			}
-			if !noticeLive(d, n) && (n.Kind == "dialog" || !liveClaim) {
+			if inact {
 				if n.Kind == "result" && j != nil && !d.canNotify(n) {
 					j.Notify = "none"
 				}
 				continue // answered, ended or gone before its notice got through: telling the owner now would mislead
 			}
-			if n.Kind == "result" && j != nil && (j.Seen || j.Closed) && !liveClaim {
+			if seen {
 				j.Notify = "seen" // the owner took the result with task wait: the notice would wake it for nothing
 				continue
 			}
-			if n.Claimed == 0 || now-n.Claimed > claimTTL || claimerDead(n.ClaimPid) {
-				n.Claimed, n.ClaimPid = now, os.Getpid()
-				claimed = append(claimed, *n)
+			ok := noticeOwnerKey(n.Owner, n.OwnerRef)
+			liveClaim := n.Claimed != 0 && now-n.Claimed <= claimTTL && !claimerDead(n.ClaimPid)
+			if noticeLaneIsDialog(n) {
+				if liveClaim {
+					dialogInFlight[ok] = true
+				} else {
+					if _, exists := dialogByOwner[ok]; !exists {
+						dialogOrder = append(dialogOrder, ok)
+					}
+					dialogByOwner[ok] = append(dialogByOwner[ok], n)
+				}
+			} else {
+				if liveClaim {
+					normalInFlight[ok] = true
+				} else {
+					if _, exists := normalByOwner[ok]; !exists {
+						normalOrder = append(normalOrder, ok)
+					}
+					normalByOwner[ok] = append(normalByOwner[ok], n)
+				}
 			}
 			keep = append(keep, n)
 		}
 		d.Notices = keep
+
+		pid := os.Getpid()
+		for _, ok := range dialogOrder {
+			if dialogInFlight[ok] {
+				continue
+			}
+			for _, n := range dialogByOwner[ok] {
+				n.Claimed, n.ClaimPid = now, pid
+				claimedDialogs = append(claimedDialogs, *n)
+			}
+		}
+		for _, ok := range normalOrder {
+			if normalInFlight[ok] {
+				continue
+			}
+			list := normalByOwner[ok]
+			first := list[0]
+			if _, due := ownerNormalDue(d, first.Owner, first.OwnerRef, list, now, w, t.recentCount(first.Owner, first.OwnerRef, now), isWatching(first.Owner, first.OwnerRef)); !due {
+				continue
+			}
+			batch := make([]Notice, len(list))
+			for i, n := range list {
+				n.Claimed, n.ClaimPid = now, pid
+				batch[i] = *n
+			}
+			claimedNormal = append(claimedNormal, batch)
+		}
 		return nil
 	}); err != nil {
 		return 0, err
 	}
+
 	delivered := 0
-	for _, n := range claimed {
-		// Each delivery takes a second or more, so a dialog claimed above can be answered or gone by now.
-		if n.Kind != "result" {
-			if stale, err := t.dropStaleNotice(n); err != nil || stale {
-				if err != nil {
-					return delivered, err
-				}
-				continue
+	// Urgent dialog lane: deliver one by one so each dialog re-checks screen state right before typing.
+	for _, n := range claimedDialogs {
+		if stale, err := t.dropStaleNotice(n); err != nil || stale {
+			if err != nil {
+				return delivered, err
 			}
+			continue
 		}
 		outcome := t.deliver(n)
 		if outcome == "delivered" {
 			delivered++
+			t.recordDelivered(n.Owner, n.OwnerRef, 1, t.clock().Now())
 		}
 		if err := t.Reg.Update(func(d *Data) error {
 			i := d.findNotice(n.ID)
@@ -1819,13 +2298,130 @@ func (t *Tasks) FlushPending() (int, error) {
 				q.Claimed, q.ClaimPid = 0, 0
 				return nil
 			}
-			if j := d.jobOf(d.Leases[q.Lease]); j != nil && q.Kind == "result" {
-				j.Notify = outcome
-			}
 			if outcome != "delivered" {
 				untold(d, q)
 			}
 			d.Notices = append(d.Notices[:i], d.Notices[i+1:]...)
+			return nil
+		}); err != nil {
+			return delivered, err
+		}
+	}
+
+	// Normal lane: deliver each claimed owner batch together.
+	for _, batch := range claimedNormal {
+		d, err := t.Reg.Read()
+		if err != nil {
+			return delivered, err
+		}
+		var cand, stale, superseded, seen []Notice
+		for _, n := range batch {
+			if n.Kind != "result" && n.Kind != "msg" && !noticeLive(d, &n) {
+				stale = append(stale, n)
+				continue
+			}
+			if n.Kind == "result" {
+				if j := d.jobOf(d.Leases[n.Lease]); j != nil && (j.Seen || j.Closed) {
+					seen = append(seen, n)
+					continue
+				}
+			}
+			cand = append(cand, n)
+		}
+		// Intra-batch dedup for normal batches: a result supersedes earlier progress/stall on the same lease,
+		// and a newer progress supersedes an older progress on the same lease.
+		hasResult := map[string]bool{}
+		lastProgress := map[string]int{}
+		for i, n := range cand {
+			if n.Lease == "" {
+				continue
+			}
+			if n.Kind == "result" {
+				hasResult[n.Lease] = true
+			}
+			if n.Kind == "progress" {
+				lastProgress[n.Lease] = i
+			}
+		}
+		var live []Notice
+		for i, n := range cand {
+			if n.Lease != "" {
+				if (n.Kind == "progress" || n.Kind == "stall") && hasResult[n.Lease] {
+					superseded = append(superseded, n)
+					continue
+				}
+				if n.Kind == "progress" && i < lastProgress[n.Lease] {
+					superseded = append(superseded, n)
+					continue
+				}
+			}
+			live = append(live, n)
+		}
+		if len(stale) > 0 || len(superseded) > 0 || len(seen) > 0 {
+			dropIDs := map[string]bool{}
+			seenIDs := map[string]bool{}
+			for _, n := range stale {
+				dropIDs[n.ID] = true
+			}
+			for _, n := range superseded {
+				dropIDs[n.ID] = true
+			}
+			for _, n := range seen {
+				dropIDs[n.ID] = true
+				seenIDs[n.ID] = true
+			}
+			if err := t.Reg.Update(func(d *Data) error {
+				keep := d.Notices[:0]
+				for _, q := range d.Notices {
+					if dropIDs[q.ID] {
+						if seenIDs[q.ID] {
+							if j := d.jobOf(d.Leases[q.Lease]); j != nil && q.Kind == "result" {
+								j.Notify = "seen"
+							}
+						}
+						continue
+					}
+					keep = append(keep, q)
+				}
+				d.Notices = keep
+				return nil
+			}); err != nil {
+				return delivered, err
+			}
+		}
+		if len(live) == 0 {
+			continue
+		}
+
+		outcome := t.deliverBatch(d, live)
+		if outcome == "delivered" {
+			delivered += len(live)
+			t.recordDelivered(live[0].Owner, live[0].OwnerRef, len(live), t.clock().Now())
+		}
+		liveIDs := make(map[string]bool, len(live))
+		for _, n := range live {
+			liveIDs[n.ID] = true
+		}
+		if err := t.Reg.Update(func(d *Data) error {
+			keep := d.Notices[:0]
+			for _, q := range d.Notices {
+				if !liveIDs[q.ID] {
+					keep = append(keep, q)
+					continue
+				}
+				if outcome == "retry" || outcome == "held" {
+					q.Claimed, q.ClaimPid = 0, 0
+					keep = append(keep, q)
+					continue
+				}
+				if j := d.jobOf(d.Leases[q.Lease]); j != nil && q.Kind == "result" {
+					j.Notify = outcome
+				}
+				if outcome != "delivered" {
+					untold(d, q)
+				}
+			}
+			d.Notices = keep
 			return nil
 		}); err != nil {
 			return delivered, err
@@ -1892,8 +2488,13 @@ func untold(d *Data, n *Notice) {
 
 // about names what a notice is about, for warnings.
 func (n Notice) about(d *Data) string {
+	if n.Kind == "msg" {
+		return "message " + n.ID
+	}
 	l := d.Leases[n.Lease]
 	switch {
+	case l == nil && n.Lease == "":
+		return "notice " + n.ID
 	case l == nil:
 		return "lease " + n.Lease
 	case l.Job != "":
@@ -1912,8 +2513,19 @@ func (t *Tasks) deliver(n Notice) string {
 	if rerr != nil {
 		d = emptyData()
 	}
-	about := n.about(d)
-	b, pane, err := t.paneByID(n.Owner, n.OwnerRef)
+	return t.deliverBatch(d, []Notice{n})
+}
+
+func (t *Tasks) deliverBatch(d *Data, live []Notice) string {
+	if len(live) == 0 {
+		return "delivered"
+	}
+	first := live[0]
+	about := first.about(d)
+	if len(live) > 1 {
+		about = fmt.Sprintf("%d notices for %s", len(live), first.Owner)
+	}
+	b, pane, err := t.paneByID(first.Owner, first.OwnerRef)
 	if err != nil {
 		Warn(fmt.Sprintf("could not notify the owner of %s: %v", about, err))
 		return "retry"
@@ -1924,12 +2536,60 @@ func (t *Tasks) deliver(n Notice) string {
 	if isShell(pane.Process) {
 		return "held" // the lead's harness has exited: the shell would run the notice as a command
 	}
-	if n.Kind == "dialog" && !ForProcess(pane.Process).Calibrated {
+	isDialog := noticeLaneIsDialog(&first)
+	if isDialog && !ForProcess(pane.Process).Calibrated {
 		return "held" // typed blind, its letters could land in the lead's own menus: task wait returns it
 	}
 	ops := t.ops(b, nil)
-	if l := d.Leases[n.Lease]; l != nil { // the worker's report: filed under its lease's project, task and scope
-		ops.Task, ops.Project, ops.From, ops.Scope = l.Job, l.Project, l.Pane, l.Scope
+	oldestCreated := first.Created
+	for _, n := range live[1:] {
+		if n.Created < oldestCreated {
+			oldestCreated = n.Created
+		}
+	}
+	var text, tag string
+	if len(live) == 1 {
+		tag = first.Tag
+		text = first.Text
+		if l := d.Leases[first.Lease]; l != nil { // the worker's report: filed under its lease's project, task and scope
+			ops.Task, ops.Project, ops.From, ops.Scope = l.Job, l.Project, l.Pane, l.Scope
+		} else if first.Kind == "msg" {
+			ops.From = strings.TrimSuffix(first.Tag, " via harness-ops")
+			ops.Project = ProjectOf(pane)
+		}
+	} else {
+		tag = "batch via harness-ops"
+		for _, n := range live {
+			if l := d.Leases[n.Lease]; l != nil && l.Project != "" {
+				ops.Project = l.Project
+				break
+			}
+		}
+		if ops.Project == "" {
+			ops.Project = ProjectOf(pane)
+		}
+		inlineParts := make([]string, len(live))
+		multiParts := make([]string, len(live))
+		hasNewline := false
+		for i, n := range live {
+			if strings.Contains(n.Text, "\n") {
+				hasNewline = true
+			}
+			if n.Kind == "msg" {
+				sender := strings.TrimSuffix(n.Tag, " via harness-ops")
+				inlineParts[i] = fmt.Sprintf("MSG (%s): %s", sender, OneLine(n.Text))
+				multiParts[i] = fmt.Sprintf("MSG (%s): %s", sender, n.Text)
+			} else {
+				inlineParts[i] = OneLine(n.Text)
+				multiParts[i] = n.Text
+			}
+		}
+		inline := fmt.Sprintf("BATCH (%d notices): %s", len(live), strings.Join(inlineParts, " ; "))
+		if !hasNewline && len([]rune(inline)) <= MaxInline {
+			text = inline
+		} else {
+			text = fmt.Sprintf("BATCH (%d notices):\n- %s", len(live), strings.Join(multiParts, "\n- "))
+		}
 	}
 	// A notice goes only to an idle owner, for up to idleWait: typed into a busy Claude Code it is queued
 	// on the input line, and before v0.7.2 each later look read it as unsent and typed it again (2026-11-19:
@@ -1938,8 +2598,10 @@ func (t *Tasks) deliver(n Notice) string {
 	// busy pattern left in its last output, a status stuck on working) must still hear, once.
 	// A dialog notice goes at once, busy or not: the worker is stalled until the owner answers, and a lead
 	// that heard nothing polled read/ls in a loop to find its dialogs (2026-11-19). It is typed once (v0.7.2).
-	idleOnly := n.Kind != "dialog" && t.clock().Now()-n.Created < idleWait
-	if sent, err := ops.Msg(pane, n.Text, MsgOpts{Tag: n.Tag, Retry: true, IdleOnly: idleOnly}); err != nil {
+	idleOnly := !isDialog && t.clock().Now()-oldestCreated < idleWait
+	sent, err := ops.Msg(pane, text, MsgOpts{Tag: tag, Retry: true, IdleOnly: idleOnly})
+	outcome := ""
+	if err != nil {
 		if errors.Is(err, ErrBusy) {
 			return "retry"
 		}
@@ -1949,14 +2611,44 @@ func (t *Tasks) deliver(n Notice) string {
 			// harness can hold a queued message there and deliver it later. A retry could type it a second
 			// time, so it counts as delivered.
 			Warn(fmt.Sprintf("the notice about %s was typed but not confirmed; not sent again: %v", about, err))
-			return "delivered"
+			outcome = "delivered"
+		} else {
+			if !errors.As(err, &te) || te.Code != term.CodeDraft {
+				Warn(fmt.Sprintf("could not notify the owner of %s: %v", about, err))
+			}
+			return "retry"
 		}
-		if !errors.As(err, &te) || te.Code != term.CodeDraft {
-			Warn(fmt.Sprintf("could not notify the owner of %s: %v", about, err))
-		}
-		return "retry"
+	} else {
+		outcome = "delivered"
 	}
-	return "delivered"
+	if len(live) >= 2 {
+		status := ""
+		if err != nil {
+			status = "unconfirmed"
+		} else if sent.Busy {
+			status = "queued"
+		}
+		for _, n := range live {
+			l := d.Leases[n.Lease]
+			if l == nil || (l.Job == "" && l.Scope == "") {
+				continue
+			}
+			t.journal().Record(Entry{
+				Event:   "msg",
+				Project: l.Project,
+				From:    l.Pane,
+				To:      pane.Address(),
+				ToName:  entryName(pane),
+				Task:    l.Job,
+				Scope:   l.Scope,
+				Harness: pane.Process,
+				Text:    preview(n.Text),
+				File:    sent.File,
+				Status:  status,
+			})
+		}
+	}
+	return outcome
 }
 
 // otherTaskOnPane returns another task on l's pane (same server) that still holds it (not closed, not

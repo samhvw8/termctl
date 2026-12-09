@@ -803,10 +803,21 @@ func (t *Tasks) watchLockInfo(owner string, ref map[string]string) (pid int, can
 	return pid, len(fields) >= 2 && fields[1] == "wake"
 }
 
+// WatchingFor reports the pid of the watcher that serves owner on ref, or 0 when none runs.
+func (t *Tasks) WatchingFor(owner string, ref map[string]string) int {
+	pid, _ := t.watchLockInfo(owner, ref)
+	return pid
+}
+
 // Watching reports the pid of the watcher that serves owner, or 0 when none runs.
 func (t *Tasks) Watching(owner string) int {
-	pid, _ := t.watchLockInfo(owner, t.SenderRef)
-	return pid
+	return t.WatchingFor(owner, t.SenderRef)
+}
+
+// WatchingWakeable reports whether a watcher with SIGUSR1 support ("wake" token) serves owner on ref.
+func (t *Tasks) WatchingWakeable(owner string, ref map[string]string) bool {
+	pid, canWake := t.watchLockInfo(owner, ref)
+	return pid > 0 && canWake
 }
 
 // WakeWatcherFor signals owner's watcher on ref with SIGUSR1 if running and its lock advertises "wake".
@@ -882,7 +893,7 @@ func (t *Tasks) Watch(o WatchOpts) error {
 	if note := uncalibratedLead(owner); note != "" {
 		say(note)
 	}
-	w := &watchState{t: t, say: say, seen: map[string]term.ProgramStatus{}, wake: o.Wake,
+	w := &watchState{t: t, owner: owner.ID, say: say, seen: map[string]term.ProgramStatus{}, wake: o.Wake,
 		streams: map[string]*statusStream{}, kick: make(chan struct{}, 1)}
 	defer w.closeStreams()
 	for round := 1; ; round++ {
@@ -981,7 +992,13 @@ func (t *Tasks) Watch(o WatchOpts) error {
 			statusEvery = -1
 		}
 		// Rounds start every Interval: the time a round took (lists, reads, notices) is not added on top.
-		w.between(max(interval-(t.clock().Now()-start), minGap), statusEvery)
+		waitFor := max(interval-(t.clock().Now()-start), minGap)
+		if dueAt, ok := t.nextBatchDue(d, owner.ID, t.SenderRef); ok {
+			if now := t.clock().Now(); dueAt > now {
+				waitFor = min(waitFor, max(dueAt-now, minGap))
+			}
+		}
+		w.between(waitFor, statusEvery)
 	}
 }
 
@@ -1065,6 +1082,7 @@ func (w *watchState) quietRound(busy bool) bool {
 // had, so that a status poll can tell which worker turned blocked.
 type watchState struct {
 	t         *Tasks
+	owner     string
 	say       func(string)
 	ws        []worker
 	seen      map[string]term.ProgramStatus
@@ -1162,7 +1180,7 @@ func (w *watchState) handle(d *Data, sigs []Signal) {
 		w.say("record: " + err.Error())
 	}
 	w.t.denyDeferred(sigs, w.say)
-	if n, err := w.t.FlushPending(); err != nil {
+	if n, err := w.t.FlushOwner(w.owner, w.t.SenderRef); err != nil {
 		w.say("deliver: " + err.Error())
 	} else if n > 0 {
 		w.say(fmt.Sprintf("delivered %d notice(s)", n))
