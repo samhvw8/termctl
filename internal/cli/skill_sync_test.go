@@ -44,7 +44,7 @@ func TestAgentOpsSkillCommandsMatchCLI(t *testing.T) {
 		if !strings.Contains(harnessUsage, cmd) {
 			t.Errorf("SKILL.md command %q missing from harnessUsage", cmd)
 		}
-		_, _, stderr := e.run(cmd)
+		_, _, stderr := e.run(cmd, "--help")
 		if strings.Contains(stderr, "unknown command") {
 			t.Errorf("SKILL.md command %q is not dispatched by RunHarness: stderr=%q", cmd, stderr)
 		}
