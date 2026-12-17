@@ -11,6 +11,7 @@ import (
 type parsed struct {
 	bools map[string]bool
 	vals  map[string]string
+	multi map[string][]string
 	pos   []string
 	rest  []string
 }
@@ -28,7 +29,7 @@ func has(xs []string, s string) bool {
 // positionals is kept raw: message text may look like flags.
 func parseArgs(argv, bools, values []string, restAfter int) (*parsed, error) {
 	values = append(append([]string{}, values...), "--backend", "-L")
-	p := &parsed{bools: map[string]bool{}, vals: map[string]string{}}
+	p := &parsed{bools: map[string]bool{}, vals: map[string]string{}, multi: map[string][]string{}}
 	for i := 0; i < len(argv); i++ {
 		arg := argv[i]
 		// With restAfter 0 the raw words start at the first non-flag: flags before a command are flags.
@@ -53,11 +54,16 @@ func parseArgs(argv, bools, values []string, restAfter int) (*parsed, error) {
 				val = argv[i]
 			}
 			p.vals[name] = val
+			p.multi[name] = append(p.multi[name], val)
 		default:
 			return nil, term.UsageErr("unrecognized argument: %s", arg)
 		}
 	}
 	return p, nil
+}
+
+func (p *parsed) list(name string) []string {
+	return p.multi[name]
 }
 
 func (p *parsed) float(name string, def float64) (float64, error) {

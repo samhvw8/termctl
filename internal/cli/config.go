@@ -44,6 +44,25 @@ var settings = []setting{
 		defaultVal: func() (string, string) {
 			return "auto", "default"
 		}},
+	{key: "notify-cmd", env: "TERMCTL_NOTIFY_CMD",
+		about: "optional shell command run asynchronously when harness-ops ask creates a pending item",
+		check: func(string) error {
+			return nil
+		},
+		defaultVal: func() (string, string) {
+			return "", "unset"
+		}},
+	{key: "web-url", env: "TERMCTL_WEB_URL",
+		about: "optional base URL of the AFK web inbox (passed to notify-cmd as TERMCTL_WEB_URL)",
+		check: func(v string) error {
+			if v != "" && !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+				return term.UsageErr("web-url must start with http:// or https://")
+			}
+			return nil
+		},
+		defaultVal: func() (string, string) {
+			return "", "unset"
+		}},
 }
 
 func findSetting(key string) (setting, error) {

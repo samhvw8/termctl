@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/samhvw8/termctl/internal/harness"
@@ -115,6 +114,12 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               or a project's open tasks, scopes, notes and last entries (DIR: . for yours);
                                               --tree: one line per scope/task under it: status, latest report/progress, open dialog
   note WHAT (TEXT... | --file F | stdin)      file a text (a job brief, a plan) in your project's journal folder; prints its path
+  board <post|ls|show|claim|renew|release>    Software Factory Usenet claim board (oracle-first specs + path TTL leases)
+  ask --title T --summary S [options]         send a structured decision/approval/artifact card to the human Decision Inbox
+  inbox <ls|show|reply|dismiss> [options]     list and resolve pending human Inbox cards and pane permission dialogs
+  ui [--tab inbox|board|fleet] [--project D]  interactive TUI dashboard (alias: tui; works in any terminal and Herdr Mobile)
+  serve [--listen ADDR] [--token T]           mobile-first AFK web inbox (SSE updates, terminal PNG/text view, auth guards)
+  herdr-mod <install|status>                  install or check the native Herdr desktop app mod (termctl-inbox)
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
   profile ls [--json]                         list harness profiles (embedded built-ins + ~/.config/termctl/harnesses/*.toml)
   profile show NAME [--json]                  show one harness profile's resolved settings
@@ -124,7 +129,8 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               when no --backend is given (TERMCTL_SPAWN_BACKEND wins over the file); ls --mine
                                               also lists it. batch-window: adaptive batching for a watched parent pane
                                               (default auto: rate-based on/off + quiet-gap debounce; 0s/off or fixed duration;
-                                              TERMCTL_BATCH_WINDOW overrides)
+                                              TERMCTL_BATCH_WINDOW overrides). notify-cmd / web-url: optional AFK ping hook
+                                              and web inbox URL for harness-ops ask.
 
 --where auto (the default for spawn and task new): a new agent splits the largest pane in your tab, whatever
 its folder, up to 12 panes, and evens out the sizes; then a tab of an agent you started; then a new tab beside yours.
@@ -181,32 +187,7 @@ func (a *App) printTable(panes []*term.Pane) {
 }
 
 func fillStatus(ops *harness.Ops, panes []*term.Pane) {
-	if len(panes) == 0 {
-		return
-	}
-	if r, ok := ops.Backend.(term.StatusReader); ok {
-		got, _ := r.ProgramStatuses(panes)
-		for _, p := range panes {
-			p.Status = ops.Status(p, got[p.ID].String())
-		}
-		return
-	}
-	natives := make([]string, len(panes))
-	var wg sync.WaitGroup
-	gate := make(chan struct{}, 8)
-	for i, p := range panes {
-		wg.Add(1)
-		go func(i int, p *term.Pane) {
-			defer wg.Done()
-			gate <- struct{}{}
-			natives[i] = ops.Backend.NativeStatus(p)
-			<-gate
-		}(i, p)
-	}
-	wg.Wait()
-	for i, p := range panes {
-		p.Status = ops.Status(p, natives[i])
-	}
+	harness.FillStatus(ops, panes)
 }
 
 func (a *App) newOps(b term.Backend, sender *term.Pane) *harness.Ops {
@@ -549,6 +530,18 @@ func (a *App) harness(argv []string) error {
 		return a.resumeCmd(rest, o)
 	case "note":
 		return a.noteCmd(rest, tail, dashed, o)
+	case "board":
+		return a.boardCmd(rest, o)
+	case "ask":
+		return a.askCmd(rest, o)
+	case "inbox":
+		return a.inboxCmd(rest, o)
+	case "ui", "tui":
+		return a.uiCmd(rest, o)
+	case "serve":
+		return a.serveCmd(rest, o)
+	case "herdr-mod":
+		return a.herdrModCmd(rest, o)
 	case "move", "pull", "swap", "arrange", "expand":
 		return a.harnessLayout(cmd, rest, o)
 	case "which", "read", "capture":
