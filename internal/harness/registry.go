@@ -505,13 +505,30 @@ const lockRetry = 20 * time.Millisecond
 
 // Update holds the lock, runs fn on the data, and writes it back only if fn succeeds.
 func (r *Registry) Update(fn func(*Data) error) error {
-	if err := os.MkdirAll(r.Root, 0o755); err != nil {
-		return term.BackendErr("task registry: %v", err)
+	return withFlock(r.Root, "registry.lock", "task registry", func() error {
+		raw, readErr := os.ReadFile(r.Path)
+		d, err := r.decode(raw, readErr)
+		if err != nil {
+			return err
+		}
+		if err := fn(d); err != nil {
+			return err
+		}
+		if err := r.backupOld(raw); err != nil {
+			return err
+		}
+		return r.write(d)
+	})
+}
+
+func withFlock(root, lockName, label string, fn func() error) error {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return term.BackendErr("%s: %v", label, err)
 	}
-	path := filepath.Join(r.Root, "registry.lock")
+	path := filepath.Join(root, lockName)
 	lock, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return term.BackendErr("task registry: %v", err)
+		return term.BackendErr("%s: %v", label, err)
 	}
 	defer lock.Close()
 	deadline := time.Now().Add(LockTimeout)
@@ -521,25 +538,14 @@ func (r *Registry) Update(fn func(*Data) error) error {
 			break
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return term.BackendErr("task registry lock: %v", err)
+			return term.BackendErr("%s lock: %v", label, err)
 		}
 		if time.Now().After(deadline) {
-			return term.BackendErr("task registry lock: %s has been held by another process for %v; a harness-ops process may hang (find it with lsof %s)", path, LockTimeout, path)
+			return term.BackendErr("%s lock: %s has been held by another process for %v; a harness-ops process may hang (find it with lsof %s)", label, path, LockTimeout, path)
 		}
 		time.Sleep(lockRetry)
 	}
-	raw, readErr := os.ReadFile(r.Path)
-	d, err := r.decode(raw, readErr)
-	if err != nil {
-		return err
-	}
-	if err := fn(d); err != nil {
-		return err
-	}
-	if err := r.backupOld(raw); err != nil {
-		return err
-	}
-	return r.write(d)
+	return fn()
 }
 
 // backupPrefix starts the name of the copy of a registry from before version 3, taken before the first
@@ -604,13 +610,17 @@ func (r *Registry) backupOld(raw []byte) error {
 var syncFile = (*os.File).Sync
 
 func (r *Registry) write(d *Data) error {
-	data, err := json.MarshalIndent(d, "", " ")
+	return atomicWriteJSON(r.Root, r.Path, ".registry-", "task registry", d)
+}
+
+func atomicWriteJSON(root, path, tmpPrefix, label string, v any) error {
+	data, err := json.MarshalIndent(v, "", " ")
 	if err != nil {
-		return term.BackendErr("task registry: %v", err)
+		return term.BackendErr("%s: %v", label, err)
 	}
-	f, err := os.CreateTemp(r.Root, ".registry-")
+	f, err := os.CreateTemp(root, tmpPrefix)
 	if err != nil {
-		return term.BackendErr("task registry: %v", err)
+		return term.BackendErr("%s: %v", label, err)
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write(data)
@@ -621,20 +631,20 @@ func (r *Registry) write(d *Data) error {
 		err = cerr
 	}
 	if err != nil {
-		return term.BackendErr("task registry: %v", err)
+		return term.BackendErr("%s: %v", label, err)
 	}
-	if err := os.Rename(f.Name(), r.Path); err != nil {
-		return term.BackendErr("task registry: %v", err)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return term.BackendErr("%s: %v", label, err)
 	}
 	// The rename is on disk only once the directory is: without this sync a crash can bring the old file
 	// back. The update has happened either way, so a failed sync is a warning, not a failed update.
-	dir, err := os.Open(r.Root)
+	dir, err := os.Open(root)
 	if err == nil {
 		err = syncFile(dir)
 		dir.Close()
 	}
 	if err != nil {
-		Warn(fmt.Sprintf("task registry: the update is written but may not survive a crash: syncing %s: %v", r.Root, err))
+		Warn(fmt.Sprintf("%s: the update is written but may not survive a crash: syncing %s: %v", label, root, err))
 	}
 	return nil
 }
@@ -656,6 +666,8 @@ func realPath(path string) string {
 
 func isStateFile(name string) bool {
 	return name == "registry.json" || name == "registry.lock" || name == "briefs" || name == "watch" || strings.HasPrefix(name, ".registry-") ||
+		name == "board.json" || name == "board.lock" || strings.HasPrefix(name, ".board-") ||
+		name == "inbox.json" || name == "inbox.lock" || strings.HasPrefix(name, ".inbox-") ||
 		name == journalFile || name == journalLock || name == projectsDir ||
 		(strings.HasPrefix(name, backupPrefix) && strings.HasSuffix(name, ".json"))
 }
