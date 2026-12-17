@@ -14,7 +14,7 @@ Writes hold an exclusive `flock` on `registry.lock` and replace the file atomica
 
 # State directory is live data
 
-The default directory holds other agents' running tasks. It was deleted by hand during development, and two live tasks lost their records. So a test binary that resolves it panics, the e2e suite sets `TERMCTL_STATE_DIR` for every child, and `harness-ops state clean` refuses the live directory, anything containing it, and any directory holding something else.
+The default directory holds other agents' running tasks (`registry.json`), factory board items (`board.json`), and Decision Inbox items (`inbox.json`). It was deleted by hand during development, and two live tasks lost their records. So a test binary that resolves it panics, the e2e suite sets `TERMCTL_STATE_DIR` for every child, and `harness-ops state clean` refuses the live directory, anything containing it, and any directory holding something else (`isStateFile` covers `registry.*`, `board.*`, `inbox.*`, `journal.*`, `briefs`, `watch`, and `projects`).
 
 # Lifecycle
 

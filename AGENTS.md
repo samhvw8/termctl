@@ -15,8 +15,12 @@ describes, and run the validator.
 | `cmd/` | `termctl` and `harness-ops` entry points |
 | `internal/term/` | Layer 1: backends (`tmux.go`, `iterm2.go`, `hc.go`, `rex.go`, `ghostty.go`), target resolution, process helpers |
 | `internal/iterm2api/` | iTerm2 client: `api.proto` holds only the messages we use, `client.go` connects and calls |
-| `internal/harness/` | Layer 2: `profiles.go` (screens), `ops.go` (draft, slash, wait-idle, msg, spawn), `tasks.go`, `registry.go` |
+| `internal/harness/` | Layer 2: `profiles.go` (screens), `ops.go` (draft, slash, wait-idle, msg, spawn), `tasks.go`, `registry.go`, `board.go` (Usenet claim board), `inbox.go` (Decision Inbox), `control.go` (shared operator ControlPlane) |
 | `internal/look/` | `read --image` and `--squeeze`: lays out and renders a captured screen as a PNG (`Plan`, `Render`, `RenderStyled`) |
+| `internal/tui/` | Responsive interactive ANSI TUI (`harness-ops ui` / `tui`) for desktop and narrow Herdr Mobile panes |
+| `internal/web/` | Mobile-first AFK Web Inbox server + embedded SPA (`harness-ops serve`) with SSE and PNG screens |
+| `herdr-mod/` | Embedded native Herdr desktop GPUI mod (`termctl-inbox`) installed via `harness-ops herdr-mod install` |
+| `skills/agent-ops/` | `agent-ops` skill including `factory.md` (Software Factory mode) |
 | `internal/cli/` | Both command lines |
 | `internal/termtest/` | Fake backend and the fake harness REPL for tests |
 | `e2e/` | Real binaries against tmux on a private socket, and the opt-in iTerm2 and hc tests |

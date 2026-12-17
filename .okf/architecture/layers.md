@@ -6,7 +6,7 @@ tags: [architecture]
 generated: { by: claude-code/opus-5.5, at: '2026-11-27T08:40:00Z' }
 sources:
   - id: agent-ops
-    resource: ~/.dotfiles/home/.ccp/hub/skills/agent-ops/SKILL.md
+    resource: skills/agent-ops/SKILL.md
     title: agent-ops rules that the tool keeps
 ---
 
@@ -15,7 +15,8 @@ sources:
 | Layer | Code | Knows |
 |---|---|---|
 | 1. `termctl` | `internal/term/`, `internal/iterm2api/`, `cmd/termctl` | Panes, text, keys, capture, labels, spawn. |
-| 2. `harness-ops` | `internal/harness/`, `internal/cli/` | Draft check, slash commands, idle waits, tagged messages, spawn with readiness, key presses on panes the caller started (`key`). |
+| 2. `harness-ops` | `internal/harness/`, `internal/cli/` | Draft check, slash commands, idle waits, tagged messages, spawn with readiness, key presses on panes the caller started (`key`), claim board, and Decision Inbox. |
+| 3. Operator surfaces | `internal/tui/`, `internal/web/`, `herdr-mod/` | Interactive terminal dashboard (`ui`), mobile-first HTTP/SSE web inbox (`serve`), and native Herdr desktop GPUI mod (`herdr-mod`). |
 
 Layer 1 has no harness knowledge. Its one exception is `term.MainProcesses`, plain data that says which programs own a pane so its folder is reported correctly. A test keeps it in sync with the profiles.
 

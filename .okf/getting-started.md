@@ -17,5 +17,7 @@ Read in this order:
 2. [Backends](/architecture/backends.md) - iTerm2, tmux, Rex, Ghostty.
 3. [Harness profiles](/architecture/harness-profiles.md) - recognising a harness, reading its input line, idle detection.
 4. [Tasks and pane safety](/architecture/tasks.md) - the registry, notifications and what is refused.
-5. [Why Go](/decisions/go-own-iterm2-client.md) - the language decision.
-6. [Add a backend](/playbooks/add-a-backend.md) - the steps.
+5. [Factory board and Decision Inbox](/architecture/factory-and-inbox.md) - Usenet claim board, structured `ask`/`inbox`, TUI, Herdr mod, and Web Inbox.
+6. [Why Go](/decisions/go-own-iterm2-client.md) - the language decision.
+7. [Add a backend](/playbooks/add-a-backend.md) - the steps.
+8. [AFK web inbox and Herdr setup](/playbooks/afk-web-inbox.md) - running `ui`, `herdr-mod`, and `serve` behind `3cxo.work`.

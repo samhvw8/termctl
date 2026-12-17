@@ -1,0 +1,70 @@
+---
+type: Playbook
+title: AFK Web Inbox, Herdr Mod, and agent-ops Cutover
+description: Run harness-ops ui on Herdr Mobile, install the Herdr desktop GPUI mod, expose harness-ops serve at ops.3cxo.work, and complete the post-push dotfiles cutover for agent-ops.
+tags: [playbook, herdr, web, cloudflare, pocket-id, agent-ops]
+status: stable
+generated: { by: agy/gemini-4-neon, at: '2026-12-18T01:10:00+07:00' }
+sources:
+  - id: herdr-mod
+    resource: herdr-mod/termctl-inbox/main.js
+    title: Native Herdr desktop GPUI mod
+  - id: web-server
+    resource: internal/web/server.go
+    title: AFK Web Inbox server and auth flags
+---
+
+# 1. Herdr Desktop App Mod
+
+Install or refresh the native GPUI side panel (`~/.config/herdr-app/mods/termctl-inbox/`):
+
+```sh
+harness-ops herdr-mod install
+herdr-app check ~/.config/herdr-app/mods/termctl-inbox
+```
+
+Installing writes only the `termctl-inbox` subfolder and leaves `termctl-pane` and custom layouts untouched.[^herdr-mod]
+
+# 2. Herdr Mobile via kept `hc` pane
+
+Start `harness-ops ui` inside a kept `hc` terminal so it survives window closes and fits Herdr Mobile's narrow terminal view:
+
+```sh
+hc run --bg --keep --name inbox harness-ops ui
+```
+
+The TUI switches automatically to a stacked single-column layout below 92 columns.
+
+# 3. Exposing the AFK Web Inbox at `ops.3cxo.work`
+
+Run `harness-ops serve` bound to loopback (with a token or trusted reverse-proxy header):[^web-server]
+
+```sh
+harness-ops serve --listen 127.0.0.1:7509 --token "<random-secret>"
+```
+
+Recommended exposure options (zero new `3cxo` VPS RAM required with Cloudflare Tunnel):
+
+1. **Cloudflare Tunnel + Cloudflare Access / Pocket ID (`id.3cxo.work`):**
+   - Point `ops.3cxo.work` in Cloudflare Tunnel (`cloudflared tunnel run`) to `http://127.0.0.1:7509`.
+   - Gate `ops.3cxo.work` with Cloudflare Access (Pocket ID OIDC provider, group `3cxo-admin`), or pass `--trust-proxy-header Cf-Access-Authenticated-User-Email` (only when traffic reaches `127.0.0.1:7509` strictly through the authenticated tunnel).
+2. **Optional Telegram ping on `harness-ops ask`:**
+   ```sh
+   harness-ops config set web-url https://ops.3cxo.work
+   harness-ops config set notify-cmd 'curl -fsS -X POST "https://api.telegram.org/bot$TG_BOT/sendMessage" -d chat_id="$TG_CHAT" --data-urlencode "text=[$TERMCTL_ASK_RISK] $TERMCTL_ASK_TITLE — $TERMCTL_WEB_URL"'
+   ```
+
+# 4. Post-push cutover for `agent-ops` in dotfiles
+
+After pushing `termctl` to GitHub (`git push origin main`), switch `ccp` to track `samhvw8/termctl` instead of the static `~/.dotfiles` copy:
+
+```sh
+cd ~/.dotfiles
+mise run dot:destroy ~/.ccp/hub/skills/agent-ops
+ccp install samhvw8/termctl skills/agent-ops --link .
+ccp omp sync && ccp opencode sync && ccp agy sync && ccp codex sync && ccp pi sync
+mise run dot:push
+```
+
+[^herdr-mod]: herdr-mod/termctl-inbox/main.js
+[^web-server]: internal/web/server.go

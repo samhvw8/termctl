@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-18
+* 01:06 **Feature**: Moved agent-ops skill into skills/agent-ops/ and added Software Factory mode (factory.md), Usenet claim board (board.go), structured Decision Inbox (inbox.go), shared operator ControlPlane (control.go), interactive TUI (harness-ops ui), native Herdr desktop GPUI mod (herdr-mod/termctl-inbox), and mobile-first AFK web inbox (harness-ops serve). See architecture/factory-and-inbox.md and playbooks/afk-web-inbox.md. Runs: nothing new.
+
 ## 2026-12-09
 * 14:47 **Fix**: Classify iTerm2 API connect errors (sandbox, LaunchServices, AppleEvents, Automation, permission, timeout) in iterm2ConnectHint instead of always hinting to enable the Python API; preserve osascript timeout and exec errors in requestCookie. Tests: TestITerm2ConnectErrorHints. Runs: nothing new.
 

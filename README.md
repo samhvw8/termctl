@@ -52,6 +52,12 @@ harness-ops task review <id> --blind --harness H [--model M] [--brief-file F]
 harness-ops task close [--force] [--tree] <id>       # refused until accepted, unless --force; --tree: and the tasks under it
 harness-ops task adopt <id>|<pane> [--force]         # become the owner of a task, or of a pane with no task
 harness-ops resume <id>|<dir> [--tree]               # --tree: one line per task under it
+harness-ops board <post|ls|show|claim|renew|release> # Software Factory Usenet claim board (oracle-first specs + path TTL leases)
+harness-ops ask --title T --summary S [options]      # send a structured card to the Decision Inbox (--wait blocks; else async reply)
+harness-ops inbox <ls|show|reply|dismiss|answer|deny|send>   # list and resolve Decision Inbox cards & pane permission dialogs
+harness-ops ui [--tab inbox|board|fleet] [--project D]       # interactive TUI dashboard (alias: tui; adapts to 50-col mobile)
+harness-ops serve [--listen 127.0.0.1:7509] [--token T]      # mobile-first AFK web inbox (SSE, artifact preview, PNG screens)
+harness-ops herdr-mod <install|status>               # install or check the native Herdr desktop GPUI mod (termctl-inbox)
 ```
 
 `--where auto` is the default. A new agent splits the caller's tab, whatever its folder, or a tab of an agent the caller started when the caller's tab is full. It splits the largest pane there along its long side and evens out the pane sizes, up to 12 panes per tab. Otherwise it opens a new tab right after the caller's tab. Herdr places panes into tabs via `herdr.space` and `herdr.tab` labels.
@@ -77,7 +83,7 @@ An unsupported command exits 1 with `not supported on <backend>` and changes not
 
 ## Tasks
 
-A task is one harness session doing one job, tracked in `~/.local/state/termctl/registry.json`.
+A task is one harness session doing one job, tracked in `~/.local/state/termctl/registry.json` (alongside `board.json` for factory claims and `inbox.json` for structured human escalations).
 `task new` starts the harness and submits the brief, followed by a footer that tells the worker how to report. It prints the task id, which is also the pane's label.
 
 | Status | Meaning |
