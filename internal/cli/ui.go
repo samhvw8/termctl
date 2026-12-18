@@ -8,7 +8,7 @@ import (
 	"github.com/samhvw8/termctl/internal/tui"
 )
 
-const uiUsage = `usage: harness-ops ui [--tab inbox|board|fleet] [--project DIR] [--interval 1.5s]`
+const uiUsage = `usage: harness-ops ui [--tab inbox|board|fleet] [--project DIR] [--interval 1.5s] [--allow-live-backends]`
 
 type cliTUIProvider struct {
 	cp *harness.ControlPlane
@@ -87,7 +87,7 @@ func (a *App) uiCmd(rest []string, o *Options) error {
 			return nil
 		}
 	}
-	p, err := parseArgs(rest, nil, []string{"--tab", "--project", "--interval"}, -1)
+	p, err := parseArgs(rest, []string{"--allow-live-backends"}, []string{"--tab", "--project", "--interval"}, -1)
 	if err != nil {
 		return err
 	}
@@ -109,5 +109,9 @@ func (a *App) uiCmd(rest []string, o *Options) error {
 	if p.vals["--project"] != "" {
 		project = cwdOr(p.vals["--project"])
 	}
-	return tui.Run(cliTUIProvider{cp: a.controlPlane(o)}, tab, project, interval)
+	cp := a.controlPlaneWithLive(o, p.bools["--allow-live-backends"])
+	if err := cp.ValidateIsolation(); err != nil {
+		return err
+	}
+	return tui.Run(cliTUIProvider{cp: cp}, tab, project, interval)
 }

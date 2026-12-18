@@ -12,7 +12,7 @@ import (
 	"github.com/samhvw8/termctl/internal/web"
 )
 
-const serveUsage = `usage: harness-ops serve [--listen 127.0.0.1:7509] [--token T] [--trust-proxy-header H] [--require-auth] [--project DIR] [--channels-config PATH]`
+const serveUsage = `usage: harness-ops serve [--listen 127.0.0.1:7509] [--token T] [--trust-proxy-header H] [--require-auth] [--project DIR] [--channels-config PATH] [--allow-live-backends]`
 
 type bridgeWebhookAdapter struct {
 	b *channel.Bridge
@@ -46,7 +46,7 @@ func (a *App) serveCmd(rest []string, o *Options) error {
 			return nil
 		}
 	}
-	p, err := parseArgs(rest, []string{"--require-auth"}, []string{"--listen", "--token", "--trust-proxy-header", "--project", "--channels-config"}, -1)
+	p, err := parseArgs(rest, []string{"--require-auth", "--allow-live-backends"}, []string{"--listen", "--token", "--trust-proxy-header", "--project", "--channels-config"}, -1)
 	if err != nil {
 		return err
 	}
@@ -65,7 +65,10 @@ func (a *App) serveCmd(rest []string, o *Options) error {
 	if p.vals["--project"] != "" {
 		project = cwdOr(p.vals["--project"])
 	}
-	cp := a.controlPlane(o)
+	cp := a.controlPlaneWithLive(o, p.bools["--allow-live-backends"])
+	if err := cp.ValidateIsolation(); err != nil {
+		return err
+	}
 
 	chCfgPath := p.vals["--channels-config"]
 	chCfg, err := channel.LoadConfig(chCfgPath)

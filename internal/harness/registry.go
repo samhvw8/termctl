@@ -429,6 +429,11 @@ func liveRoot() string {
 	return filepath.Join(home, ".local", "state", "termctl")
 }
 
+// IsIsolatedStateDir reports whether root points to a non-live state directory.
+func IsIsolatedStateDir(root string) bool {
+	return root != "" && realPath(root) != realPath(liveRoot())
+}
+
 // DefaultRoot is TERMCTL_STATE_DIR, else the live directory. A test binary can never get the live one.
 func DefaultRoot() string {
 	if d := os.Getenv("TERMCTL_STATE_DIR"); d != "" {

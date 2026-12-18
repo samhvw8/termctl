@@ -336,15 +336,22 @@ func (a *App) inboxCmd(rest []string, o *Options) error {
 }
 
 func (a *App) controlPlane(o *Options) *harness.ControlPlane {
+	return a.controlPlaneWithLive(o, false)
+}
+
+func (a *App) controlPlaneWithLive(o *Options, allowLive bool) *harness.ControlPlane {
 	cp := harness.NewControlPlane(harness.DefaultRoot(), o.Socket, a.Clock)
 	cp.Backend = o.Backend
 	if cp.Backend == "" && o.Socket != "" {
 		cp.Backend = "tmux"
 	}
+	cp.AllowLiveBackends = allowLive
 	cp.Factory = a.Factory
-	if b, err := a.OpenBackend(o, ""); err == nil && b != nil {
-		if sender, serr := a.OpenSender(o, b); serr == nil {
-			cp.Sender = sender
+	if cp.ValidateIsolation() == nil {
+		if b, err := a.OpenBackend(o, ""); err == nil && b != nil {
+			if sender, serr := a.OpenSender(o, b); serr == nil {
+				cp.Sender = sender
+			}
 		}
 	}
 	return cp

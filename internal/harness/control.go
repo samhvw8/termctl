@@ -2,6 +2,7 @@ package harness
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -55,12 +56,13 @@ type FleetPaneInfo struct {
 
 // ControlPlane bundles Inbox, Board, Registry, and multi-backend fleet actions for TUI and Web UI.
 type ControlPlane struct {
-	Root    string
-	Backend string // optional backend restriction (e.g. "tmux")
-	Socket  string // optional tmux socket override
-	Clock   Clock
-	Factory func(paneID string, ref map[string]string) (term.Backend, error)
-	Sender  *term.Pane
+	Root              string
+	Backend           string // optional backend restriction (e.g. "tmux")
+	Socket            string // optional tmux socket override
+	AllowLiveBackends bool   // allow live desktop backends even when Root is an isolated state dir
+	Clock             Clock
+	Factory           func(paneID string, ref map[string]string) (term.Backend, error)
+	Sender            *term.Pane
 }
 
 // NewControlPlane returns a ControlPlane bound to root (DefaultRoot when empty).
@@ -236,6 +238,33 @@ func (c *ControlPlane) validateScopedBackend(paneID, backend string, ref map[str
 	return backend, nil
 }
 
+// ValidateIsolation refuses live desktop backends when ControlPlane runs against an isolated state dir
+// unless explicitly scoped to an isolated test server or AllowLiveBackends is set.
+func (c *ControlPlane) ValidateIsolation() error {
+	if !IsIsolatedStateDir(c.Root) || c.Factory != nil || c.AllowLiveBackends {
+		return nil
+	}
+	switch c.Backend {
+	case "":
+		return term.Errf(term.CodeGuard, "refusing to use unscoped live terminal backends with isolated state dir %s: pass --backend tmux -L <private-socket> (or --allow-live-backends)", c.Root)
+	case "tmux":
+		if strings.TrimSpace(c.Socket) == "" {
+			return term.Errf(term.CodeGuard, "refusing to use the default live tmux server with isolated state dir %s: pass -L <private-socket> (or --allow-live-backends)", c.Root)
+		}
+	case "iterm2":
+		return term.Errf(term.CodeGuard, "refusing to use live iTerm2 with isolated state dir %s (pass --allow-live-backends to override)", c.Root)
+	case "hc":
+		if strings.TrimSpace(os.Getenv("HC_SESSION")) == "" || strings.TrimSpace(os.Getenv("HC_SOCKET")) != "" {
+			return term.Errf(term.CodeGuard, "refusing to use the live Herdr core with isolated state dir %s: set HC_SESSION=termctl-test-* and unset HC_SOCKET (or --allow-live-backends)", c.Root)
+		}
+	case "rex":
+		if strings.TrimSpace(os.Getenv("REX_SERVER")) == "" {
+			return term.Errf(term.CodeGuard, "refusing to use the live Rex server with isolated state dir %s: set REX_SERVER to a private socket (or --allow-live-backends)", c.Root)
+		}
+	}
+	return nil
+}
+
 // OpenBackend opens a backend by name/socket or via Factory when configured.
 func (c *ControlPlane) OpenBackend(paneID, backend string, ref map[string]string) (term.Backend, error) {
 	scoped, err := c.validateScopedBackend(paneID, backend, ref)
@@ -245,6 +274,24 @@ func (c *ControlPlane) OpenBackend(paneID, backend string, ref map[string]string
 	backend = scoped
 	if c.Factory != nil {
 		return c.Factory(paneID, ref)
+	}
+	if IsIsolatedStateDir(c.Root) && !c.AllowLiveBackends {
+		eff := backend
+		if eff == "" {
+			if prefix, _, ok := strings.Cut(paneID, ":"); ok && isKnownBackend(prefix) {
+				eff = prefix
+			} else if ref != nil && ref["backend"] != "" {
+				eff = ref["backend"]
+			} else {
+				eff = c.Backend
+			}
+		}
+		tmuxWithSocket := eff == "tmux" && (strings.TrimSpace(c.Socket) != "" || (ref != nil && strings.TrimSpace(ref["socket_path"]) != ""))
+		if !tmuxWithSocket {
+			if err := c.ValidateIsolation(); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if c.Socket != "" && (backend == "" || backend == "tmux") {
 		r := copyMap(ref)
@@ -266,6 +313,9 @@ func (c *ControlPlane) ListAllPanes() ([]FleetPaneInfo, []string) {
 			return nil, []string{err.Error()}
 		}
 		return c.collectBackend(b)
+	}
+	if err := c.ValidateIsolation(); err != nil {
+		return nil, []string{err.Error()}
 	}
 	names := term.BackendNames
 	if c.Backend != "" {

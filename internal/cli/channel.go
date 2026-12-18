@@ -23,7 +23,7 @@ const channelUsage = `usage: harness-ops channel <ls|outbox|bind|route|enqueue|r
   replay OUTBOX_ID [--json]
   drop OUTBOX_ID`
 
-const bridgeUsage = `usage: harness-ops bridge [--config PATH]`
+const bridgeUsage = `usage: harness-ops bridge [--config PATH] [--allow-live-backends]`
 
 func (a *App) sendChannelMsg(o *Options, chanID, text string, again bool) error {
 	from := "agent"
@@ -272,18 +272,22 @@ func (a *App) bridgeCmd(rest []string, o *Options) error {
 			return nil
 		}
 	}
-	p, err := parseArgs(rest, nil, []string{"--config"}, -1)
+	p, err := parseArgs(rest, []string{"--allow-live-backends"}, []string{"--config"}, -1)
 	if err != nil {
 		return err
 	}
 	if err := applyOptions(p, o); err != nil {
 		return err
 	}
+	cp := a.controlPlaneWithLive(o, p.bools["--allow-live-backends"])
+	if err := cp.ValidateIsolation(); err != nil {
+		return err
+	}
 	cfg, err := channel.LoadConfig(p.vals["--config"])
 	if err != nil {
 		return err
 	}
-	bridge := channel.NewBridge(a.controlPlane(o), cfg, func(format string, args ...any) {
+	bridge := channel.NewBridge(cp, cfg, func(format string, args ...any) {
 		fmt.Fprintf(a.Err, "bridge: "+format+"\n", args...)
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
