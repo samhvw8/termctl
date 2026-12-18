@@ -1,15 +1,25 @@
+<p align="center">
+  <img src="docs/assets/hero-banner.png" alt="termctl terminal driver and multi-agent orchestrator" width="100%">
+</p>
+
 # termctl
 
 Terminal driver and multi-agent orchestrator (`harness-ops`) for coding-agent TUIs, Software Factory workflows, and external chat bridges.
 
 [![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go)](go.mod)
 [![Backends](https://img.shields.io/badge/Backends-iTerm2%20%7C%20tmux%20%7C%20Herdr%20%7C%20Rex-1e293b?style=flat-square)](#backends)
-[![Plugins](https://img.shields.io/badge/Channels-Telegram%20%7C%20Teams%20%7C%20Bun%20SDK-0f766e?style=flat-square)](#channel-bridge-telegram-teams--bun-sdk)
+[![Plugins](https://img.shields.io/badge/Channels-Telegram%20%7C%20Teams%20%7C%20Bun%20SDK-0f766e?style=flat-square)](#3-channel-bridge-telegram-ms-teams--bunts-plugins)
 [![License: MIT / GPL-2.0-derived](https://img.shields.io/badge/License-MIT%20%2F%20GPL--2.0%20proto-64748b?style=flat-square)](#licence)
 
 ---
 
 ## Live Demos
+
+### `termctl` Layer 1: Live Pane Layouts (`arrange`, `swap`, `expand`)
+
+![termctl Layer 1 layout demo](docs/assets/demo-termctl.gif)
+
+Regroup live `tmux`, `iTerm2`, and `Rex` panes (`tiled`, `main-left`, `main-top`, `swap`, `focus-left`, `focus-wrap`, `even`) with **zero** process restarts (`PID` stays identical across moves).
 
 | Interactive TUI & Herdr Mobile (`harness-ops ui`) | AFK Web Inbox & Live Fleet (`harness-ops serve`) |
 |---|---|

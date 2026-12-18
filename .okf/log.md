@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-18
+* 09:39 **Update**: Add README hero banner and live termctl Layer 1 pane layout demo GIF
 * 07:51 **Update**: Include termctl-chan-telegram and termctl-chan-teams in release dist archives
 * 07:43 **Update**: Refresh README.md with architecture diagram and real TUI + Web Inbox demo GIFs
 * 07:35 **Update**: Add 5-brick pluggable channel bridge (ChannelStore, NDJSON & HTTP/SSE plugins, Telegram & Teams zero-dep Go binaries, Bun/TS SDK, and E2E suite)
