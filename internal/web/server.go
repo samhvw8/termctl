@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -224,21 +225,30 @@ func (s *Server) verifyCookie(val string) bool {
 	return hmac.Equal(sig, mac.Sum(nil))
 }
 
-func sameOriginOK(r *http.Request) bool {
+func (s *Server) sameOriginOK(r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return true
 	}
-	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-		return true
+	if s.cfg.Token != "" {
+		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+			tok := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+			if subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1 {
+				return true
+			}
+			return false
+		}
 	}
-	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs == "cross-site" {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
 		return false
 	}
 	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-		originHost := strings.TrimPrefix(origin, "https://")
-		originHost = strings.TrimPrefix(originHost, "http://")
-		originHost, _, _ = strings.Cut(originHost, "/")
-		if !strings.EqualFold(originHost, r.Host) {
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+	} else if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		u, err := url.Parse(ref)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || !strings.EqualFold(u.Host, r.Host) {
 			return false
 		}
 	}
@@ -247,7 +257,7 @@ func sameOriginOK(r *http.Request) bool {
 
 func (s *Server) guard(fn func(http.ResponseWriter, *http.Request, string)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !sameOriginOK(r) {
+		if !s.sameOriginOK(r) {
 			writeError(w, http.StatusForbidden, "cross-origin POST refused")
 			return
 		}
@@ -270,7 +280,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !sameOriginOK(r) {
+	if !s.sameOriginOK(r) {
 		writeError(w, http.StatusForbidden, "cross-origin POST refused")
 		return
 	}
@@ -303,6 +313,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOriginOK(r) {
+		writeError(w, http.StatusForbidden, "cross-origin POST refused")
+		return
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",

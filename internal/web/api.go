@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -121,27 +122,159 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, _ string) 
 	}
 }
 
-func readSafeArtifactPreview(artifact, project string) string {
+func resolveEvalDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(harness.ExpandHome(dir))
+	if err != nil {
+		return ""
+	}
+	if eval, err := filepath.EvalSymlinks(abs); err == nil {
+		return eval
+	}
+	return abs
+}
+
+func isSafeProjectRoot(evalProj string) bool {
+	if evalProj == "" || evalProj == "/" {
+		return false
+	}
+	for _, sysPrefix := range []string{"/etc", "/private/etc", "/usr", "/bin", "/sbin", "/System", "/Library", "/proc", "/sys", "/dev"} {
+		if _, inside := isWithinRoot(evalProj, sysPrefix); inside {
+			return false
+		}
+	}
+	if tmpRoot := resolveEvalDir(os.TempDir()); tmpRoot != "" {
+		if rel, inside := isWithinRoot(evalProj, tmpRoot); inside && rel != "." && rel != "" {
+			return true
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		homeEval := resolveEvalDir(home)
+		if rel, inside := isWithinRoot(evalProj, homeEval); inside {
+			if rel == "." || rel == "" {
+				return false
+			}
+			firstSeg, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+			return firstSeg != "" && !strings.HasPrefix(firstSeg, ".")
+		}
+	}
+	return true
+}
+
+func allowedArtifactRoots(itemProject, serverProject, stateRoot string) []string {
+	var raw []string
+	if serverProject != "" {
+		raw = append(raw, serverProject)
+	} else if itemProject != "" {
+		if evalProj := resolveEvalDir(itemProject); isSafeProjectRoot(evalProj) {
+			raw = append(raw, evalProj)
+		}
+	}
+	if stateRoot != "" {
+		raw = append(raw, stateRoot)
+	}
+	raw = append(raw,
+		harness.ExpandHome("~/.cache/agent-ops"),
+		harness.ExpandHome("~/.local/state/agent-ops"),
+	)
+	var roots []string
+	for _, r := range raw {
+		if eval := resolveEvalDir(r); eval != "" {
+			roots = append(roots, eval)
+		}
+	}
+	return roots
+}
+
+func isWithinRoot(path, root string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
+func isSensitiveRelPath(rel string) bool {
+	if rel == "." || rel == "" {
+		return true
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for _, seg := range parts {
+		if seg == "" || seg == "." {
+			continue
+		}
+		low := strings.ToLower(seg)
+		if strings.HasPrefix(low, ".") && low != ".okf" {
+			return true
+		}
+		if strings.Contains(low, "secret") || strings.Contains(low, "credential") ||
+			strings.HasPrefix(low, "id_rsa") || strings.HasPrefix(low, "id_ed25519") ||
+			strings.HasPrefix(low, "id_ecdsa") {
+			return true
+		}
+	}
+	ext := strings.ToLower(filepath.Ext(rel))
+	switch ext {
+	case ".pem", ".key", ".p12", ".pfx", ".sqlite", ".sqlite3", ".db":
+		return true
+	}
+	return false
+}
+
+func readSafeArtifactPreview(artifact, itemProject, serverProject, stateRoot string) string {
 	a := strings.TrimSpace(artifact)
 	if a == "" || strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
 		return ""
 	}
 	p := harness.ExpandHome(a)
-	if !filepath.IsAbs(p) && project != "" {
-		p = filepath.Join(project, p)
+	if !filepath.IsAbs(p) {
+		base := itemProject
+		if serverProject != "" {
+			base = serverProject
+		}
+		if itemProject != "" && serverProject != "" {
+			// Still allow resolving relative to itemProject when itemProject is inside serverProject.
+			base = itemProject
+		}
+		if base == "" {
+			return ""
+		}
+		p = filepath.Join(base, p)
 	}
-	st, err := os.Stat(p)
+	evalPath, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return ""
+	}
+	roots := allowedArtifactRoots(itemProject, serverProject, stateRoot)
+	var matchedRel string
+	allowed := false
+	for _, root := range roots {
+		if rel, ok := isWithinRoot(evalPath, root); ok {
+			allowed = true
+			matchedRel = rel
+			break
+		}
+	}
+	if !allowed || isSensitiveRelPath(matchedRel) {
+		return ""
+	}
+	st, err := os.Stat(evalPath)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 512*1024 {
 		return ""
 	}
-	ext := strings.ToLower(filepath.Ext(p))
+	ext := strings.ToLower(filepath.Ext(evalPath))
 	switch ext {
 	case ".md", ".txt", ".json", ".log", ".yaml", ".yml", ".toml", ".go", ".ts", ".js", ".html", ".css", "":
 	default:
 		return ""
 	}
-	raw, err := os.ReadFile(p)
-	if err != nil {
+	raw, err := os.ReadFile(evalPath)
+	if err != nil || bytes.IndexByte(raw, 0) >= 0 {
 		return ""
 	}
 	const maxPreview = 64 * 1024
@@ -160,7 +293,7 @@ func (s *Server) handleInboxGet(w http.ResponseWriter, r *http.Request, _ string
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"item":             it,
-		"artifact_preview": readSafeArtifactPreview(it.Artifact, it.Project),
+		"artifact_preview": readSafeArtifactPreview(it.Artifact, it.Project, s.cfg.Project, s.cp.Root),
 	})
 }
 

@@ -127,7 +127,8 @@ func TestAuthTokenCookieAndProxyHeader(t *testing.T) {
 func TestWebEndpointsInboxBoardDialogPanePNGAndSSE(t *testing.T) {
 	t.Parallel()
 	cp, b, p := testControlPlane(t)
-	artifactPath := filepath.Join(t.TempDir(), "notes.md")
+	projDir := t.TempDir()
+	artifactPath := filepath.Join(projDir, "notes.md")
 	if err := os.WriteFile(artifactPath, []byte("# Artifact\nDetails here."), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +136,7 @@ func TestWebEndpointsInboxBoardDialogPanePNGAndSSE(t *testing.T) {
 		Title:    "Pick deploy target",
 		Summary:  "Ready to ship",
 		Risk:     "high",
+		Project:  projDir,
 		Pane:     p.ID,
 		Backend:  b.Name(),
 		Artifact: artifactPath,
