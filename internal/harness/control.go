@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -73,9 +74,129 @@ func NewControlPlane(root, socket string, clock Clock) *ControlPlane {
 	return &ControlPlane{Root: root, Socket: socket, Clock: clock}
 }
 
-func (c *ControlPlane) Registry() *Registry { return NewRegistry(c.Root) }
-func (c *ControlPlane) Board() *BoardStore   { return NewBoardStore(c.Root, c.Clock) }
-func (c *ControlPlane) Inbox() *InboxStore   { return NewInboxStore(c.Root, c.Clock) }
+func (c *ControlPlane) Registry() *Registry    { return NewRegistry(c.Root) }
+func (c *ControlPlane) Board() *BoardStore      { return NewBoardStore(c.Root, c.Clock) }
+func (c *ControlPlane) Inbox() *InboxStore      { return NewInboxStore(c.Root, c.Clock) }
+func (c *ControlPlane) Channels() *ChannelStore { return NewChannelStore(c.Root, c.Clock) }
+
+func (c *ControlPlane) newTasks(b term.Backend, sender *term.Pane) *Tasks {
+	return &Tasks{
+		Reg:         c.Registry(),
+		Backend:     b,
+		Sender:      sender,
+		Clock:       c.Clock,
+		BatchWindow: DefaultBatchWindow,
+		Factory: func(paneID string, ref map[string]string) (term.Backend, error) {
+			return c.OpenBackend(paneID, "", ref)
+		},
+	}
+}
+
+// ResolveTargetPane resolves a target scope name (preferred) or pane address to a live backend and pane.
+func (c *ControlPlane) ResolveTargetPane(targetScope, targetPane string) (term.Backend, *term.Pane, map[string]string, error) {
+	if targetScope != "" {
+		d, err := c.Registry().Read()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		sc, err := d.FindScope(targetScope, "")
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		var lease *Lease
+		for _, l := range d.Leases {
+			if l != nil && l.Scope == sc.ID && l.State == "active" && l.Pane != "" {
+				lease = l
+				break
+			}
+		}
+		if lease == nil {
+			return nil, nil, nil, term.TargetErr("scope %s has no active pane lease", sc.Name)
+		}
+		b, err := c.OpenBackend(lease.Pane, "", lease.Ref)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		panes, err := b.ListPanes()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		pane, err := term.Resolve(panes, lease.Pane)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		ref := b.ServerRef()
+		if ref == nil {
+			ref = map[string]string{}
+		}
+		ref["backend"] = b.Name()
+		return b, pane, ref, nil
+	}
+	if targetPane != "" {
+		b, pane, err := c.resolvePane(targetPane, "", nil)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		ref := b.ServerRef()
+		if ref == nil {
+			ref = map[string]string{}
+		}
+		ref["backend"] = b.Name()
+		return b, pane, ref, nil
+	}
+	return nil, nil, nil, term.UsageErr("no target scope or pane configured for channel delivery")
+}
+
+// DeliverInboundChannel validates allowlist/dedup on an inbound chat message and queues it via QueueMsg
+// into d.Notices for the bound supervisor scope or pane.
+func (c *ControlPlane) DeliverInboundChannel(in InboundEvent) (*ChannelThread, bool, error) {
+	chStore := c.Channels()
+	th, formatted, dedup, err := chStore.ReceiveInbound(in)
+	if err != nil || dedup {
+		return th, dedup, err
+	}
+	scopeTarget, paneTarget := th.TargetScope, th.TargetPane
+	if scopeTarget == "" && paneTarget == "" {
+		if d, rerr := chStore.Read(); rerr == nil && d.DefaultTarget != "" {
+			if _, _, _, serr := c.ResolveTargetPane(d.DefaultTarget, ""); serr == nil {
+				scopeTarget = d.DefaultTarget
+			} else {
+				paneTarget = d.DefaultTarget
+			}
+		}
+	}
+	b, pane, ref, err := c.ResolveTargetPane(scopeTarget, paneTarget)
+	if err != nil {
+		return th, false, err
+	}
+	ops := NewOps(b, nil, c.Clock, c.Root)
+	ops.From = th.ID
+	ops.Project = ProjectOf(pane)
+	if scopeTarget != "" {
+		if d, rerr := c.Registry().Read(); rerr == nil {
+			if sc, serr := d.FindScope(scopeTarget, ""); serr == nil {
+				ops.Scope = sc.ID
+			}
+		}
+	}
+	tasks := c.newTasks(b, nil)
+	tag := SenderTag(th.ID)
+	keySeed := in.EventID
+	if keySeed == "" {
+		keySeed = fmt.Sprintf("%s-%d", formatted, time.Now().UnixNano())
+	}
+	key := MsgKey(th.ID, pane.ID, keySeed)
+	if _, qerr := tasks.QueueMsg(ops, pane, ref, formatted, tag, key, true); qerr != nil {
+		return th, false, qerr
+	}
+	return th, false, nil
+}
+
+// FlushPendingChannelNotices flushes queued notices for panes (including standalone supervisor panes without a watcher).
+func (c *ControlPlane) FlushPendingChannelNotices() (int, error) {
+	tasks := c.newTasks(nil, nil)
+	return tasks.FlushOrWakePending()
+}
 
 func isKnownBackend(name string) bool {
 	for _, b := range term.BackendNames {

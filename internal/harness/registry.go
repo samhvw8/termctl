@@ -668,6 +668,7 @@ func isStateFile(name string) bool {
 	return name == "registry.json" || name == "registry.lock" || name == "briefs" || name == "watch" || strings.HasPrefix(name, ".registry-") ||
 		name == "board.json" || name == "board.lock" || strings.HasPrefix(name, ".board-") ||
 		name == "inbox.json" || name == "inbox.lock" || strings.HasPrefix(name, ".inbox-") ||
+		name == "channels.json" || name == "channels.lock" || name == "channels-blobs" || name == "plugins" || strings.HasPrefix(name, ".channels-") ||
 		name == journalFile || name == journalLock || name == projectsDir ||
 		(strings.HasPrefix(name, backupPrefix) && strings.HasSuffix(name, ".json"))
 }
