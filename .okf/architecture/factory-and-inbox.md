@@ -61,7 +61,7 @@ All three surfaces share `ControlPlane` and never invent separate state files:[^
 |---|---|---|---|
 | **Interactive TUI** (`harness-ops ui`) | `internal/tui/`, `internal/cli/ui.go` | Raw TTY (`termios` + ANSI), 50-col mobile and wide split modes | SSH, tmux, and `hc` terminals viewed on **Herdr Mobile**[^tui] |
 | **Herdr Desktop Mod** (`herdr-mod`) | `herdr-mod/termctl-inbox/`, `internal/cli/herdr_mod.go` | Native GPUI mod watching `~/.local/state/termctl` and invoking `harness-ops` | Desktop side panel beside live Herdr terminals[^herdr-mod] |
-| **AFK Web Inbox** (`harness-ops serve`) | `internal/web/`, `internal/cli/serve.go` | Embedded SPA + REST + SSE (`/api/events`) + PNG screens (`internal/look`) | Phone/browser triage behind Pocket ID / Cloudflare Tunnel (`ops.3cxo.work`)[^web] |
+| **AFK Web Inbox** (`harness-ops serve`) | `internal/web/`, `internal/cli/serve.go` | Embedded SPA + REST + SSE (`/api/events`) + PNG screens (`internal/look`) + [channel bridge](/architecture/channel-bridge.md) (`--channels-config`) | Phone/browser triage behind Pocket ID / Cloudflare Tunnel (`ops.3cxo.work`)[^web] |
 
 - **Herdr Desktop Mod (`herdr-mod`):** `herdr-mod/termctl-inbox/main.js` resolves `harness-ops` via `$PATH` first and falls back to `~/.local/bin/harness-ops` only when `harness-ops` is missing from `$PATH` (exit `127`), with guarded `JSON.parse` and error surfacing across all three tabs.[^herdr-mod]
 - **Backend scoping (`ControlPlane.Backend`):** when `--backend` or `-L <socket>` is given (`harness-ops serve` or `ui`), `ControlPlane` restricts `ListAllPanes` and `OpenBackend` to that single backend rather than enumerating other desktop backends (`iTerm2`, `hc`, `rex`).[^control]

@@ -14,6 +14,7 @@ Terminal driver with backends, plus harness-ops for coding-agent TUIs.
 * [Architecture: the journal](architecture/journal.md) - the long-term log, project folders, and log, resume and note.
 * [Architecture: read --image](architecture/read-image.md) - a captured screen as a PNG (2-3x fewer tokens for a look), and --squeeze.
 * [Architecture: factory and inbox](architecture/factory-and-inbox.md) - Usenet claim board, structured Decision Inbox, TUI, Herdr mod, and AFK web view.
+* [Architecture: channel bridge](architecture/channel-bridge.md) - modular `chan:<id>` queues, stdio/HTTP+SSE plugin contracts, Telegram/Teams Go binaries, and Bun/TS SDK.
 * [Decision: Go](decisions/go-own-iterm2-client.md) - a single binary with our own iTerm2 client.
 * [Decision: Python](decisions/python-for-iterm2.md) - superseded.
 * [Decision: licence](decisions/mit-with-gpl-proto.md) - MIT, with the iTerm2 messages marked GPL-2.0-derived.

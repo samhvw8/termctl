@@ -12,15 +12,17 @@ describes, and run the validator.
 
 | Path | What |
 |---|---|
-| `cmd/` | `termctl` and `harness-ops` entry points |
+| `cmd/` | `termctl`, `harness-ops`, `termctl-chan-telegram`, and `termctl-chan-teams` entry points |
 | `internal/term/` | Layer 1: backends (`tmux.go`, `iterm2.go`, `hc.go`, `rex.go`, `ghostty.go`), target resolution, process helpers |
 | `internal/iterm2api/` | iTerm2 client: `api.proto` holds only the messages we use, `client.go` connects and calls |
-| `internal/harness/` | Layer 2: `profiles.go` (screens), `ops.go` (draft, slash, wait-idle, msg, spawn), `tasks.go`, `registry.go`, `board.go` (Usenet claim board), `inbox.go` (Decision Inbox), `control.go` (shared operator ControlPlane) |
+| `internal/harness/` | Layer 2: `profiles.go` (screens), `ops.go`, `tasks.go`, `registry.go`, `board.go` (Usenet claim board), `inbox.go` (Decision Inbox), `channel.go` (`chan:<id>` queues), `control.go` (shared operator ControlPlane) |
+| `internal/channel/` | Pluggable chat bridge: NDJSON `stdio` protocol, `channels.toml` loader + drop-in discovery, supervised `Bridge` |
 | `internal/look/` | `read --image` and `--squeeze`: lays out and renders a captured screen as a PNG (`Plan`, `Render`, `RenderStyled`) |
 | `internal/tui/` | Responsive interactive ANSI TUI (`harness-ops ui` / `tui`) for desktop and narrow Herdr Mobile panes |
 | `internal/web/` | Mobile-first AFK Web Inbox server + embedded SPA (`harness-ops serve`) with SSE and PNG screens |
 | `herdr-mod/` | Embedded native Herdr desktop GPUI mod (`termctl-inbox`) installed via `harness-ops herdr-mod install` |
 | `skills/agent-ops/` | `agent-ops` skill including `factory.md` (Software Factory mode) |
+| `plugins/` | Zero-dep Bun/TypeScript channel SDK (`sdk-ts/`), runnable `chan-echo-ts`, and `chan-template-ts` starter |
 | `internal/cli/` | Both command lines |
 | `internal/termtest/` | Fake backend and the fake harness REPL for tests |
 | `e2e/` | Real binaries against tmux on a private socket, and the opt-in iTerm2 and hc tests |
@@ -34,7 +36,7 @@ mise run test:iterm    # opt-in: acts only on scratch iTerm2 tabs it opens, clos
 mise run test:hc       # opt-in: a private herdr-core (own HC_SESSION and XDG paths), stopped at the end
 mise run test:dialogs  # opt-in, costs model turns: real claude (haiku) and agy dialogs on iTerm2 scratch tabs, private tmux, Rex and hc; prints the matrix and notice latency
 mise run check         # tests + OKF validator
-mise run install       # build termctl and harness-ops into ~/.local/bin
+mise run install       # build termctl, harness-ops, and Go channel plugins into ~/.local/bin
 mise run proto         # regenerate the iTerm2 messages after editing api.proto
 ```
 

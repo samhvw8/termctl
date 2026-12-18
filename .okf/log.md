@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-18
+* 07:35 **Update**: Add 5-brick pluggable channel bridge (ChannelStore, NDJSON & HTTP/SSE plugins, Telegram & Teams zero-dep Go binaries, Bun/TS SDK, and E2E suite)
 * 07:08 **Update**: Keep Herdr mod following PATH first (fallback to ~/.local/bin only on exit 127)
 * 07:05 **Update**: Harden ControlPlane scoping, artifact containment, CSRF checks, terminal sanitization, and Herdr mod binary preference; add fuzz, -race, and adversarial E2E suite
 * 01:06 **Feature**: Moved agent-ops skill into skills/agent-ops/ and added Software Factory mode (factory.md), Usenet claim board (board.go), structured Decision Inbox (inbox.go), shared operator ControlPlane (control.go), interactive TUI (harness-ops ui), native Herdr desktop GPUI mod (herdr-mod/termctl-inbox), and mobile-first AFK web inbox (harness-ops serve). See architecture/factory-and-inbox.md and playbooks/afk-web-inbox.md. Runs: nothing new.

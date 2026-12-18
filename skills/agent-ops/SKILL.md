@@ -16,7 +16,7 @@ harness-ops status [target] [--all] [--json]   # OSC 7501 program status (or scr
 harness-ops which <target>             # check which pane a target picks; never sends
 harness-ops read <target> [-n 40]      # look at a pane's screen without interrupting it
 harness-ops read <target> --image [--gray] [-n 40]   # the same screen as a PNG; prints its path (read it as an image)
-harness-ops send <target> "<message>"  # one tagged line, then Enter (msg is the same command)
+harness-ops send <target> "<message>"  # one tagged line, then Enter (msg is the same command; replies to `— chan:<id> via harness-ops` use `send chan:<id>`)
 harness-ops send --clear-first <target> "<message>"   # /clear alone, wait for idle, then the message
 harness-ops slash [--wait] <target> /command          # a slash command, alone on its line
 harness-ops clear <target>             # /clear, then wait until the harness is idle
