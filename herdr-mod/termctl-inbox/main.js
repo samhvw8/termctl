@@ -69,16 +69,27 @@ export default class TermctlInbox extends View {
   }
 
   async runOps(args) {
-    const res = await exec("harness-ops", args, { timeout: 8000 });
-    if (res && res.code === 0) return res;
-    if (res && res.code !== 127) return res;
-    return exec(`${home()}/.local/bin/harness-ops`, args, { timeout: 8000 });
+    const localBin = `${home()}/.local/bin/harness-ops`;
+    const localRes = await exec(localBin, args, { timeout: 8000 });
+    if (localRes && localRes.code === 0) return localRes;
+    if (localRes && localRes.code !== 127 && !String(localRes.stderr || "").includes("unknown command")) {
+      return localRes;
+    }
+    return exec("harness-ops", args, { timeout: 8000 });
   }
 
   refresh(cx) {
     cx.spawn(async (cx) => {
       await this.refreshNow(cx);
     });
+  }
+
+  parseJSON(raw, fallback) {
+    try {
+      return JSON.parse(raw);
+    } catch (_) {
+      return fallback;
+    }
   }
 
   async refreshNow(cx) {
@@ -93,15 +104,16 @@ export default class TermctlInbox extends View {
       ]);
 
       if (inRes.code === 0 && inRes.stdout) {
-        this.inbox = JSON.parse(inRes.stdout);
+        this.inbox = this.parseJSON(inRes.stdout, this.inbox);
       }
       if (bdRes.code === 0 && bdRes.stdout) {
-        this.board = JSON.parse(bdRes.stdout);
+        this.board = this.parseJSON(bdRes.stdout, this.board);
       }
       if (flRes.code === 0 && flRes.stdout) {
-        this.fleet = JSON.parse(flRes.stdout);
+        this.fleet = this.parseJSON(flRes.stdout, this.fleet);
       }
-      this.err = inRes.code !== 0 ? (inRes.stderr || "harness-ops error") : null;
+      const failed = [inRes, bdRes, flRes].find((r) => r && r.code !== 0);
+      this.err = failed ? (failed.stderr || "harness-ops error") : null;
 
       const pending = this.inbox.filter((x) => x.status === "pending");
       setBadge(pending.length > 0 ? String(pending.length) : null);
