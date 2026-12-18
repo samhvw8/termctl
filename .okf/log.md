@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-18
+* 07:43 **Update**: Refresh README.md with architecture diagram and real TUI + Web Inbox demo GIFs
 * 07:35 **Update**: Add 5-brick pluggable channel bridge (ChannelStore, NDJSON & HTTP/SSE plugins, Telegram & Teams zero-dep Go binaries, Bun/TS SDK, and E2E suite)
 * 07:08 **Update**: Keep Herdr mod following PATH first (fallback to ~/.local/bin only on exit 127)
 * 07:05 **Update**: Harden ControlPlane scoping, artifact containment, CSRF checks, terminal sanitization, and Herdr mod binary preference; add fuzz, -race, and adversarial E2E suite
