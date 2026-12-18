@@ -337,6 +337,10 @@ func (a *App) inboxCmd(rest []string, o *Options) error {
 
 func (a *App) controlPlane(o *Options) *harness.ControlPlane {
 	cp := harness.NewControlPlane(harness.DefaultRoot(), o.Socket, a.Clock)
+	cp.Backend = o.Backend
+	if cp.Backend == "" && o.Socket != "" {
+		cp.Backend = "tmux"
+	}
 	cp.Factory = a.Factory
 	if b, err := a.OpenBackend(o, ""); err == nil && b != nil {
 		if sender, serr := a.OpenSender(o, b); serr == nil {

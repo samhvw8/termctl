@@ -583,30 +583,89 @@ func ProcessAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
+// SanitizeTerminalText strips ANSI/OSC escape sequences and replaces control bytes with spaces.
+func SanitizeTerminalText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	runes := []rune(s)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if r == '\x1b' {
+			if i+1 < len(runes) {
+				next := runes[i+1]
+				switch next {
+				case '[': // CSI: ESC [ ... final byte 0x40..0x7e
+					i += 2
+					for i < len(runes) && (runes[i] < 0x40 || runes[i] > 0x7e) {
+						i++
+					}
+					continue
+				case ']': // OSC: ESC ] ... BEL or ST (ESC \)
+					i += 2
+					for i < len(runes) {
+						if runes[i] == '\x07' {
+							break
+						}
+						if runes[i] == '\x1b' && i+1 < len(runes) && runes[i+1] == '\\' {
+							i++
+							break
+						}
+						i++
+					}
+					continue
+				default:
+					i++
+					continue
+				}
+			}
+			continue
+		}
+		if r == '\n' || r == '\r' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func sanitizeSingleLine(s string) string {
+	return strings.Join(strings.Fields(SanitizeTerminalText(s)), " ")
+}
+
 // FormatReplyNotice builds the concise wake-up notice delivered to an asking pane.
 func FormatReplyNotice(item *AskItem) string {
 	if item == nil || item.Answer == nil {
 		return ""
 	}
-	by := item.Answer.By
+	by := sanitizeSingleLine(item.Answer.By)
 	if by == "" {
 		by = "human"
 	}
+	pick := sanitizeSingleLine(item.Answer.Pick)
+	action := sanitizeSingleLine(item.Answer.Action)
+	text := sanitizeSingleLine(item.Answer.Text)
+	status := sanitizeSingleLine(item.Status)
+	id := sanitizeSingleLine(item.ID)
+
 	var parts []string
-	if item.Answer.Pick != "" && item.Answer.Action != "" && item.Answer.Action != item.Answer.Pick {
-		parts = append(parts, fmt.Sprintf("choice %s (%s)", item.Answer.Pick, item.Answer.Action))
-	} else if item.Answer.Action != "" {
-		parts = append(parts, item.Answer.Action)
-	} else if item.Answer.Pick != "" {
-		parts = append(parts, "choice "+item.Answer.Pick)
+	if pick != "" && action != "" && action != pick {
+		parts = append(parts, fmt.Sprintf("choice %s (%s)", pick, action))
+	} else if action != "" {
+		parts = append(parts, action)
+	} else if pick != "" {
+		parts = append(parts, "choice "+pick)
 	}
-	if item.Answer.Text != "" {
-		parts = append(parts, item.Answer.Text)
+	if text != "" {
+		parts = append(parts, text)
 	}
 	if len(parts) == 0 {
-		parts = append(parts, item.Status)
+		parts = append(parts, status)
 	}
-	return fmt.Sprintf("[inbox %s answered by %s] %s", item.ID, by, strings.Join(parts, ": "))
+	return fmt.Sprintf("[inbox %s answered by %s] %s", id, by, strings.Join(parts, ": "))
 }
 
 // UnifiedDialog holds live pane permission dialog metadata surfaced alongside AskItems.

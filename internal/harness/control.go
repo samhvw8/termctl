@@ -55,6 +55,7 @@ type FleetPaneInfo struct {
 // ControlPlane bundles Inbox, Board, Registry, and multi-backend fleet actions for TUI and Web UI.
 type ControlPlane struct {
 	Root    string
+	Backend string // optional backend restriction (e.g. "tmux")
 	Socket  string // optional tmux socket override
 	Clock   Clock
 	Factory func(paneID string, ref map[string]string) (term.Backend, error)
@@ -76,8 +77,51 @@ func (c *ControlPlane) Registry() *Registry { return NewRegistry(c.Root) }
 func (c *ControlPlane) Board() *BoardStore   { return NewBoardStore(c.Root, c.Clock) }
 func (c *ControlPlane) Inbox() *InboxStore   { return NewInboxStore(c.Root, c.Clock) }
 
+func isKnownBackend(name string) bool {
+	for _, b := range term.BackendNames {
+		if b == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *ControlPlane) validateScopedBackend(paneID, backend string, ref map[string]string) (string, error) {
+	if c.Backend == "" {
+		return backend, nil
+	}
+	check := func(req string) error {
+		if req != "" && req != c.Backend {
+			return term.UsageErr("control plane is scoped to backend %q (refused %q)", c.Backend, req)
+		}
+		return nil
+	}
+	if err := check(backend); err != nil {
+		return "", err
+	}
+	if ref != nil {
+		if err := check(ref["backend"]); err != nil {
+			return "", err
+		}
+	}
+	if prefix, _, ok := strings.Cut(paneID, ":"); ok && isKnownBackend(prefix) {
+		if err := check(prefix); err != nil {
+			return "", err
+		}
+	}
+	if backend == "" {
+		return c.Backend, nil
+	}
+	return backend, nil
+}
+
 // OpenBackend opens a backend by name/socket or via Factory when configured.
 func (c *ControlPlane) OpenBackend(paneID, backend string, ref map[string]string) (term.Backend, error) {
+	scoped, err := c.validateScopedBackend(paneID, backend, ref)
+	if err != nil {
+		return nil, err
+	}
+	backend = scoped
 	if c.Factory != nil {
 		return c.Factory(paneID, ref)
 	}
@@ -93,7 +137,7 @@ func (c *ControlPlane) OpenBackend(paneID, backend string, ref map[string]string
 	return OpenRecordedBackend(nil, paneID, backend, ref)
 }
 
-// ListAllPanes enumerates live panes across every available terminal backend.
+// ListAllPanes enumerates live panes across every available terminal backend, or only c.Backend if scoped.
 func (c *ControlPlane) ListAllPanes() ([]FleetPaneInfo, []string) {
 	if c.Factory != nil {
 		b, err := c.Factory("", nil)
@@ -102,9 +146,13 @@ func (c *ControlPlane) ListAllPanes() ([]FleetPaneInfo, []string) {
 		}
 		return c.collectBackend(b)
 	}
+	names := term.BackendNames
+	if c.Backend != "" {
+		names = []string{c.Backend}
+	}
 	var out []FleetPaneInfo
 	var warns []string
-	for _, name := range term.BackendNames {
+	for _, name := range names {
 		if name == "ghostty" {
 			continue
 		}
@@ -114,6 +162,9 @@ func (c *ControlPlane) ListAllPanes() ([]FleetPaneInfo, []string) {
 		}
 		b, err := term.Make(name, sock, "")
 		if err != nil {
+			if c.Backend != "" {
+				warns = append(warns, name+": "+err.Error())
+			}
 			continue
 		}
 		if !b.Available() {
@@ -315,6 +366,10 @@ func (c *ControlPlane) CapturePaneRaw(paneID, backend string, ref map[string]str
 
 // SendPane sends a tagged operator message to a pane.
 func (c *ControlPlane) SendPane(paneID, backend string, ref map[string]string, text string) error {
+	clean := strings.TrimSpace(SanitizeTerminalText(text))
+	if clean == "" {
+		return term.UsageErr("message text is required")
+	}
 	b, p, err := c.resolvePane(paneID, backend, ref)
 	if err != nil {
 		return err
@@ -327,7 +382,7 @@ func (c *ControlPlane) SendPane(paneID, backend string, ref map[string]string, t
 	if c.Sender == nil {
 		mo.Tag = SenderTag("operator")
 	}
-	_, err = ops.Msg(p, text, mo)
+	_, err = ops.Msg(p, clean, mo)
 	return err
 }
 

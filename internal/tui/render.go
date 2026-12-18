@@ -90,7 +90,7 @@ func Render(m *Model, width, height int) string {
 		if m.PromptKind == promptSendPane {
 			label = "Send to pane: "
 		}
-		b.WriteString(truncatePlain(ansiCyan+ansiBold+label+ansiReset+m.PromptBuf+"_", width))
+		b.WriteString(truncatePlain(ansiCyan+ansiBold+label+ansiReset+sanitizeTUI(m.PromptBuf)+"_", width))
 		b.WriteString("\r\n")
 	}
 	b.WriteString(renderFooter(m, width))
@@ -119,7 +119,7 @@ func renderHeader(m *Model, width int) string {
 		parts = append(parts, lbl)
 	}
 	if m.Project != "" {
-		parts = append(parts, ansiDim+filepath.Base(m.Project)+ansiReset)
+		parts = append(parts, ansiDim+sanitizeTUI(filepath.Base(m.Project))+ansiReset)
 	}
 	return truncatePlain(strings.Join(parts, " "), width)
 }
@@ -130,7 +130,7 @@ func renderFooter(m *Model, width int) string {
 		if m.IsErr {
 			col = ansiRed
 		}
-		return truncatePlain(col+m.Status+ansiReset, width)
+		return truncatePlain(col+sanitizeTUI(m.Status)+ansiReset, width)
 	}
 	var hint string
 	switch m.Tab {
@@ -160,7 +160,7 @@ func renderList(m *Model, width, height int) []string {
 			if it.Source == "dialog" {
 				badge = ansiRed + "[DLG]" + ansiReset
 			}
-			line := fmt.Sprintf("%s%s %s", prefix, badge, it.Title)
+			line := fmt.Sprintf("%s%s %s", prefix, badge, sanitizeTUI(it.Title))
 			return truncatePlain(line, width)
 		})
 	case TabBoard:
@@ -173,7 +173,7 @@ func renderList(m *Model, width, height int) []string {
 			if sel {
 				prefix = ansiCyan + "> " + ansiReset
 			}
-			line := fmt.Sprintf("%s[%s] %s (%s)", prefix, it.Status, it.Title, it.ID)
+			line := fmt.Sprintf("%s[%s] %s (%s)", prefix, sanitizeTUI(it.Status), sanitizeTUI(it.Title), sanitizeTUI(it.ID))
 			return truncatePlain(line, width)
 		})
 	case TabFleet:
@@ -193,7 +193,7 @@ func renderList(m *Model, width, height int) []string {
 			if name == "" {
 				name = fp.Harness
 			}
-			line := fmt.Sprintf("%s%s %s [%s]", prefix, term.Cut(fp.Address, 14), name, fp.Status)
+			line := fmt.Sprintf("%s%s %s [%s]", prefix, sanitizeTUI(term.Cut(fp.Address, 14)), sanitizeTUI(name), sanitizeTUI(fp.Status))
 			return truncatePlain(line, width)
 		})
 	}
@@ -208,22 +208,23 @@ func renderDetail(m *Model, width, height int) []string {
 		if it == nil {
 			return []string{ansiDim + "Select an item to inspect." + ansiReset}
 		}
-		lines = append(lines, ansiBold+truncatePlain(it.Title, width)+ansiReset)
-		meta := fmt.Sprintf("id:%s  source:%s  risk:%s  status:%s", it.ID, it.Source, it.Risk, it.Status)
+		lines = append(lines, ansiBold+truncatePlain(sanitizeTUI(it.Title), width)+ansiReset)
+		meta := fmt.Sprintf("id:%s  source:%s  risk:%s  status:%s", sanitizeTUI(it.ID), sanitizeTUI(it.Source), sanitizeTUI(it.Risk), sanitizeTUI(it.Status))
 		if it.Backend != "" || it.Harness != "" {
-			meta += fmt.Sprintf("  %s/%s", it.Backend, it.Harness)
+			meta += fmt.Sprintf("  %s/%s", sanitizeTUI(it.Backend), sanitizeTUI(it.Harness))
 		}
 		lines = append(lines, ansiDim+truncatePlain(meta, width)+ansiReset)
 		if it.Project != "" {
-			lines = append(lines, ansiDim+truncatePlain("project: "+it.Project, width)+ansiReset)
+			lines = append(lines, ansiDim+truncatePlain("project: "+sanitizeTUI(it.Project), width)+ansiReset)
 		}
 		if it.Summary != "" {
 			lines = append(lines, "")
 			lines = append(lines, wrapText(it.Summary, width)...)
 		}
 		if it.Source == "dialog" && it.Dialog != nil {
-			lines = append(lines, "", ansiYellow+"Dialog target: "+it.Dialog.Target+" (fp "+it.Dialog.Fingerprint+")"+ansiReset)
-			lines = append(lines, "Press 1-9 to choose, a=choice 1, x=deny (Esc)")
+			dlgLine := "Dialog target: " + sanitizeTUI(it.Dialog.Target) + " (fp " + sanitizeTUI(it.Dialog.Fingerprint) + ")"
+			lines = append(lines, "", ansiYellow+truncatePlain(dlgLine, width)+ansiReset)
+			lines = append(lines, truncatePlain("Press 1-9 to choose, a=choice 1, x=deny (Esc)", width))
 		}
 		if it.Ask != nil {
 			if len(it.Ask.Options) > 0 {
@@ -235,22 +236,25 @@ func renderDetail(m *Model, width, height int) []string {
 					}
 					desc := ""
 					if opt.Description != "" {
-						desc = " — " + opt.Description
+						desc = " — " + sanitizeTUI(opt.Description)
 					}
-					lines = append(lines, wrapText(fmt.Sprintf("%s[%s] %s%s", star, opt.Key, opt.Label, desc), width)...)
+					lines = append(lines, wrapText(fmt.Sprintf("%s[%s] %s%s", star, sanitizeTUI(opt.Key), sanitizeTUI(opt.Label), desc), width)...)
 				}
 			}
 			if it.Ask.Artifact != "" {
-				lines = append(lines, "", ansiCyan+truncatePlain("artifact: "+it.Ask.Artifact, width)+ansiReset)
+				lines = append(lines, "", ansiCyan+truncatePlain("artifact: "+sanitizeTUI(it.Ask.Artifact), width)+ansiReset)
 			}
 			if extra := showAskExtra(it, m.ShowPreview); extra != "" {
-				lines = append(lines, "", ansiDim+extra+ansiReset)
+				lines = append(lines, "")
+				for _, wl := range wrapText(extra, width) {
+					lines = append(lines, ansiDim+wl+ansiReset)
+				}
 			}
 		}
 		if m.ShowPreview && len(m.PreviewText) > 0 {
-			lines = append(lines, "", ansiDim+"--- screen ("+m.PreviewHead+") ---"+ansiReset)
+			lines = append(lines, "", ansiDim+truncatePlain("--- screen ("+sanitizeTUI(m.PreviewHead)+") ---", width)+ansiReset)
 			for _, pl := range m.PreviewText {
-				lines = append(lines, truncatePlain(pl, width))
+				lines = append(lines, truncatePlain(sanitizeTUI(pl), width))
 			}
 		}
 	case TabBoard:
@@ -258,35 +262,43 @@ func renderDetail(m *Model, width, height int) []string {
 		if it == nil {
 			return []string{ansiDim + "Select a board item to inspect." + ansiReset}
 		}
-		lines = append(lines, ansiBold+truncatePlain(it.Title, width)+ansiReset)
-		lines = append(lines, ansiDim+truncatePlain(fmt.Sprintf("id:%s  status:%s  risk:%s  attempts:%d", it.ID, it.Status, it.Risk, it.Attempts), width)+ansiReset)
-		lines = append(lines, "", "oracle: "+truncatePlain(it.Oracle, width-8))
+		lines = append(lines, ansiBold+truncatePlain(sanitizeTUI(it.Title), width)+ansiReset)
+		lines = append(lines, ansiDim+truncatePlain(fmt.Sprintf("id:%s  status:%s  risk:%s  attempts:%d", sanitizeTUI(it.ID), sanitizeTUI(it.Status), sanitizeTUI(it.Risk), it.Attempts), width)+ansiReset)
+		oracleW := width - 8
+		if oracleW < 4 {
+			oracleW = 4
+		}
+		lines = append(lines, "", "oracle: "+truncatePlain(sanitizeTUI(it.Oracle), oracleW))
 		if len(it.Paths) > 0 {
 			lines = append(lines, wrapText("paths: "+strings.Join(it.Paths, ", "), width)...)
 		}
 		if it.Claim != nil {
-			lines = append(lines, ansiYellow+truncatePlain(fmt.Sprintf("claimed by %s (task=%s)", it.Claim.Owner, it.Claim.TaskID), width)+ansiReset)
+			lines = append(lines, ansiYellow+truncatePlain(fmt.Sprintf("claimed by %s (task=%s)", sanitizeTUI(it.Claim.Owner), sanitizeTUI(it.Claim.TaskID)), width)+ansiReset)
 		}
 		if it.Summary != "" {
-			lines = append(lines, "", "summary: "+it.Summary)
+			lines = append(lines, "")
+			lines = append(lines, wrapText("summary: "+it.Summary, width)...)
 		}
 		if m.ShowPreview && it.Spec != "" {
-			lines = append(lines, "", ansiDim+it.Spec+ansiReset)
+			lines = append(lines, "")
+			for _, wl := range wrapText(it.Spec, width) {
+				lines = append(lines, ansiDim+wl+ansiReset)
+			}
 		}
 	case TabFleet:
 		fp := m.selectedFleet()
 		if fp == nil {
 			return []string{ansiDim + "No panes detected." + ansiReset}
 		}
-		lines = append(lines, ansiBold+truncatePlain(fp.Address+" ("+fp.Harness+")", width)+ansiReset)
-		lines = append(lines, ansiDim+truncatePlain(fmt.Sprintf("status:%s  folder:%s", fp.Status, fp.Folder), width)+ansiReset)
+		lines = append(lines, ansiBold+truncatePlain(sanitizeTUI(fp.Address)+" ("+sanitizeTUI(fp.Harness)+")", width)+ansiReset)
+		lines = append(lines, ansiDim+truncatePlain(fmt.Sprintf("status:%s  folder:%s", sanitizeTUI(fp.Status), sanitizeTUI(fp.Folder)), width)+ansiReset)
 		if fp.Title != "" {
-			lines = append(lines, truncatePlain("title: "+fp.Title, width))
+			lines = append(lines, truncatePlain("title: "+sanitizeTUI(fp.Title), width))
 		}
 		if len(m.PreviewText) > 0 {
 			lines = append(lines, "", ansiDim+"--- screen ---"+ansiReset)
 			for _, pl := range m.PreviewText {
-				lines = append(lines, truncatePlain(pl, width))
+				lines = append(lines, truncatePlain(sanitizeTUI(pl), width))
 			}
 		} else {
 			lines = append(lines, "", ansiDim+"Press Enter or p to capture screen, s to send." + ansiReset)
@@ -406,13 +418,17 @@ func truncatePlain(s string, max int) string {
 	return b.String()
 }
 
+func sanitizeTUI(s string) string {
+	return harness.SanitizeTerminalText(s)
+}
+
 func wrapText(s string, width int) []string {
 	if width <= 4 {
-		return []string{truncatePlain(s, width)}
+		return []string{truncatePlain(sanitizeTUI(s), width)}
 	}
 	var out []string
 	for _, para := range strings.Split(s, "\n") {
-		words := strings.Fields(para)
+		words := strings.Fields(sanitizeTUI(para))
 		if len(words) == 0 {
 			out = append(out, "")
 			continue
