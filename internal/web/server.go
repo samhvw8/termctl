@@ -27,6 +27,30 @@ var staticFS embed.FS
 
 const sessionCookieName = "termctl_session"
 
+// WebhookRequest is an inbound platform webhook forwarded to a registered adapter plugin.
+type WebhookRequest struct {
+	Method  string
+	Path    string
+	Query   string
+	Headers map[string]string
+	Body    string
+}
+
+// WebhookResponse is the HTTP response returned by a webhook adapter plugin.
+type WebhookResponse struct {
+	Status  int
+	Headers map[string]string
+	Body    string
+}
+
+// WebhookForwarder bridges POST /hooks/{adapter} to a running channel plugin.
+type WebhookForwarder interface {
+	HandleWebhook(ctx context.Context, adapter string, req WebhookRequest) (WebhookResponse, error)
+}
+
+// ErrUnknownWebhook is returned when no active webhook plugin owns the requested adapter.
+var ErrUnknownWebhook = errors.New("unknown webhook adapter")
+
 // Config configures the AFK Web Inbox HTTP server.
 type Config struct {
 	Listen           string
@@ -34,6 +58,8 @@ type Config struct {
 	TrustProxyHeader string
 	RequireAuth      bool
 	Project          string
+	Webhook          WebhookForwarder
+	OnOutboundWake   func()
 }
 
 // Server serves the mobile-first Web Inbox UI and JSON/SSE API over a ControlPlane.
@@ -171,6 +197,18 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/panes/{backend}/{id}/image", s.guard(s.handlePaneImage))
 	s.mux.Handle("POST /api/panes/{backend}/{id}/send", s.guard(s.handlePaneSend))
 	s.mux.Handle("POST /api/panes/{backend}/{id}/interrupt", s.guard(s.handlePaneInterrupt))
+
+	// Channel bridge Shape 2 HTTP+SSE endpoints (authenticated & origin-checked).
+	s.mux.Handle("GET /api/channels", s.guard(s.handleChannelsList))
+	s.mux.Handle("POST /api/channels/inbound", s.guard(s.handleChannelInbound))
+	s.mux.Handle("GET /api/channels/outbox", s.guard(s.handleChannelOutboxList))
+	s.mux.Handle("POST /api/channels/outbox/claim", s.guard(s.handleChannelOutboxClaim))
+	s.mux.Handle("GET /api/channels/outbox/stream", s.guard(s.handleChannelOutboxStream))
+	s.mux.Handle("POST /api/channels/outbox/{id}/ack", s.guard(s.handleChannelOutboxAck))
+	s.mux.Handle("POST /api/channels/outbox/{id}/nack", s.guard(s.handleChannelOutboxNack))
+
+	// External chat webhook ingress (verified per-adapter via HMAC / JWT inside plugin).
+	s.mux.HandleFunc("POST /hooks/{adapter}", s.handleWebhook)
 }
 
 func (s *Server) authEnabled() bool {

@@ -76,7 +76,7 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, _ string
 }
 
 func (s *Server) stateStamp() string {
-	files := []string{"inbox.json", "board.json", "registry.json"}
+	files := []string{"inbox.json", "board.json", "registry.json", "channels.json"}
 	var b strings.Builder
 	for _, f := range files {
 		if st, err := os.Stat(filepath.Join(s.cp.Root, f)); err == nil {

@@ -117,6 +117,8 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   board <post|ls|show|claim|renew|release>    Software Factory Usenet claim board (oracle-first specs + path TTL leases)
   ask --title T --summary S [options]         send a structured decision/approval/artifact card to the human Decision Inbox
   inbox <ls|show|reply|dismiss> [options]     list and resolve pending human Inbox cards and pane permission dialogs
+  channel <ls|outbox|bind|route|enqueue|replay|drop>   manage chat bridge threads (chan:<id>), routes, and outbox queue
+  bridge [--config FILE]                      run stdio chat plugins (Telegram, Teams, Bun/TS) + standalone pane flusher
   ui [--tab inbox|board|fleet] [--project D]  interactive TUI dashboard (alias: tui; works in any terminal and Herdr Mobile)
   serve [--listen ADDR] [--token T]           mobile-first AFK web inbox (SSE updates, terminal PNG/text view, auth guards)
   herdr-mod <install|status>                  install or check the native Herdr desktop app mod (termctl-inbox)
@@ -536,6 +538,10 @@ func (a *App) harness(argv []string) error {
 		return a.askCmd(rest, o)
 	case "inbox":
 		return a.inboxCmd(rest, o)
+	case "channel":
+		return a.channelCmd(rest, o)
+	case "bridge":
+		return a.bridgeCmd(rest, o)
 	case "ui", "tui":
 		return a.uiCmd(rest, o)
 	case "serve":
@@ -566,6 +572,12 @@ func (a *App) harness(argv []string) error {
 		text, err := a.messageText(words, literal, msgFlags)
 		if err != nil {
 			return err
+		}
+		if strings.HasPrefix(p.pos[0], "chan:") {
+			if p.bools["--clear-first"] || p.bools["--defer"] || p.vals["--wait-ack"] != "" {
+				return term.UsageErr("--clear-first, --defer, and --wait-ack apply to terminal panes, not chan:<id>")
+			}
+			return a.sendChannelMsg(o, p.pos[0], text, p.bools["--again"])
 		}
 		ops, err := a.opsFor(o, p.pos[0])
 		if err != nil {

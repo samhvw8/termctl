@@ -2,15 +2,42 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/samhvw8/termctl/internal/channel"
 	"github.com/samhvw8/termctl/internal/web"
 )
 
-const serveUsage = `usage: harness-ops serve [--listen 127.0.0.1:7509] [--token T] [--trust-proxy-header H] [--require-auth] [--project DIR]`
+const serveUsage = `usage: harness-ops serve [--listen 127.0.0.1:7509] [--token T] [--trust-proxy-header H] [--require-auth] [--project DIR] [--channels-config PATH]`
+
+type bridgeWebhookAdapter struct {
+	b *channel.Bridge
+}
+
+func (a bridgeWebhookAdapter) HandleWebhook(ctx context.Context, adapter string, req web.WebhookRequest) (web.WebhookResponse, error) {
+	resp, err := a.b.HandleWebhook(ctx, adapter, channel.HTTPWebhookRequest{
+		Method:  req.Method,
+		Path:    req.Path,
+		Query:   req.Query,
+		Headers: req.Headers,
+		Body:    req.Body,
+	})
+	if err != nil {
+		if errors.Is(err, channel.ErrNoWebhookPlugin) {
+			return web.WebhookResponse{}, web.ErrUnknownWebhook
+		}
+		return web.WebhookResponse{}, err
+	}
+	return web.WebhookResponse{
+		Status:  resp.Status,
+		Headers: resp.Headers,
+		Body:    resp.Body,
+	}, nil
+}
 
 func (a *App) serveCmd(rest []string, o *Options) error {
 	for _, arg := range rest {
@@ -19,7 +46,7 @@ func (a *App) serveCmd(rest []string, o *Options) error {
 			return nil
 		}
 	}
-	p, err := parseArgs(rest, []string{"--require-auth"}, []string{"--listen", "--token", "--trust-proxy-header", "--project"}, -1)
+	p, err := parseArgs(rest, []string{"--require-auth"}, []string{"--listen", "--token", "--trust-proxy-header", "--project", "--channels-config"}, -1)
 	if err != nil {
 		return err
 	}
@@ -38,18 +65,43 @@ func (a *App) serveCmd(rest []string, o *Options) error {
 	if p.vals["--project"] != "" {
 		project = cwdOr(p.vals["--project"])
 	}
+	cp := a.controlPlane(o)
+
+	chCfgPath := p.vals["--channels-config"]
+	chCfg, err := channel.LoadConfig(chCfgPath)
+	if err != nil {
+		return err
+	}
+	var wh web.WebhookForwarder
+	var wakeFn func()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if len(chCfg.Plugins) > 0 || len(chCfg.Routes) > 0 || chCfg.DefaultTarget != "" || chCfgPath != "" {
+		bridge := channel.NewBridge(cp, chCfg, func(format string, args ...any) {
+			fmt.Fprintf(a.Err, "bridge: "+format+"\n", args...)
+		})
+		wh = bridgeWebhookAdapter{b: bridge}
+		wakeFn = bridge.WakeOutbound
+		go func() {
+			if berr := bridge.Run(ctx); berr != nil {
+				fmt.Fprintf(a.Err, "bridge: %v\n", berr)
+			}
+		}()
+	}
+
 	srv, err := web.NewServer(web.Config{
 		Listen:           listen,
 		Token:            token,
 		TrustProxyHeader: p.vals["--trust-proxy-header"],
 		RequireAuth:      p.bools["--require-auth"],
 		Project:          project,
-	}, a.controlPlane(o))
+		Webhook:          wh,
+		OnOutboundWake:   wakeFn,
+	}, cp)
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	return srv.ListenAndServe(ctx, func(addr string) {
 		fmt.Fprintf(a.Out, "listening on http://%s\n", addr)
 	})
