@@ -17,9 +17,9 @@ for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
 	mkdir -p "$stage"
 	GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
 		-ldflags "-s -w -X github.com/samhvw8/termctl/internal/cli.Version=$version" \
-		-o "$stage/" ./cmd/termctl ./cmd/harness-ops
+		-o "$stage/" ./cmd/termctl ./cmd/harness-ops ./cmd/termctl-chan-telegram ./cmd/termctl-chan-teams
 	cp LICENSE README.md "$stage/"
-	tar -C "$stage" -czf "dist/$name.tar.gz" termctl harness-ops LICENSE README.md
+	tar -C "$stage" -czf "dist/$name.tar.gz" termctl harness-ops termctl-chan-telegram termctl-chan-teams LICENSE README.md
 	rm -rf "$stage"
 done
 

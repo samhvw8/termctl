@@ -34,6 +34,6 @@ Follow this sequence when cutting over on a host with live sessions:
 
 # What is built
 
-`scripts/dist.sh` builds `darwin` and `linux` on `arm64` and `amd64`. Each `termctl-<version>-<os>-<arch>.tar.gz` holds `termctl`, `harness-ops`, `LICENSE` and `README.md` at its root. mise needs that name and layout to find the right archive and put the binaries on `PATH` with no options.
+`scripts/dist.sh` builds `darwin` and `linux` on `arm64` and `amd64`. Each `termctl-<version>-<os>-<arch>.tar.gz` holds `termctl`, `harness-ops`, `termctl-chan-telegram`, `termctl-chan-teams`, `LICENSE` and `README.md` at its root. mise needs that name and layout to find the right archive and put the binaries on `PATH` with no options.
 
 The release also carries the [licence exception](/decisions/mit-with-gpl-proto.md).
