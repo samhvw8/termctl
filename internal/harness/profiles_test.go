@@ -253,6 +253,73 @@ func TestAgyBusy(t *testing.T) {
 	if ForProcess("agy") != p {
 		t.Fatal("agy is detected by its process name")
 	}
+
+	// Real agy v1.5.32 idle screen (68B7AAA5) with persistent background-task footer and Swarm strip.
+	agyIdleBg := []string{
+		"  2. [P1] Held messages hidden from harness-ops log:",
+		"      • esc to cancel was quoted in conversation output above.",
+		agyRule,
+		">",
+		agyRule,
+		"  ● Swarm(Mobile Benchmark Plan 3-Hydrogen Council)  rev-driver-arch: @coordinator [done] · alt+x dismiss",
+		"  ● [15:45:47] bash /Users/samhv/.cache/agent-ops/261215-affiliate-open/teams-watch.sh 900 running",
+		agyRule,
+		"◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Claude Session Setup And Agents Deploym…  @ 0/11 sub | ⚒ 1 task · 2 art | ⚒ sandbox | v 1.5.32",
+		"▣ growtrics",
+	}
+	if !p.IsFooterIdle(agyIdleBg) {
+		t.Fatal("agy v1.5.32 idle screen with ✻ idle footer should report IsFooterIdle=true")
+	}
+	if p.IsBusy(agyIdleBg) {
+		t.Fatal("agy v1.5.32 idle screen with quoted esc to cancel above box should report IsBusy=false")
+	}
+	if !p.IsFooterIdle(idle) {
+		t.Fatal("agy 1.5.9 ? for shortcuts idle screen should report IsFooterIdle=true")
+	}
+	res := TestProfile(p, agyIdleBg)
+	if !res.IdleFooter || res.Busy || len(res.MatchedIdle) == 0 {
+		t.Fatalf("TestProfile on agyIdleBg = %+v, want IdleFooter=true, Busy=false", res)
+	}
+
+	// Real agy v1.6.0 working screen (D65D6081) with braille spinner and ✻ working footer.
+	agyWorkingV160 := []string{
+		"⣷  Active background task execution correlates directly with persistent busy state flags... 8s",
+		agyRule,
+		">",
+		agyRule,
+		"◆ Orchestrator (Neon) | ◎ Auto | ✻ working | # Analyze Harnessed Ops Message File  ⚒ sandbox | v 1.6.0",
+		"▣ termctl | ⎇ main ✓",
+	}
+	if p.IsFooterIdle(agyWorkingV160) || !p.IsBusy(agyWorkingV160) {
+		t.Fatalf("agy v1.6.0 working screen: IsFooterIdle=%v IsBusy=%v", p.IsFooterIdle(agyWorkingV160), p.IsBusy(agyWorkingV160))
+	}
+
+	// Spoofing protection: | ✻ idle | inside input box draft or above the box must NOT trigger IsFooterIdle.
+	spoofDraft := []string{
+		"some output",
+		agyRule,
+		"> | ✻ idle |",
+		agyRule,
+		"◆ Orchestrator (Neon) | ◎ Auto | ✻ working | # Task",
+	}
+	if p.IsFooterIdle(spoofDraft) {
+		t.Fatal("IsFooterIdle must ignore ✻ idle inside the input box")
+	}
+	spoofAbove := []string{
+		"◆ Orchestrator (Neon) | ◎ Auto | ✻ idle |",
+		agyRule,
+		">",
+		agyRule,
+		"◆ Orchestrator (Neon) | ◎ Auto | ✻ working | # Task",
+	}
+	if p.IsFooterIdle(spoofAbove) {
+		t.Fatal("IsFooterIdle must ignore ✻ idle above the input box")
+	}
+	dialog := append(agyScreen(nil, "", false)[:10], agyRule, "Read: /Users/x/SKILL.md", "Allow access to this file?",
+		"> 1. Yes, allow access", "  2. No, deny access", "  ↑/↓ Navigate", "esc to cancel      auto · Gemini 4 Carbon · low")
+	if p.IsFooterIdle(dialog) {
+		t.Fatal("IsFooterIdle must be false when a dialog hides the input box")
+	}
 }
 
 // A real Antigravity CLI 1.5.10 screen, 72 columns, waiting on "Run this command?". Options wrap onto
@@ -713,6 +780,63 @@ func TestAgyTrustScreenCaptureAndNewHarnesses(t *testing.T) {
 	for _, name := range []string{"cursor-agent", "copilot", "kiro-cli", "goose", "vibe"} {
 		if got := ForProcess(name).Name; got != name {
 			t.Errorf("ForProcess(%q) = %q, want %q", name, got, name)
+		}
+	}
+}
+
+// Verbatim capture of Codex hooks-trust startup prompt (journal 2026-12-16).
+func TestReadCodexHooksTrust(t *testing.T) {
+	t.Parallel()
+	codex := Profiles["codex"]
+	realCodexTrust := []string{
+		"",
+		"› 1. Review hooks",
+		"  2. Trust all and continue",
+		"  3. Continue without trusting (hooks won't run)",
+		"",
+		"  enter confirm · esc skip",
+	}
+	s := codex.ReadTrust(realCodexTrust)
+	if s == nil || s.YesSelected || s.Selected != s.Yes-1 || s.No != s.Yes+1 {
+		t.Fatalf("option 1 selected: %+v", s)
+	}
+	if got := startupPrompt("waiting: Waiting for approval", realCodexTrust, codex); got != "trust this folder" {
+		t.Fatalf("startupPrompt with waiting = %q, want %q", got, "trust this folder")
+	}
+
+	yesSel := append([]string{}, realCodexTrust...)
+	yesSel[1], yesSel[2] = "  1. Review hooks", "› 2. Trust all and continue"
+	if s := codex.ReadTrust(yesSel); s == nil || !s.YesSelected || s.Selected != s.Yes {
+		t.Fatalf("option 2 selected: %+v", s)
+	}
+
+	noSel := append([]string{}, realCodexTrust...)
+	noSel[1], noSel[3] = "  1. Review hooks", "› 3. Continue without trusting (hooks won't run)"
+	if s := codex.ReadTrust(noSel); s == nil || s.YesSelected || s.Selected != s.No {
+		t.Fatalf("option 3 selected: %+v", s)
+	}
+
+	wrappedNo := []string{
+		"",
+		"› 1. Review hooks",
+		"  2. Trust all and continue",
+		"  3. Continue without trusting",
+		"     (hooks won't run)",
+		"",
+		"  enter confirm · esc skip",
+	}
+	if s := codex.ReadTrust(wrappedNo); s == nil || s.YesSelected || s.Selected != s.Yes-1 {
+		t.Fatalf("wrapped option 3: %+v", s)
+	}
+
+	for name, lines := range map[string][]string{
+		"missing footer": realCodexTrust[:4],
+		"two marks":      append(append([]string{}, realCodexTrust[:1]...), "› 1. Review hooks", "› 2. Trust all and continue", realCodexTrust[3], realCodexTrust[5]),
+		"no mark":        append(append([]string{}, realCodexTrust[:1]...), "  1. Review hooks", realCodexTrust[2], realCodexTrust[3], realCodexTrust[5]),
+		"mark on footer": append(append([]string{}, realCodexTrust[:1]...), "  1. Review hooks", realCodexTrust[2], realCodexTrust[3], "› enter confirm · esc skip"),
+	} {
+		if s := codex.ReadTrust(lines); s != nil {
+			t.Errorf("%s: read as codex trust screen: %+v", name, s)
 		}
 	}
 }

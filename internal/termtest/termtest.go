@@ -40,10 +40,13 @@ type Screen struct {
 type Trust struct {
 	Yes        bool // the selection is on "Yes, I trust this folder"
 	YesAboveNo bool // agy puts "Yes" above "No" with ">" and "enter Confirm"
+	CodexHooks bool // codex 3-option hooks-trust prompt: 0=Review hooks, 1=Trust all, 2=Continue without trusting
+	Selected   int  // 0-based selected option when CodexHooks is true
 	Accepted   bool // Enter on Yes: the prompt is gone, the input line shows
 	Exited     bool // Enter on No, or Esc
 	Lag        int  // this many captures after an arrow key still show the old selection
 	shownYes   bool
+	shownSel   int
 	wait       int
 }
 
@@ -55,6 +58,27 @@ func (t *Trust) lines() []string {
 		t.wait--
 	} else {
 		t.shownYes = t.Yes
+		t.shownSel = t.Selected
+	}
+	if t.CodexHooks {
+		opts := []string{
+			"  1. Review hooks",
+			"  2. Trust all and continue",
+			"  3. Continue without trusting (hooks won't run)",
+		}
+		sel := t.shownSel
+		if sel < 0 || sel >= len(opts) {
+			sel = 0
+		}
+		opts[sel] = "›" + opts[sel][1:]
+		return []string{
+			"",
+			opts[0],
+			opts[1],
+			opts[2],
+			"",
+			"  enter confirm · esc skip",
+		}
 	}
 	if t.YesAboveNo {
 		yes, no := "  Yes, I trust this folder", "> No, exit"
@@ -254,14 +278,25 @@ func (f *Fake) SendKey(p *term.Pane, key string) error {
 	if tr := st.Trust; tr.Waiting() {
 		switch key {
 		case "up", "down":
-			if tr.YesAboveNo {
+			if tr.CodexHooks {
+				if key == "up" && tr.Selected > 0 {
+					tr.Selected--
+				} else if key == "down" && tr.Selected < 2 {
+					tr.Selected++
+				}
+				tr.Yes = tr.Selected == 1
+			} else if tr.YesAboveNo {
 				tr.Yes = key == "up"
 			} else {
 				tr.Yes = key == "down"
 			}
 			tr.wait = tr.Lag
 		case "enter":
-			tr.Accepted, tr.Exited = tr.Yes, !tr.Yes
+			if tr.CodexHooks {
+				tr.Accepted, tr.Exited = tr.Selected == 1, tr.Selected == 2
+			} else {
+				tr.Accepted, tr.Exited = tr.Yes, !tr.Yes
+			}
 		case "escape":
 			tr.Exited = true
 		}

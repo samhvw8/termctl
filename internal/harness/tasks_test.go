@@ -807,11 +807,40 @@ func TestTaskCloseWithPaneAlreadyGone(t *testing.T) {
 	x := r.mustNew(t, nil, NewOpts{})
 	r.done(t, x, "ok", "x")
 	r.b.Close(r.pane(x))
-	if _, err := r.tasks.Close(x.ID, false); err != nil { // lost: nothing left to accept
-		t.Fatal(err)
+	if _, kept, err := r.tasks.CloseWithNote(x.ID, false); err != nil || kept != "" { // lost: nothing left to accept
+		t.Fatalf("kept=%q err=%v", kept, err)
 	}
 	if !r.get(t, x.ID).Closed {
 		t.Fatal()
+	}
+}
+
+func TestTaskCloseAfterClosePaneHasNoLeftOpenNote(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.mustNew(t, nil, NewOpts{})
+	r.done(t, x, "ok", "x")
+	if _, err := r.tasks.ClosePane(x.Pane, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.Update(func(d *Data) error {
+		d.Jobs[x.ID].Closed = false // reproduce prior task remaining unclosed after force-close pane
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, kept, err := r.tasks.CloseWithNote(x.ID, true)
+	if err != nil || kept != "" {
+		t.Fatalf("expected empty kept note when pane already closed, got kept=%q err=%v", kept, err)
+	}
+	entries, _, err := r.tasks.journal().Read(Filter{Task: x.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Event == "task.close" && strings.Contains(e.Text, "pane left open") {
+			t.Fatalf("unexpected pane-left-open note in journal: %+v", e)
+		}
 	}
 }
 
@@ -1638,6 +1667,23 @@ func TestReconcileLosesATaskWhoseServerStaysUnreachable(t *testing.T) {
 	}
 	if checks != 2 { // once per time the server went away
 		t.Fatalf("warned %d times, want 2: %q", checks, warned)
+	}
+}
+
+func TestReconcileDoesNotLoseClosedReadyTask(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.mustNew(t, nil, NewOpts{})
+	r.done(t, x, "ok", "ready result")
+	if _, err := r.tasks.ClosePane(x.Pane, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tasks.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	g := r.data().TaskView(x.ID)
+	if !g.Closed || g.Status != "ready" {
+		t.Fatalf("expected closed ready task preserved across Reconcile, got %+v", g)
 	}
 }
 

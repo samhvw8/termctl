@@ -418,6 +418,9 @@ var trustPrompt = regexp.MustCompile(`(?i)\btrust (this folder|the files in this
 // 2026-11-19 iTerm2 reported agy waiting ("Sign in required") for over 2 s while its input line was already
 // drawn, and task new failed.
 func startupPrompt(native string, lines []string, prof *Profile) string {
+	if prof != nil && prof.ReadTrust != nil && prof.ReadTrust(lines) != nil {
+		return "trust this folder"
+	}
 	for _, prefix := range []string{"waiting", "blocked"} {
 		if strings.HasPrefix(native, prefix) && (prof.ReadInput == nil || prof.ReadInput(lines) == nil) {
 			if d := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(native, prefix), ":")); d != "" {
@@ -425,9 +428,6 @@ func startupPrompt(native string, lines []string, prof *Profile) string {
 			}
 			return prefix
 		}
-	}
-	if prof != nil && prof.ReadTrust != nil && prof.ReadTrust(lines) != nil {
-		return "trust this folder"
 	}
 	tail := lines
 	if len(tail) > 12 {
@@ -497,7 +497,11 @@ func (o *Ops) waitIdle(p *term.Pane, timeout float64, prof *Profile, starting bo
 			shellAt, shell = now, o.shellIdle(p)
 		}
 		promptOK = promptOK || shell
-		if !nativeBusy(native) && promptOK && !prof.IsBusy(lines) && stable {
+		nativeWorking := nativeBusy(native)
+		if strings.HasPrefix(native, "working") && prof.IsFooterIdle(lines) {
+			nativeWorking = false
+		}
+		if !nativeWorking && promptOK && !prof.IsBusy(lines) && stable {
 			return nil
 		}
 		if now >= deadline {
@@ -693,6 +697,18 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 		return Sent{}, err
 	}
 	prof := ForProcess(p.Process)
+	var busy, busyChecked bool
+	if !opts.ClearFirst && opts.IdleOnly {
+		var err error
+		busy, err = o.busy(p, prof)
+		if err != nil {
+			return Sent{}, err
+		}
+		if busy {
+			return Sent{Busy: true}, ErrBusy
+		}
+		busyChecked = true
+	}
 	if opts.ClearFirst {
 		if err := o.Clear(p, opts.Force, opts.Timeout); err != nil {
 			if c := errCode(err); c != 0 {
@@ -706,14 +722,18 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 	} else if err := o.assertAlone(p, prof, opts.Force); err != nil { // --force wipes a draft, never joins it
 		return Sent{}, err
 	}
-	busy, err := o.busy(p, prof)
-	if err != nil {
-		return Sent{}, err
-	}
-	if busy && opts.IdleOnly {
-		return Sent{Busy: true}, ErrBusy
+	if !busyChecked {
+		var err error
+		busy, err = o.busy(p, prof)
+		if err != nil {
+			return Sent{}, err
+		}
+		if busy && opts.IdleOnly {
+			return Sent{Busy: true}, ErrBusy
+		}
 	}
 	var line, file string
+	var err error
 	if strings.Contains(text, "\n") || len([]rune(text)) > MaxInline {
 		if file, err = o.writeFile("msg", tag+"\n\n"+text+"\n", p); err != nil {
 			return Sent{}, err
@@ -745,16 +765,34 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 	return Sent{Line: line, Busy: busy, Typed: typed, File: file}, err
 }
 
-// busy is one look: the terminal reports the harness working or blocked, or a busy pattern is on screen.
-func (o *Ops) busy(p *term.Pane, prof *Profile) (bool, error) {
-	if nativeBusy(o.Backend.NativeStatus(p)) {
+// paneBusy reports whether p looks busy from its terminal status or screen, allowing calibrated footer
+// idle indicators (IdlePatterns) to override a stale OSC 7501 "working" status (e.g. background tasks).
+func paneBusy(b term.Backend, p *term.Pane, prof *Profile) (bool, error) {
+	native := b.NativeStatus(p)
+	if strings.HasPrefix(native, "blocked") {
 		return true, nil
 	}
-	lines, err := o.Backend.Capture(p, screenLines(p))
+	nativeWorking := strings.HasPrefix(native, "working")
+	if nativeWorking && len(prof.IdlePatterns) == 0 {
+		return true, nil
+	}
+	lines, err := b.Capture(p, screenLines(p))
 	if err != nil {
 		return false, err
 	}
-	return prof.IsBusy(lines), nil
+	footer, above := prof.busyParts(lines)
+	if footer {
+		return true, nil
+	}
+	if prof.IsFooterIdle(lines) {
+		return false, nil
+	}
+	return nativeWorking || above, nil
+}
+
+// busy is one look: the terminal reports the harness working or blocked, or a busy pattern is on screen.
+func (o *Ops) busy(p *term.Pane, prof *Profile) (bool, error) {
+	return paneBusy(o.Backend, p, prof)
 }
 
 // SurvivingCommand runs cmd and leaves a login shell in the pane afterwards, so a crash leaves
@@ -923,10 +961,15 @@ func (o *Ops) firstLine(prompt, promptFile string, p *term.Pane) (string, string
 
 // Status is one-shot status for `ls`: the terminal's own report, else a single screen sample.
 func (o *Ops) Status(p *term.Pane, native string) string {
+	prof := ForProcess(p.Process)
 	if native != "" {
+		if strings.HasPrefix(native, "working") && len(prof.IdlePatterns) > 0 {
+			if lines, err := o.Backend.Capture(p, screenLines(p)); err == nil && prof.IsFooterIdle(lines) {
+				return "idle"
+			}
+		}
 		return native
 	}
-	prof := ForProcess(p.Process)
 	if prof.Name == "generic" {
 		return "?"
 	}

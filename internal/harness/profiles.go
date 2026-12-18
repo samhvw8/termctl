@@ -109,8 +109,11 @@ type Profile struct {
 	StableView     func([]string) []string
 	// InputTop finds the first line of the input box (its top rule); false when it is not on screen. Nil for
 	// a harness whose box was not calibrated: its busy patterns are then looked for in the last 12 lines.
-	InputTop          func([]string) (int, bool)
+	InputTop func([]string) (int, bool)
+	// InputBottom finds the last line of the input box (its bottom rule); false when it is not on screen.
+	InputBottom       func([]string) (int, bool)
 	BusyPatterns      []*regexp.Regexp
+	IdlePatterns      []*regexp.Regexp
 	InterruptKeys     []string
 	InterruptVerified bool                   // the keys were seen to stop a real turn
 	ReadOnlyFlags     string                 // verified flags for a mode that cannot change files; "" when none is verified
@@ -150,10 +153,43 @@ func (p *Profile) busyParts(lines []string) (footer, above bool) {
 	return p.matchBusy(tail), false
 }
 
+// IsFooterIdle reports whether the harness's footer chrome strictly below the input box shows an idle
+// indicator and no busy pattern in the footer chrome. Returns false if the profile has no idle patterns,
+// cannot locate the input box bottom rule, or cannot read the input line.
+func (p *Profile) IsFooterIdle(lines []string) bool {
+	if len(p.IdlePatterns) == 0 || p.InputBottom == nil || p.ReadInput == nil {
+		return false
+	}
+	bot, ok := p.InputBottom(lines)
+	if !ok || bot+1 >= len(lines) {
+		return false
+	}
+	if p.ReadInput(lines) == nil {
+		return false
+	}
+	chrome := lines[bot+1:]
+	if p.matchBusy(chrome) {
+		return false
+	}
+	text := strings.Join(chrome, "\n")
+	for _, re := range p.IdlePatterns {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsBusy looks for a busy pattern near the input box: in the box and below it, and in the busyAbove lines over it.
 func (p *Profile) IsBusy(lines []string) bool {
 	footer, above := p.busyParts(lines)
-	return footer || above
+	if footer {
+		return true
+	}
+	if p.IsFooterIdle(lines) {
+		return false
+	}
+	return above
 }
 
 func (p *Profile) matchBusy(lines []string) bool {

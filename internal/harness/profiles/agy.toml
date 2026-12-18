@@ -9,7 +9,12 @@ interrupt_verified = true
 busy_patterns = [
   'esc to cancel',
   'Press up to edit queued messages',
-  '(?m)^\s*[\x{2800}-\x{28ff}]\s',
+  '(?m)^\s*[\x{2801}-\x{28ff}]\s',
+  '(?m)(?:^|\|\s*)[✻✳]\s+working(?:\s|$|\|)',
+]
+idle_patterns = [
+  '(?m)(?:^|\|\s*)[✻✳]\s+idle(?:\s|$|\|)',
+  '(?m)^\s*\? for shortcuts(?:\s|$)',
 ]
 
 [input]

@@ -33,6 +33,7 @@ type ProfileSpec struct {
 	PromptRequired    bool        `toml:"prompt_required" json:"prompt_required"`
 	StableSeconds     float64     `toml:"stable_seconds" json:"stable_seconds"`
 	BusyPatterns      []string    `toml:"busy_patterns" json:"busy_patterns,omitempty"`
+	IdlePatterns      []string    `toml:"idle_patterns" json:"idle_patterns,omitempty"`
 	InterruptKeys     []string    `toml:"interrupt_keys" json:"interrupt_keys,omitempty"`
 	InterruptVerified bool        `toml:"interrupt_verified" json:"interrupt_verified"`
 	ReadOnlyFlags     string      `toml:"read_only_flags" json:"read_only_flags,omitempty"`
@@ -59,11 +60,12 @@ type InputSpec struct {
 
 // TrustSpec configures how a startup folder-trust prompt is parsed.
 type TrustSpec struct {
-	YesLine string `toml:"yes_line" json:"yes_line"`
-	NoLine  string `toml:"no_line" json:"no_line"`
-	Order   string `toml:"order" json:"order,omitempty"`
-	Marker  string `toml:"marker" json:"marker"`
-	Footer  string `toml:"footer" json:"footer"`
+	YesLine    string   `toml:"yes_line" json:"yes_line"`
+	NoLine     string   `toml:"no_line" json:"no_line"`
+	OtherLines []string `toml:"other_lines" json:"other_lines,omitempty"`
+	Order      string   `toml:"order" json:"order,omitempty"`
+	Marker     string   `toml:"marker" json:"marker"`
+	Footer     string   `toml:"footer" json:"footer"`
 }
 
 // DialogSpec configures how an interactive permission dialog is parsed.
@@ -89,7 +91,9 @@ type ProfileTestResult struct {
 	Busy           bool         `json:"busy"`
 	BusyFooter     bool         `json:"busy_footer"`
 	BusyAbove      bool         `json:"busy_above"`
+	IdleFooter     bool         `json:"idle_footer"`
 	MatchedBusy    []string     `json:"matched_busy,omitempty"`
+	MatchedIdle    []string     `json:"matched_idle,omitempty"`
 	Dialog         *Dialog      `json:"dialog,omitempty"`
 	Trust          *TrustScreen `json:"trust,omitempty"`
 }
@@ -117,6 +121,9 @@ func (s *ProfileSpec) clone() *ProfileSpec {
 	if s.BusyPatterns != nil {
 		c.BusyPatterns = append([]string{}, s.BusyPatterns...)
 	}
+	if s.IdlePatterns != nil {
+		c.IdlePatterns = append([]string{}, s.IdlePatterns...)
+	}
 	if s.InterruptKeys != nil {
 		c.InterruptKeys = append([]string{}, s.InterruptKeys...)
 	}
@@ -126,6 +133,9 @@ func (s *ProfileSpec) clone() *ProfileSpec {
 	}
 	if s.Trust != nil {
 		tr := *s.Trust
+		if s.Trust.OtherLines != nil {
+			tr.OtherLines = append([]string{}, s.Trust.OtherLines...)
+		}
 		c.Trust = &tr
 	}
 	if s.Dialog != nil {
@@ -293,6 +303,9 @@ func mergeProfileSpec(name, source string, data []byte, base *ProfileSpec) (*Pro
 	if md.IsDefined("busy_patterns") {
 		spec.BusyPatterns = append([]string{}, raw.BusyPatterns...)
 	}
+	if md.IsDefined("idle_patterns") {
+		spec.IdlePatterns = append([]string{}, raw.IdlePatterns...)
+	}
 	if md.IsDefined("interrupt_keys") {
 		spec.InterruptKeys = append([]string{}, raw.InterruptKeys...)
 	}
@@ -367,6 +380,9 @@ func mergeTrustSpec(dst **TrustSpec, raw *TrustSpec, md toml.MetaData) {
 	}
 	if md.IsDefined("trust", "no_line") {
 		tr.NoLine = raw.NoLine
+	}
+	if md.IsDefined("trust", "other_lines") {
+		tr.OtherLines = append([]string{}, raw.OtherLines...)
 	}
 	if md.IsDefined("trust", "order") {
 		tr.Order = raw.Order
@@ -456,6 +472,13 @@ func compileProfileSpec(spec *ProfileSpec) (*Profile, error) {
 		}
 		prof.BusyPatterns = append(prof.BusyPatterns, re)
 	}
+	for i, p := range spec.IdlePatterns {
+		re, err := compileRegex(spec.Source, fmt.Sprintf("idle_patterns[%d]", i), p, true)
+		if err != nil {
+			return nil, err
+		}
+		prof.IdlePatterns = append(prof.IdlePatterns, re)
+	}
 	if err := compileInputSection(spec.Source, spec.Input, prof); err != nil {
 		return nil, err
 	}
@@ -478,12 +501,21 @@ func compileProfileSpec(spec *ProfileSpec) (*Profile, error) {
 		if order != "" && order != "no_above_yes" && order != "yes_above_no" {
 			return nil, term.UsageErr("%s: trust.order %q must be \"no_above_yes\" or \"yes_above_no\"", spec.Source, order)
 		}
+		var otherRes []*regexp.Regexp
+		for i, pat := range spec.Trust.OtherLines {
+			re, err := compileRegex(spec.Source, fmt.Sprintf("trust.other_lines[%d]", i), pat, true)
+			if err != nil {
+				return nil, err
+			}
+			otherRes = append(otherRes, re)
+		}
 		ts := trustSpec{
-			yesLine: yesRe,
-			noLine:  noRe,
-			order:   order,
-			marker:  spec.Trust.Marker,
-			footer:  spec.Trust.Footer,
+			yesLine:    yesRe,
+			noLine:     noRe,
+			otherLines: otherRes,
+			order:      order,
+			marker:     spec.Trust.Marker,
+			footer:     spec.Trust.Footer,
 		}
 		prof.ReadTrust = func(lines []string) *TrustScreen { return readTrustScreen(lines, ts) }
 	}
@@ -576,6 +608,10 @@ func compileInputSection(source string, inp *InputSpec, prof *Profile) error {
 		prof.InputTop = func(lines []string) (int, bool) {
 			top, _, ok := ruledBox(lines, mark, widest)
 			return top, ok
+		}
+		prof.InputBottom = func(lines []string) (int, bool) {
+			_, bot, ok := ruledBox(lines, mark, widest)
+			return bot, ok
 		}
 		if inp.EndsBlank {
 			prof.InputEndsBlank = func(lines []string) bool {
@@ -688,6 +724,27 @@ func (p *Profile) matchedBusyPatterns(lines []string) []string {
 	return matched
 }
 
+func (p *Profile) matchedIdlePatterns(lines []string) []string {
+	if len(p.IdlePatterns) == 0 || p.InputBottom == nil {
+		return nil
+	}
+	bot, ok := p.InputBottom(lines)
+	if !ok || bot+1 >= len(lines) {
+		return nil
+	}
+	text := strings.Join(lines[bot+1:], "\n")
+	var matched []string
+	seen := map[string]bool{}
+	for _, re := range p.IdlePatterns {
+		pat := re.String()
+		if !seen[pat] && re.MatchString(text) {
+			seen[pat] = true
+			matched = append(matched, pat)
+		}
+	}
+	return matched
+}
+
 // TestProfile runs all parsers configured on prof against lines and returns a diagnostic report.
 func TestProfile(prof *Profile, lines []string) ProfileTestResult {
 	res := ProfileTestResult{
@@ -703,11 +760,16 @@ func TestProfile(prof *Profile, lines []string) ProfileTestResult {
 		}
 	}
 	footer, above := prof.busyParts(lines)
+	footerIdle := !footer && prof.IsFooterIdle(lines)
 	res.BusyFooter = footer
 	res.BusyAbove = above
-	res.Busy = footer || above
+	res.IdleFooter = footerIdle
+	res.Busy = footer || (!footerIdle && above)
 	if res.Busy {
 		res.MatchedBusy = prof.matchedBusyPatterns(lines)
+	}
+	if footerIdle {
+		res.MatchedIdle = prof.matchedIdlePatterns(lines)
 	}
 	if prof.ReadDialog != nil {
 		res.Dialog = prof.ReadDialog(lines)

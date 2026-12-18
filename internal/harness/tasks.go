@@ -424,11 +424,8 @@ func (t *Tasks) Reconcile() error {
 			}
 			continue
 		}
-		if !open(j.Status) {
-			continue
-		}
-		if j.Defer && j.Closed {
-			continue // the watcher closed its pane on ok: gone on purpose, not lost
+		if !open(j.Status) || j.Closed {
+			continue // closed tasks had their pane closed or lease ended on purpose, never lost
 		}
 		if l.Pane == "" {
 			if now-j.Started > reservationTTL {
@@ -535,7 +532,7 @@ func (t *Tasks) Reconcile() error {
 			}
 		}
 		for _, id := range lost {
-			if j := d.Jobs[id]; j != nil && open(j.Status) {
+			if j := d.Jobs[id]; j != nil && open(j.Status) && !j.Closed {
 				lose(j, d.leaseOf(j), "its pane is gone")
 			}
 		}
@@ -634,7 +631,7 @@ func harnessBack(l *Lease, p *term.Pane) bool {
 // markExited records that the harness is gone from a live pane, and queues the owner's notice when allowed.
 func (t *Tasks) markExited(d *Data, id string, code *int) bool {
 	j := d.Jobs[id]
-	if j == nil || !open(j.Status) {
+	if j == nil || !open(j.Status) || j.Closed {
 		return false
 	}
 	l := d.leaseOf(j)
@@ -1232,14 +1229,7 @@ func (t *Tasks) owned() func(*term.Pane) bool {
 func (t *Tasks) isSelf(id string) bool { return t.Sender != nil && id != "" && id == t.Sender.ID }
 
 func (t *Tasks) busy(b term.Backend, p *term.Pane) (bool, error) {
-	if nativeBusy(b.NativeStatus(p)) {
-		return true, nil
-	}
-	lines, err := b.Capture(p, screenLines(p))
-	if err != nil {
-		return false, err
-	}
-	return ForProcess(p.Process).IsBusy(lines), nil
+	return paneBusy(b, p, ForProcess(p.Process))
 }
 
 // ClosePane closes a pane created here. Your own pane is never closed, even with force.
@@ -2071,6 +2061,12 @@ func (t *Tasks) QueueMsg(ops *Ops, pane *term.Pane, targetRef map[string]string,
 	}); err != nil {
 		return false, err
 	}
+	e := ops.entry("msg.queued", pane)
+	e.Text, e.File, e.Key, e.Status = text, file, key, "queued"
+	if file != "" {
+		e.Text = preview(text)
+	}
+	ops.Journal.Record(e)
 	if t.WatchingWakeable(pane.ID, targetRef) {
 		t.WakeWatcherFor(pane.ID, targetRef)
 		return false, nil
@@ -2718,15 +2714,22 @@ func (t *Tasks) CloseWithNote(id string, force bool) (*Task, string, error) {
 		return nil, "", term.Errf(term.CodeGuard, "task %s is %s, not accepted; use task accept, or --force", j.ID, j.Status)
 	}
 	kept := paneKeepReason(d, j, l)
-	if kept == "" && l.Pane != "" {
-		b, p, err := t.paneByID(l.Pane, l.Ref)
-		if err != nil {
-			return nil, "", err
-		}
-		if p != nil {
-			if err := b.Close(p); err != nil {
+	paneGone := false
+	if l.Pane != "" {
+		if kept == "" {
+			b, p, err := t.paneByID(l.Pane, l.Ref)
+			if err != nil {
 				return nil, "", err
 			}
+			if p != nil {
+				if err := b.Close(p); err != nil {
+					return nil, "", err
+				}
+			} else {
+				paneGone = true
+			}
+		} else if _, p, perr := t.paneByID(l.Pane, l.Ref); perr == nil && p == nil {
+			paneGone = true
 		}
 	}
 	var result *Task
@@ -2737,13 +2740,18 @@ func (t *Tasks) CloseWithNote(id string, force bool) (*Task, string, error) {
 		l := d.leaseOf(c)
 		now := t.clock().Now()
 		kept = paneKeepReason(d, c, l)
+		if paneGone {
+			kept = ""
+		}
 		c.Closed, l.Dialog, l.Restarted = true, nil, false
 		if c.Status == "running" {
 			c.Status, c.Ended, c.Summary = "failed", now, "closed by its owner before it finished"
 		}
 		wasLive := l.State == "active" || l.State == "exited"
 		if kept == "" && l.Pane != "" {
-			delete(d.Created, l.Pane)
+			if cp := d.Created[l.Pane]; cp != nil && sameServer(cp.Ref, l.Ref) {
+				delete(d.Created, l.Pane)
+			}
 			endLease(l, now)
 			for _, ol := range d.Leases {
 				if ol.State == "active" && ol.Pane == l.Pane && sameServer(ol.Ref, l.Ref) {

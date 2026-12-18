@@ -384,7 +384,7 @@ func (j *Journal) FindKey(key string, since int64) (*Entry, error) {
 		if e.T < since-keySlack {
 			return false
 		}
-		if e.Event == "msg" && e.Key == key && e.T >= since {
+		if (e.Event == "msg" || e.Event == "msg.queued") && e.Key == key && e.T >= since {
 			c := e
 			found = &c
 		}

@@ -78,12 +78,12 @@ func (t *Tasks) viewFresh(pane string, prof *Profile, lines []string, at float64
 }
 
 // lookEvidence names what a look was decided on (Signal.Evidence).
-func lookEvidence(state string, footer, above, fresh bool) string {
+func lookEvidence(state string, footer, above, fresh, footerIdle bool) string {
 	screen := "not-busy"
 	switch {
-	case footer || (above && fresh):
+	case footer || (!footerIdle && above && fresh):
 		screen = "busy"
-	case above:
+	case !footerIdle && above:
 		screen = "stale-busy"
 	}
 	view := "unchanged"
@@ -287,14 +287,18 @@ func (t *Tasks) read(ws []worker, status map[string]term.ProgramStatus) []Signal
 		if st, ok := status[w.p.ID]; ok && st.State != "" {
 			statusWorking, state = st.State == "working" || st.Blocked(), st.State
 		}
-		var footer, above, fresh bool
+		var footer, above, fresh, footerIdle bool
 		if screens[i] != nil {
 			footer, above = w.prof.busyParts(screens[i])
+			footerIdle = !footer && w.prof.IsFooterIdle(screens[i])
 			fresh = t.viewFresh(w.p.ID, w.prof, screens[i], ats[i])
 		}
-		screenWorking := footer || (above && fresh)
+		if state == "working" && footerIdle {
+			statusWorking = false
+		}
+		screenWorking := footer || (!footerIdle && above && fresh)
 		working := statusWorking || screenWorking
-		evidence := lookEvidence(state, footer, above, fresh)
+		evidence := lookEvidence(state, footer, above, fresh, footerIdle)
 		disagree := state != "none" && !statusWorking && screenWorking
 		switch {
 		case screens[i] == nil:
@@ -463,21 +467,40 @@ func (t *Tasks) apply(sigs []Signal, notify bool) error {
 	if err != nil {
 		return err
 	}
-	if !t.applyOn(d, sigs, notify, now) {
+	if !t.applyWithLog(d, sigs, notify, now, nil) {
 		return nil
 	}
-	return t.Reg.Update(func(d *Data) error {
-		t.applyOn(d, sigs, notify, now)
+	var stallLines []string
+	err = t.Reg.Update(func(d *Data) error {
+		stallLines = nil
+		t.applyWithLog(d, sigs, notify, now, &stallLines)
 		return nil
 	})
+	if err == nil && t.stallSay != nil {
+		for _, ln := range stallLines {
+			t.stallSay(ln)
+		}
+	}
+	return err
 }
 
 // applyOn is apply on d and reports whether d changed.
 func (t *Tasks) applyOn(d *Data, sigs []Signal, notify bool, now float64) bool {
+	var stallLines []string
+	changed := t.applyWithLog(d, sigs, notify, now, &stallLines)
+	if t.stallSay != nil {
+		for _, ln := range stallLines {
+			t.stallSay(ln)
+		}
+	}
+	return changed
+}
+
+func (t *Tasks) applyWithLog(d *Data, sigs []Signal, notify bool, now float64, stallLines *[]string) bool {
 	changed := false
 	for _, s := range sigs {
 		if s.Task == "" {
-			if t.applyPane(d, s, notify, now) {
+			if t.applyPane(d, s, notify, now, stallLines) {
 				changed = true
 			}
 			continue
@@ -491,7 +514,7 @@ func (t *Tasks) applyOn(d *Data, sigs []Signal, notify bool, now float64) bool {
 			continue
 		}
 		if notify && j.Status == "running" && !j.Closed {
-			if t.trackIdle(d, l, s, now) {
+			if t.trackIdle(d, l, s, now, stallLines) {
 				changed = true
 			}
 		}
@@ -522,15 +545,15 @@ func trackIdle(d *Data, _ *Job, l *Lease, s Signal, now float64) bool {
 	return trackLeaseIdle(d, l, s, now)
 }
 
-// trackIdle is trackLeaseIdle that writes a new stall to the watcher's log, with the lines above the input
-// box that the owner's notice leaves out (screen text is untrusted: it stays in the log).
-func (t *Tasks) trackIdle(d *Data, l *Lease, s Signal, now float64) bool {
+// trackIdle is trackLeaseIdle that collects a new stall for the watcher's log, with the lines above the
+// input box that the owner's notice leaves out (screen text is untrusted: it stays in the log).
+func (t *Tasks) trackIdle(d *Data, l *Lease, s Signal, now float64, stallLines *[]string) bool {
 	had := l.Stall != nil
 	changed := trackLeaseIdle(d, l, s, now)
-	if !had && l.Stall != nil && t.stallSay != nil {
-		t.stallSay(fmt.Sprintf("stall %s (%s): %s", l.ID, l.Pane, s.Evidence))
+	if !had && l.Stall != nil && stallLines != nil {
+		*stallLines = append(*stallLines, fmt.Sprintf("stall %s (%s): %s", l.ID, l.Pane, s.Evidence))
 		for _, ln := range s.Tail {
-			t.stallSay("  | " + ln)
+			*stallLines = append(*stallLines, "  | "+ln)
 		}
 	}
 	return changed
@@ -625,14 +648,14 @@ func childWork(d *Data, parentLease string) (working bool, stalled []string) {
 }
 
 // applyPane records a signal of a pane no running task holds on the pane's lease, as apply does on a task.
-func (t *Tasks) applyPane(d *Data, s Signal, notify bool, now float64) bool {
+func (t *Tasks) applyPane(d *Data, s Signal, notify bool, now float64, stallLines *[]string) bool {
 	l := d.Leases[s.Lease]
 	if l == nil || l.State != "active" || paneHeld(d, l) || (s.At > 0 && s.At < l.AnsweredAt) {
 		return false
 	}
 	changed := false
 	if notify && effectiveStallAfter(d, l) > 0 {
-		if t.trackIdle(d, l, s, now) {
+		if t.trackIdle(d, l, s, now, stallLines) {
 			changed = true
 		}
 	}

@@ -184,8 +184,12 @@ func (a *App) printProfileTest(res harness.ProfileTestResult) {
 		fmt.Fprintf(a.Out, "input:            not found\n")
 	}
 	fmt.Fprintf(a.Out, "busy:             %t (footer=%t, above=%t)\n", res.Busy, res.BusyFooter, res.BusyAbove)
+	fmt.Fprintf(a.Out, "idle_footer:      %t\n", res.IdleFooter)
 	if len(res.MatchedBusy) > 0 {
 		fmt.Fprintf(a.Out, "matched_busy:     %s\n", strings.Join(res.MatchedBusy, " | "))
+	}
+	if len(res.MatchedIdle) > 0 {
+		fmt.Fprintf(a.Out, "matched_idle:     %s\n", strings.Join(res.MatchedIdle, " | "))
 	}
 	if res.Dialog != nil {
 		fmt.Fprintf(a.Out, "dialog:           %s (fp=%s, options=%d, selected=%d)\n",
@@ -194,8 +198,8 @@ func (a *App) printProfileTest(res harness.ProfileTestResult) {
 		fmt.Fprintf(a.Out, "dialog:           none\n")
 	}
 	if res.Trust != nil {
-		fmt.Fprintf(a.Out, "trust:            detected (yes_line=%d, no_line=%d, yes_selected=%t)\n",
-			res.Trust.Yes, res.Trust.No, res.Trust.YesSelected)
+		fmt.Fprintf(a.Out, "trust:            detected (yes_line=%d, no_line=%d, selected=%d, yes_selected=%t)\n",
+			res.Trust.Yes, res.Trust.No, res.Trust.Selected, res.Trust.YesSelected)
 	} else {
 		fmt.Fprintf(a.Out, "trust:            none\n")
 	}

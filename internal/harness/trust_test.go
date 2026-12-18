@@ -324,3 +324,85 @@ func TestAgyAcceptTrustYesSelectedAndMoved(t *testing.T) {
 		}
 	})
 }
+
+type codexTrustBackend struct {
+	*termtest.Fake
+}
+
+func (c *codexTrustBackend) NativeStatus(p *term.Pane) string {
+	if st := c.Fake.State[p.ID]; st != nil && st.Trust.Waiting() {
+		return "waiting: Waiting for approval"
+	}
+	return c.Fake.NativeStatus(p)
+}
+
+func TestCodexAcceptTrustMovesFromAdjacentOptions(t *testing.T) {
+	t.Run("starts on review hooks (1 -> down -> 2 -> enter)", func(t *testing.T) {
+		r, roots := trustRig(t, "/w")
+		cb := &codexTrustBackend{Fake: r.b}
+		r.tasks.Backend = cb
+		r.tasks.Factory = func(string, map[string]string) (term.Backend, error) { return cb, nil }
+		var pane *term.Pane
+		r.tasks.spawnHook = func(p *term.Pane) {
+			pane = p
+			r.b.State[p.ID].Trust = &termtest.Trust{CodexHooks: true, Selected: 0, Lag: 2}
+		}
+		x, err := r.new(t, nil, NewOpts{Harness: "codex", Trust: roots})
+		if err != nil || x.Status != "running" {
+			t.Fatalf("%+v %v", x, err)
+		}
+		if !r.b.State[pane.ID].Trust.Accepted {
+			t.Fatal("the codex hooks trust prompt was not accepted")
+		}
+		keys := strings.Join(keysOn(r, pane.ID), " ")
+		if !strings.HasPrefix(keys, "down enter") || strings.ContainsAny(keys, "0123456789") {
+			t.Fatalf("expected down enter without digits, got %q", keys)
+		}
+		entries, _, _ := (&Journal{Root: r.reg.Root}).Read(Filter{})
+		found := false
+		for _, e := range entries {
+			if e.Event == "trust" && e.Error == "" && strings.Contains(e.Text, "/w (root /w)") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("no trust entry recorded: %+v", entries)
+		}
+	})
+
+	t.Run("starts on no (3 -> up -> 2 -> enter)", func(t *testing.T) {
+		r, roots := trustRig(t, "/w")
+		cb := &codexTrustBackend{Fake: r.b}
+		r.tasks.Backend = cb
+		r.tasks.Factory = func(string, map[string]string) (term.Backend, error) { return cb, nil }
+		var pane *term.Pane
+		r.tasks.spawnHook = func(p *term.Pane) {
+			pane = p
+			r.b.State[p.ID].Trust = &termtest.Trust{CodexHooks: true, Selected: 2, Lag: 1}
+		}
+		x, err := r.new(t, nil, NewOpts{Harness: "codex", Trust: roots})
+		if err != nil || x.Status != "running" {
+			t.Fatalf("%+v %v", x, err)
+		}
+		if got := strings.Join(keysOn(r, pane.ID), " "); !strings.HasPrefix(got, "up enter") {
+			t.Fatalf("expected up enter from option 3, got %q", got)
+		}
+	})
+
+	t.Run("outside root refused", func(t *testing.T) {
+		r, roots := trustRig(t, "/other")
+		cb := &codexTrustBackend{Fake: r.b}
+		r.tasks.Backend = cb
+		r.tasks.Factory = func(string, map[string]string) (term.Backend, error) { return cb, nil }
+		var pane *term.Pane
+		r.tasks.spawnHook = func(p *term.Pane) {
+			pane = p
+			r.b.State[p.ID].Trust = &termtest.Trust{CodexHooks: true, Selected: 0}
+		}
+		_, err := r.new(t, nil, NewOpts{Harness: "codex", Trust: roots})
+		wantCode(t, err, term.CodeGuard)
+		if k := keysOn(r, pane.ID); len(k) != 0 || !r.b.State[pane.ID].Trust.Waiting() {
+			t.Fatalf("pressed %q or exited unexpectedly", k)
+		}
+	})
+}

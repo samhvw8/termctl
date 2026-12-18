@@ -35,6 +35,7 @@ Before the journal, harness-ops kept its history in three places, and none of th
 | Event | Written by | Holds |
 |---|---|---|
 | `msg` | `Ops.Msg` (msg, task send, delivered report, scope notice) | the full text, or first 200 chars and `file`; `scope` when sent to or delivered for an attached Scope; `status: queued` when target working; `key`/`id` when set |
+| `msg.queued` | `Tasks.QueueMsg` (`send --queue` / watched `send`) | written immediately on enqueue with `status: queued`, `text` preview, `file`, `scope`, and `key` before the watcher delivers the batched `msg` |
 | `ack` | `Tasks.Ack` (`harness-ops ack`) | the receiver's note; `task` for a deferred task, `id` for a deferred message; `to` is the owner or the sender |
 | `spawn` | `Ops.Spawn` | the harness and the first prompt (or its file); `status: transfer` with `spawn --transfer` |
 | `slash`, `interrupt` | `Ops.Slash` (also each `/clear`), `Ops.Interrupt` | the command, the keys |
@@ -64,14 +65,14 @@ Rules:
 
 # Idempotency key
 
-`harness-ops msg` (and `send`) keys each message: `MsgKey`, the first 16 hex characters of SHA-256 over the sender's address, the target pane's ID and the message text (the user's text, without a deferred suffix). Before anything is typed, `Ops.Msg` looks for a `msg` entry with that key from the last 10 minutes (`keyWindow`); one found refuses the send with exit 6, naming when the first went and `--again`, which sends it anyway. The key is stored only on an entry whose line was typed: a send refused before typing (a draft, exit 4, records no entry at all) or failed before typing (an error from the terminal) does not count. Notices delivered by the watcher and `task done`, `task send`, `slash` and the adopt message are not keyed: notices have their own dedup, and a task round is a new message by design. The look reads the journal from its end in 64 KB blocks (`scanBack`) and stops 60 s before the window, so it costs the same however long the journal is. Tests: `TestSameMessageTwiceIsRefused`, `TestAKeyIsKeptOnlyOnceTyped`, `TestFindKeyReadsAcrossBlocks`.
+`harness-ops msg` (and `send`) keys each message: `MsgKey`, the first 16 hex characters of SHA-256 over the sender's address, the target pane's ID and the message text (the user's text, without a deferred suffix). Before anything is typed, `Ops.Msg` and `Tasks.QueueMsg` look for a `msg` or `msg.queued` entry with that key from the last 10 minutes (`keyWindow`); one found refuses the send with exit 6, naming when the first went and `--again`, which sends it anyway. The key is stored on `msg.queued` once enqueued and on `msg` only when its line was typed: a send refused before typing (a draft, exit 4, records no entry at all) or failed before typing (an error from the terminal) does not count. Notices delivered by the watcher and `task done`, `task send`, `slash` and the adopt message are not keyed: notices have their own dedup, and a task round is a new message by design. The look reads the journal from its end in 64 KB blocks (`scanBack`) and stops 60 s before the window, so it costs the same however long the journal is. Tests: `TestSameMessageTwiceIsRefused`, `TestAKeyIsKeptOnlyOnceTyped`, `TestFindKeyReadsAcrossBlocks`, `TestQueueMsgJournalsImmediatelyAndPreventsDuplicate`.
 
 # Commands
 
 - `harness-ops log [--project DIR] [--task ID] [--scope NAME|ID] [--pane ID] [--since 2h|3d|DATE] [-n N] [--json]`: the timeline, oldest first, the last 50 by default. Prints `[scope <sID>]` when an entry has `scope` and no `task` (and unscoped). One row per entry: local time, project (when unfiltered), event, `from → to`, task/scope, status, text on one line, file. Unreadable lines are counted on stderr, never hidden.
 - `harness-ops resume (TASK-ID | SCOPE | DIR) [--tree]`:
   - `TASK-ID` / `SCOPE`: full state, last report/progress, brief or `about`, open child tasks (`--tree`: one compact line per descendant scope/task), and full `Filter{Task}` / `Filter{Scope}` timeline.
-  - `DIR` (`.` is the caller's project): mixed Scopes and open Tasks in the project (`--tree`: Scopes with child tasks nested alongside standalone Tasks), notes, and last `n` (default 30) entries.
+  - `DIR` (`.` is the caller's project): mixed Scopes and active Tasks under `## Tasks not closed`, separate `## Dead tasks not closed` (`failed`/`exited`/`lost`) with close command hint (`--tree`: Scopes with child tasks nested alongside standalone Tasks), notes, and last `n` (default 30) entries.
 - `harness-ops note WHAT (TEXT... | --file F | stdin)`: files a text in the caller's project folder, journals it, and prints the path. `--file F` may come before or after WHAT; after WHAT it must be the next word, so a text that mentions `--file` stays text. Leads write job briefs with it instead of naming files by hand.
 
 # Not done

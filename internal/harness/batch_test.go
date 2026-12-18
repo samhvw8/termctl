@@ -510,3 +510,69 @@ func TestBatchAutoHardCapPreventsStarvation(t *testing.T) {
 		t.Fatalf("at hard cap (elapsed=%.2f): expected flush of 7, got n=%d err=%v", r.clock.Now()-t0, n, err)
 	}
 }
+
+func TestQueueMsgJournalsImmediatelyAndPreventsDuplicate(t *testing.T) {
+	r := newRig(t)
+	r.tasks.BatchWindow = 0 // even with BatchWindow 0, QueueMsg with wakeable watcher queues first
+	holdWakeableWatcher(t, r.tasks, r.owner.ID)
+
+	sender := r.other
+	ops := NewOps(r.b, sender, r.clock, r.tasks.Reg.Root)
+	ops.Scope = "s123456"
+	tag, err := ops.Tag()
+	if err != nil {
+		t.Fatal(err)
+	}
+	longBody := strings.Repeat("line\n", 5) + "end"
+	key := MsgKey(sender.Address(), r.owner.ID, longBody)
+
+	delivered, err := r.tasks.QueueMsg(ops, r.owner, nil, longBody, tag, key, false)
+	if err != nil || delivered {
+		t.Fatalf("QueueMsg: delivered=%v err=%v", delivered, err)
+	}
+
+	// Immediately visible in journal before FlushOwner delivers it.
+	entries, _, err := ops.Journal.Read(Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queuedEntry *Entry
+	for i := range entries {
+		if entries[i].Event == "msg.queued" {
+			queuedEntry = &entries[i]
+		}
+	}
+	if queuedEntry == nil {
+		t.Fatalf("expected immediate msg.queued journal entry, got %+v", entries)
+	}
+	if queuedEntry.Status != "queued" || queuedEntry.Key != key || queuedEntry.Scope != "s123456" || queuedEntry.File == "" {
+		t.Fatalf("unexpected msg.queued entry: %+v", *queuedEntry)
+	}
+
+	// Duplicate send while still queued is caught by FindKey.
+	if _, err := r.tasks.QueueMsg(ops, r.owner, nil, longBody, tag, key, false); !isCode(err, 6) {
+		t.Fatalf("expected CodeGuard on duplicate queued msg, got %v", err)
+	}
+
+	// Now flush and verify both msg.queued and delivered msg exist in chronological order.
+	r.clock.T += 1.0
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 1 {
+		t.Fatalf("FlushOwner: n=%d err=%v", n, err)
+	}
+	entries, _, err = ops.Journal.Read(Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idxQueued, idxMsg := -1, -1
+	for i, e := range entries {
+		if e.Event == "msg.queued" {
+			idxQueued = i
+		}
+		if e.Event == "msg" && e.To == r.owner.Address() {
+			idxMsg = i
+		}
+	}
+	if idxQueued < 0 || idxMsg < 0 || idxQueued >= idxMsg {
+		t.Fatalf("expected msg.queued before msg, got idxQueued=%d idxMsg=%d entries=%+v", idxQueued, idxMsg, entries)
+	}
+}

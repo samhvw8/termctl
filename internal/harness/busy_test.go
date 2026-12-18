@@ -1,11 +1,13 @@
 package harness
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/samhvw8/termctl/internal/term"
+	"github.com/samhvw8/termctl/internal/termtest"
 )
 
 // claudeTaskBoxBusy is a real Claude Code 2.1.335 screen (task t68126d, 2026-12-04) whose task box sits
@@ -105,5 +107,191 @@ func TestStallNoticeNamesTheStatus(t *testing.T) {
 	notes := stallNotes(r)
 	if want := "(evidence: status=idle, screen=not-busy, view=unchanged)"; len(notes) != 1 || !strings.Contains(notes[0], want) {
 		t.Fatalf("notes %q, want one with %q", notes, want)
+	}
+}
+
+type agyFooterBackend struct {
+	*termtest.Fake
+	footers map[string][]string
+}
+
+func (a *agyFooterBackend) Capture(p *term.Pane, n int) ([]string, error) {
+	lines, err := a.Fake.Capture(p, n)
+	if err != nil {
+		return nil, err
+	}
+	if f := a.footers[p.ID]; len(f) > 0 {
+		lines = append(lines, f...)
+	}
+	return lines, nil
+}
+
+func TestAgyFooterIdleOverridesStaleNativeWorking(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	rule := strings.Repeat("─", 40)
+	ab := &agyFooterBackend{
+		Fake: r.b,
+		footers: map[string][]string{
+			r.owner.ID: {
+				"  ● [15:45:47] bash teams-watch.sh 900 running",
+				rule,
+				"◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Task | v 1.5.32",
+			},
+		},
+	}
+	r.tasks.Backend = ab
+	r.tasks.Factory = func(string, map[string]string) (term.Backend, error) { return ab, nil }
+	r.owner.Process = "agy"
+	r.b.Natives[r.owner.ID] = "working: Claude Session Setup And Agents Deployment"
+	holdWakeableWatcher(t, r.tasks, r.owner.ID)
+
+	x := r.mustNew(t, nil, NewOpts{Title: "worker"})
+	if _, err := r.as(r.pane(x)).Done(x.ID, "ok", "finished fast", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Stale native "working" must be overridden by ✻ idle footer -> delivers immediately (not held 600s).
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 1 {
+		t.Fatalf("FlushOwner with ✻ idle footer: n=%d err=%v (expected immediate delivery)", n, err)
+	}
+	if len(r.b.Texts(r.owner.ID)) != 1 {
+		t.Fatalf("expected 1 delivered notice, got %v", r.b.Texts(r.owner.ID))
+	}
+
+	ops := NewOps(ab, nil, r.clock, r.tasks.Reg.Root)
+	if err := ops.WaitIdle(r.owner, 2, Profiles["agy"]); err != nil {
+		t.Fatalf("WaitIdle with ✻ idle footer failed: %v", err)
+	}
+	if got := ops.Status(r.owner, r.b.Natives[r.owner.ID]); got != "idle" {
+		t.Fatalf("Ops.Status = %q, want idle", got)
+	}
+
+	// Native "blocked" must NEVER be overridden by footer idle.
+	r.b.Natives[r.owner.ID] = "blocked: Run command?"
+	if busy, err := ops.busy(r.owner, Profiles["agy"]); err != nil || !busy {
+		t.Fatalf("native blocked must stay busy: busy=%v err=%v", busy, err)
+	}
+
+	// Live ✻ working footer must still hold notices before idleWait.
+	r.b.Natives[r.owner.ID] = "working: running"
+	r.b.State[r.owner.ID].Log = []string{"⣷  Working..."}
+	ab.footers[r.owner.ID] = []string{
+		"◆ Orchestrator (Neon) | ◎ Auto | ✻ working | # Task | v 1.6.0",
+	}
+	x2 := r.mustNew(t, nil, NewOpts{Title: "worker2"})
+	if _, err := r.as(r.pane(x2)).Done(x2.ID, "ok", "second", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 0 {
+		t.Fatalf("FlushOwner while ✻ working footer active: n=%d err=%v, want 0 (held)", n, err)
+	}
+}
+
+func TestAgyFooterIdleSuppressesStaleAboveDisagree(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.other.Process = "agy"
+	ab := &agyFooterBackend{
+		Fake: r.b,
+		footers: map[string][]string{
+			r.other.ID: {
+				"◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Done | v 1.5.32",
+			},
+		},
+	}
+	r.tasks.Backend = ab
+	r.tasks.Factory = func(string, map[string]string) (term.Backend, error) { return ab, nil }
+	if _, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "worker-agy"}); err != nil {
+		t.Fatal(err)
+	}
+	r.b.State[r.other.ID].Log = []string{
+		"Quoted line: esc to cancel in previous output",
+	}
+	r.b.Statuses = map[string]term.ProgramStatus{r.other.ID: {State: "done"}}
+
+	d := r.data()
+	leases := []*Lease{paneLease(d, r.other.ID)}
+	sigs := screenSource{r.tasks}.Signals(leases)
+	if len(sigs) != 1 {
+		t.Fatalf("got %d signals, want 1", len(sigs))
+	}
+	if sigs[0].Working || sigs[0].Disagree || !sigs[0].Idle {
+		t.Fatalf("unexpected signal for idle agy with quoted busy text: %+v", sigs[0])
+	}
+}
+
+func TestStallLoggedExactlyOnce(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := idleClaudeTask(t, r)
+	var logs []string
+	r.tasks.stallSay = func(msg string) {
+		logs = append(logs, msg)
+	}
+	d := r.data()
+	l := d.leaseOf(d.Jobs[x.ID])
+	sig := Signal{
+		Task:     x.ID,
+		Lease:    l.ID,
+		Pane:     l.Pane,
+		Kind:     "clear",
+		Idle:     true,
+		At:       r.clock.Now(),
+		Evidence: "status=none, screen=not-busy, view=unchanged",
+		Tail:     []string{"last line"},
+	}
+	if err := r.tasks.apply([]Signal{sig}, true); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.T += stallAfter + 5
+	sig.At = r.clock.Now()
+	if err := r.tasks.apply([]Signal{sig}, true); err != nil {
+		t.Fatal(err)
+	}
+	stallHeaders := 0
+	for _, ln := range logs {
+		if strings.HasPrefix(ln, "stall ") {
+			stallHeaders++
+		}
+	}
+	if stallHeaders != 1 {
+		t.Fatalf("expected exactly 1 stall header logged, got %d: %v", stallHeaders, logs)
+	}
+}
+
+func TestIdleOnlyMsgSkipsDraftWarningWhileUncalibratedCodexIsBusy(t *testing.T) {
+	r := newRig(t)
+	r.other.Process = "codex"
+	r.b.State[r.other.ID].Log = []string{
+		"• Running tests...",
+		"  esc to interrupt",
+	}
+	r.b.Natives[r.other.ID] = "working"
+
+	var warns []string
+	old := Warn
+	Warn = func(m string) { warns = append(warns, m) }
+	defer func() { Warn = old }()
+
+	ops := r.tasks.ops(r.b, r.owner)
+	for i := 0; i < 3; i++ {
+		_, err := ops.Msg(r.other, "notice text", MsgOpts{IdleOnly: true})
+		if !errors.Is(err, ErrBusy) {
+			t.Fatalf("try %d: got %v, want ErrBusy", i, err)
+		}
+	}
+	for _, w := range warns {
+		if strings.Contains(w, "cannot read the input line") {
+			t.Fatalf("unexpected draft warning while busy under IdleOnly: %v", warns)
+		}
+	}
+
+	// Once idle on an uncalibrated pane without prompt match, delivery works with one uncalibrated draft warning.
+	r.b.Natives[r.other.ID] = "idle"
+	if _, err := ops.Msg(r.other, "notice text", MsgOpts{IdleOnly: true}); err != nil {
+		t.Fatalf("idle codex delivery failed: %v", err)
+	}
+	if !r.b.Has("text", r.other.ID) {
+		t.Fatal("expected message typed once codex turned idle")
 	}
 }

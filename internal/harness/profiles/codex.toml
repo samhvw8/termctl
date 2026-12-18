@@ -6,3 +6,11 @@ interrupt_keys = ["escape"]
 
 [input]
 kind = "generic"
+
+[trust]
+yes_line = '^\s*(›\s*)?(2\.\s*)?Trust all and continue\s*$'
+no_line = '^\s*(›\s*)?(3\.\s*)?Continue without trusting(\s|$)'
+other_lines = ['^\s*(›\s*)?(1\.\s*)?Review hooks\s*$']
+order = "yes_above_no"
+marker = "›"
+footer = "enter confirm"

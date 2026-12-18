@@ -103,10 +103,11 @@ func trustRootOf(roots []string, dir string) string {
 	return ""
 }
 
-// TrustScreen is a folder-trust prompt on screen: the line indexes of its two choices, and which one
-// is selected.
+// TrustScreen is a folder-trust prompt on screen: the line indexes of its yes/no choices and current
+// selection, and whether the yes choice is selected.
 type TrustScreen struct {
 	No, Yes     int
+	Selected    int
 	YesSelected bool
 }
 
@@ -115,14 +116,16 @@ var (
 	trustYesLine = regexp.MustCompile(`^\s*(❯\s*)?(\d+\.\s*)?Yes, I trust this folder\s*$`)
 )
 
-// trustSpec describes a folder-trust prompt declaratively: the choice line patterns, their order
-// ("no_above_yes" or "yes_above_no"), the selection mark prefix, and a substring on the footer line.
+// trustSpec describes a folder-trust prompt declaratively: the choice line patterns, optional adjacent
+// option patterns, their order ("no_above_yes" or "yes_above_no"), the selection mark prefix, and a
+// substring on the footer line.
 type trustSpec struct {
-	yesLine *regexp.Regexp
-	noLine  *regexp.Regexp
-	order   string
-	marker  string
-	footer  string
+	yesLine    *regexp.Regexp
+	noLine     *regexp.Regexp
+	otherLines []*regexp.Regexp
+	order      string
+	marker     string
+	footer     string
 }
 
 var claudeTrustSpec = trustSpec{
@@ -149,6 +152,7 @@ func readTrustScreen(lines []string, spec trustSpec) *TrustScreen {
 		tail = tail[len(tail)-20:]
 	}
 	no, yes, footer := -1, -1, -1
+	otherIdx := make([]bool, len(tail))
 	for i, ln := range tail {
 		switch {
 		case spec.noLine.MatchString(ln):
@@ -161,6 +165,8 @@ func readTrustScreen(lines []string, spec trustSpec) *TrustScreen {
 				return nil
 			}
 			yes = i
+		case matchesAny(spec.otherLines, ln):
+			otherIdx[i] = true
 		case strings.Contains(ln, spec.footer):
 			footer = i
 		}
@@ -180,23 +186,38 @@ func readTrustScreen(lines []string, spec trustSpec) *TrustScreen {
 	default:
 		return nil
 	}
+	for top > 0 && otherIdx[top-1] {
+		top--
+	}
+	for bottom+1 < len(tail) && otherIdx[bottom+1] {
+		bottom++
+	}
 	if footer < bottom {
 		return nil
 	}
 	hasMark := func(ln string) bool {
 		return strings.HasPrefix(strings.TrimLeft(ln, " \t"), spec.marker)
 	}
-	marks := 0
+	marks, selected := 0, -1
 	for i := top; i <= footer && i < len(tail); i++ {
 		if hasMark(tail[i]) {
 			marks++
+			selected = i
 		}
 	}
-	noSel, yesSel := hasMark(tail[no]), hasMark(tail[yes])
-	if marks != 1 || noSel == yesSel {
+	if marks != 1 || selected < top || selected > bottom {
 		return nil
 	}
-	return &TrustScreen{No: no, Yes: yes, YesSelected: yesSel}
+	return &TrustScreen{No: no, Yes: yes, Selected: selected, YesSelected: selected == yes}
+}
+
+func matchesAny(res []*regexp.Regexp, ln string) bool {
+	for _, re := range res {
+		if re.MatchString(ln) {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *Ops) readTrust(p *term.Pane, prof *Profile) (*TrustScreen, error) {
@@ -233,11 +254,16 @@ func (o *Ops) acceptTrust(p *term.Pane, prof *Profile, cwd string, roots *TrustR
 	e.Text = fmt.Sprintf("Yes, I trust this folder: %s (root %s)", cwd, root)
 	defer func() { o.Journal.Record(e) }()
 	fail := func(err error) error { e.Error = err.Error(); return err }
-	if !s.YesSelected {
+	cur := s
+	for steps := 0; !cur.YesSelected; steps++ {
+		if steps >= 8 {
+			return fail(term.BackendErr("the selection on %s did not reach the trust choice after %d arrow keys; Enter was not pressed", p.Address(), steps))
+		}
 		key := "down"
-		if s.Yes < s.No {
+		if cur.Yes < cur.Selected {
 			key = "up"
 		}
+		prevSel := cur.Selected
 		if err := o.Backend.SendKey(p, key); err != nil {
 			return fail(err)
 		}
@@ -250,7 +276,8 @@ func (o *Ops) acceptTrust(p *term.Pane, prof *Profile, cwd string, roots *TrustR
 			if now == nil {
 				return fail(term.BackendErr("the trust prompt on %s changed while choosing; Enter was not pressed", p.Address()))
 			}
-			if now.YesSelected {
+			if now.YesSelected || now.Selected != prevSel {
+				cur = now
 				break
 			}
 			if waited >= selectLook {
