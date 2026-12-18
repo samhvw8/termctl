@@ -65,6 +65,8 @@ func TestMain(m *testing.M) {
 		{filepath.Join(dir, "harness-ops"), "../cmd/harness-ops", opsTags},
 		{filepath.Join(dir, "termctl"), "../cmd/termctl", ""},
 		{filepath.Join(dir, "fakeharness"), "../internal/termtest/fakeharness", ""},
+		{filepath.Join(dir, "termctl-chan-telegram"), "../cmd/termctl-chan-telegram", ""},
+		{filepath.Join(dir, "termctl-chan-teams"), "../cmd/termctl-chan-teams", ""},
 	}
 	errs := make([]error, len(builds))
 	outs := make([][]byte, len(builds))
