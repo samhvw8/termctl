@@ -244,7 +244,12 @@ func TestReportFlagsBeforeAfterAndLiteralAndJobRefusal(t *testing.T) {
 	// Switch sender to target pane.
 	e.app.OpenSender = func(*Options, term.Backend) (*term.Pane, error) { return targetPane, nil }
 
-	code, out, stderr := e.run("report", "halfway", "done", "--notify")
+	code, out, stderr := e.run("report", "silent", "milestone")
+	if code != 0 || !strings.Contains(out, "reported on scope worker-scope") || !strings.Contains(out, "recorded silently; pass --notify to wake lead") {
+		t.Fatalf("report without --notify: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+
+	code, out, stderr = e.run("report", "halfway", "done", "--notify")
 	if code != 0 || !strings.Contains(out, "reported on scope worker-scope") || !strings.Contains(out, "lead notice queued") {
 		t.Fatalf("report trailing --notify: code=%d out=%q stderr=%q", code, out, stderr)
 	}
@@ -460,6 +465,21 @@ func TestHarnessUsageListsScopeCommandsAndFlags(t *testing.T) {
 	} {
 		if !strings.Contains(u, want) {
 			t.Fatalf("harnessUsage missing %q:\n%s", want, u)
+		}
+	}
+}
+
+func TestServeRefusesIsolatedStateWithoutBackendOrOverride(t *testing.T) {
+	e := newScopeEnv(t)
+	e.app.Factory = nil
+	for _, args := range [][]string{
+		{"serve", "--listen", "127.0.0.1:0"},
+		{"ui"},
+		{"bridge"},
+	} {
+		code, _, stderr := e.run(args...)
+		if code != 6 || !strings.Contains(stderr, "isolated state dir") {
+			t.Fatalf("expected exit 6 isolation guard on %v, got code=%d stderr=%q", args, code, stderr)
 		}
 	}
 }

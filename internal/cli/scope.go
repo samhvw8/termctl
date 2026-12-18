@@ -173,6 +173,8 @@ func (a *App) reportCmd(rest, tail []string, dashed bool, o *Options) error {
 		suffix = " (lead pane is gone; report recorded)"
 	case res.Notified:
 		suffix = " (lead notice queued)"
+	default:
+		suffix = " (recorded silently; pass --notify to wake lead)"
 	}
 	fmt.Fprintf(a.Out, "reported on %s%s\n", what, suffix)
 	return nil
