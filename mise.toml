@@ -34,8 +34,8 @@ depends = ["test"]
 run = "okf validate .okf --strict"
 
 [tasks.install]
-description = "Build termctl and harness-ops into ~/.local/bin"
-run = 'go build -o "$HOME/.local/bin/" ./cmd/harness-ops ./cmd/termctl'
+description = "Build termctl, harness-ops, and channel plugins into ~/.local/bin"
+run = 'go build -o "$HOME/.local/bin/" ./cmd/harness-ops ./cmd/termctl ./cmd/termctl-chan-telegram ./cmd/termctl-chan-teams'
 
 [tasks.proto]
 description = "Regenerate the iTerm2 API messages from internal/iterm2api/api.proto"
