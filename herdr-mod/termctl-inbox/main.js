@@ -69,13 +69,10 @@ export default class TermctlInbox extends View {
   }
 
   async runOps(args) {
-    const localBin = `${home()}/.local/bin/harness-ops`;
-    const localRes = await exec(localBin, args, { timeout: 8000 });
-    if (localRes && localRes.code === 0) return localRes;
-    if (localRes && localRes.code !== 127 && !String(localRes.stderr || "").includes("unknown command")) {
-      return localRes;
-    }
-    return exec("harness-ops", args, { timeout: 8000 });
+    const res = await exec("harness-ops", args, { timeout: 8000 });
+    if (res && res.code === 0) return res;
+    if (res && res.code !== 127) return res;
+    return exec(`${home()}/.local/bin/harness-ops`, args, { timeout: 8000 });
   }
 
   refresh(cx) {
