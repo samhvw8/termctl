@@ -618,10 +618,14 @@ func (a *App) resumeProject(project string, d *harness.Data, tasks map[string]*h
 			}
 		}
 	}
-	var open []*harness.Task
+	var open, dead []*harness.Task
 	for _, x := range tasks {
 		if filepath.Clean(x.Project) == filepath.Clean(project) && !x.Closed && x.Status != "done" {
-			open = append(open, x)
+			if x.Status == "running" || x.Status == "ready" || x.Status == "blocked" {
+				open = append(open, x)
+			} else {
+				dead = append(dead, x)
+			}
 		}
 	}
 	sort.Slice(open, func(i, j int) bool { return open[i].Started < open[j].Started })
@@ -647,6 +651,18 @@ func (a *App) resumeProject(project string, d *harness.Data, tasks map[string]*h
 		}
 	}
 	list(open, "")
+	var remDead []*harness.Task
+	for _, x := range dead {
+		if !seen[x.ID] {
+			remDead = append(remDead, x)
+		}
+	}
+	if len(remDead) > 0 {
+		sort.Slice(remDead, func(i, j int) bool { return remDead[i].Started < remDead[j].Started })
+		fmt.Fprintf(w, "\n## Dead tasks not closed (%d)\n\n", len(remDead))
+		list(remDead, "")
+		fmt.Fprintln(w, "\n(close with: harness-ops task close --force <id>)")
+	}
 	entries, err := a.readJournal(harness.Filter{Project: project})
 	if err != nil {
 		return err

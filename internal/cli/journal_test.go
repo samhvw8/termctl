@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/samhvw8/termctl/internal/harness"
+	"github.com/samhvw8/termctl/internal/term"
 )
 
 func TestJournalLogResumeNote(t *testing.T) {
@@ -113,5 +114,67 @@ func TestParseSince(t *testing.T) {
 	}
 	if _, err := parseSince("yesterday", now); err == nil {
 		t.Error("yesterday parsed")
+	}
+}
+
+func TestResumeProjectSeparatesDeadUnclosedTasks(t *testing.T) {
+	e := newEnv(t)
+	e.app.Factory = func(string, map[string]string) (term.Backend, error) { return e.b, nil }
+	code, out, stderr := e.run("task", "new", "generic", "--title", "live-one", "--brief", "still running", "--cwd", "/w", "--command", "fake-cmd", "--timeout", "60")
+	if code != 0 {
+		t.Fatal(out, stderr)
+	}
+	liveID := strings.Fields(out)[0]
+
+	code, out, stderr = e.run("task", "new", "generic", "--title", "dead-one", "--brief", "lost worker", "--cwd", "/w", "--command", "fake-cmd", "--timeout", "60")
+	if code != 0 {
+		t.Fatal(out, stderr)
+	}
+	deadID := strings.Fields(out)[0]
+	code, showOut, stderr := e.run("task", "show", deadID, "--json")
+	if code != 0 {
+		t.Fatal(showOut, stderr)
+	}
+	var tv struct {
+		Pane string `json:"pane"`
+	}
+	if err := json.Unmarshal([]byte(showOut), &tv); err != nil || tv.Pane == "" {
+		t.Fatalf("task show %s: %s (%v)", deadID, showOut, err)
+	}
+	panes, err := e.b.ListPanes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPane := false
+	for _, p := range panes {
+		if p.ID == tv.Pane || p.Address() == tv.Pane {
+			if err := e.b.Close(p); err != nil {
+				t.Fatal(err)
+			}
+			closedPane = true
+			break
+		}
+	}
+	if !closedPane {
+		t.Fatalf("pane %q not found in %v", tv.Pane, panes)
+	}
+	if code, _, stderr := e.run("task", "ls"); code != 0 {
+		t.Fatalf("task ls failed: code=%d stderr=%s", code, stderr)
+	}
+
+	code, out, stderr = e.run("resume", ".")
+	if code != 0 {
+		t.Fatalf("resume .: code=%d stderr=%s", code, stderr)
+	}
+	if !strings.Contains(out, "## Tasks not closed (1)") || !strings.Contains(out, liveID) {
+		t.Fatalf("expected active section with %s:\n%s", liveID, out)
+	}
+	if !strings.Contains(out, "## Dead tasks not closed (1)") || !strings.Contains(out, deadID) ||
+		!strings.Contains(out, "harness-ops task close --force <id>") {
+		t.Fatalf("expected dead section with %s and close hint:\n%s", deadID, out)
+	}
+	openSec := strings.Split(out, "## Dead tasks not closed")[0]
+	if strings.Contains(openSec, deadID) {
+		t.Fatalf("dead task %s leaked into active section:\n%s", deadID, openSec)
 	}
 }
