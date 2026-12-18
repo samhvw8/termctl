@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-18
+* 09:49 **Update**: Focus README.md on capabilities, quick-start recipes, and demos; drop architecture diagram
 * 09:39 **Update**: Add README hero banner and live termctl Layer 1 pane layout demo GIF
 * 07:51 **Update**: Include termctl-chan-telegram and termctl-chan-teams in release dist archives
 * 07:43 **Update**: Refresh README.md with architecture diagram and real TUI + Web Inbox demo GIFs

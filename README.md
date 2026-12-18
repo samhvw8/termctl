@@ -4,90 +4,88 @@
 
 # termctl
 
-Terminal driver and multi-agent orchestrator (`harness-ops`) for coding-agent TUIs, Software Factory workflows, and external chat bridges.
+Drive terminal panes across iTerm2, tmux, Herdr, and Rex, supervise coding-agent sessions with draft/idle safety, and answer agent decisions from your terminal, desktop, phone, Telegram, or MS Teams.
 
 [![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go)](go.mod)
-[![Backends](https://img.shields.io/badge/Backends-iTerm2%20%7C%20tmux%20%7C%20Herdr%20%7C%20Rex-1e293b?style=flat-square)](#backends)
-[![Plugins](https://img.shields.io/badge/Channels-Telegram%20%7C%20Teams%20%7C%20Bun%20SDK-0f766e?style=flat-square)](#3-channel-bridge-telegram-ms-teams--bunts-plugins)
+[![Terminals](https://img.shields.io/badge/Terminals-iTerm2%20%7C%20tmux%20%7C%20Herdr%20%7C%20Rex-1e293b?style=flat-square)](#supported-terminals)
+[![Channels](https://img.shields.io/badge/Channels-Telegram%20%7C%20Teams%20%7C%20Bun%20SDK-0f766e?style=flat-square)](#4-talk-to-your-supervisor-from-telegram-ms-teams-or-bun-plugins)
 [![License: MIT / GPL-2.0-derived](https://img.shields.io/badge/License-MIT%20%2F%20GPL--2.0%20proto-64748b?style=flat-square)](#licence)
+
+```sh
+mise use -g github:samhvw8/termctl   # installs termctl, harness-ops, termctl-chan-telegram, termctl-chan-teams
+```
+
+<details>
+<summary>Build from source or enable iTerm2 API</summary>
+
+```sh
+mise run install   # builds all four Go binaries into ~/.local/bin
+```
+
+Go binaries have zero runtime dependencies (`bun` is optional and only needed for TypeScript plugins in `plugins/`). For iTerm2, turn on **Settings > General > Magic > Enable Python API** (termctl connects with its own Go WebSocket client and runs no Python).
+
+</details>
 
 ---
 
-## Live Demos
+## What You Can Do
 
-### `termctl` Layer 1: Live Pane Layouts (`arrange`, `swap`, `expand`)
+### 1. Move, swap, and expand live panes without restarting processes
+
+Regroup busy shells and coding-agent panes in place. Running processes keep their PID, scrollback, label, and task record across moves (`--where auto` splits your tab up to 12 panes).
 
 ![termctl Layer 1 layout demo](docs/assets/demo-termctl.gif)
 
-Regroup live `tmux`, `iTerm2`, and `Rex` panes (`tiled`, `main-left`, `main-top`, `swap`, `focus-left`, `focus-wrap`, `even`) with **zero** process restarts (`PID` stays identical across moves).
+```sh
+termctl arrange --layout main-left            # 45% main stage left, peers stacked right
+termctl swap api tests                        # trade two live panes (zero restart)
+termctl expand --mode focus-left              # enlarge focused stage while keeping peers visible
+termctl expand active --mode cycle            # bind to a hotkey (e.g. Cmd+Ctrl+Shift+L)
+termctl move worker --to new                  # pop a pane out into its own tab
+```
+
+### 2. Supervise and delegate to coding agents safely
+
+Send prompts only when a pane is idle with no unsent draft, watch workers for permission dialogs, inspect screens as PNGs (`read --image`, 2-3x fewer tokens than text), and spin up blind reviewers.
+
+```sh
+harness-ops ls --mine                         # panes you started, with live status or dialog FP
+harness-ops attach tmux:%1 --name supervisor  # durable scope that survives restarts
+harness-ops task new claude --title "Auth" \
+  --brief "Fix JWT expiry" --cwd ~/repo \
+  --sub-depth 1 --accept-trust                # starts worker, tracks brief, watches dialogs
+harness-ops msg worker "Check test logs"      # refuses drafts (exit 4); queues when busy
+harness-ops answer worker 1 --expect a1b2c3d4 # answer permission prompt safely without raw digits
+harness-ops read worker --image --px 14       # render pane screen to PNG and print its path
+```
+
+### 3. Triage agents from terminal, Herdr Desktop, or phone
+
+Run an oracle-backed factory board (`board`) where workers claim specs without stepping on each other's files, escalate high-risk approvals (`ask`) with markdown previews, and review everything from `ui`, the Herdr Desktop panel, or a mobile browser behind your tunnel.
 
 | Interactive TUI & Herdr Mobile (`harness-ops ui`) | AFK Web Inbox & Live Fleet (`harness-ops serve`) |
 |---|---|
 | ![termctl TUI demo](docs/assets/demo-tui.gif) | ![termctl Web Inbox demo](docs/assets/demo-web.gif) |
-| Split desktop + 50-col mobile views, 1-key Inbox approval, Factory specs, and Fleet screen previews. | Mobile-first SPA with SSE updates, symlink-safe markdown previews, Factory claims, and PNG terminal captures. |
-
----
-
-## Architecture
-
-![termctl and channel bridge architecture](docs/assets/architecture.svg)
-
-- **Layer 1 (`termctl`):** drives live panes, layouts, and ANSI/PNG screen captures across `iTerm2`, `tmux`, `Herdr hc`, and `Rex` without restarting running programs.
-- **Layer 2 (`harness-ops`):** adds draft detection, idle gating, `d.Notices` adaptive batch queuing, permission dialog watchers, durable `Scope` leases, and an append-only journal.
-- **Factory & Decision Inbox:** coordinates parallel workers via an oracle-first claim board (`board.json`) and structured human approval cards (`inbox.json`) shared across TUI, native Herdr Desktop mod, and AFK Web Inbox.
-- **5-Brick Channel Bridge (`chan:<id>`):** routes Telegram, MS Teams, and Bun/TS plugins into bound supervisor scopes or main panes through `d.Notices`, while `harness-ops msg chan:<id>` queues outbound replies with lock-safe backoff retries.
-
----
-
-## Install
+| Split desktop + 50-col mobile views, 1-key Inbox approvals, Factory specs, and Fleet screens. | Mobile-first SPA with live SSE, symlink-safe markdown previews, Factory claims, and PNG captures. |
 
 ```sh
-mise use -g github:samhvw8/termctl   # latest release (macOS or Linux)
-```
-
-From a local checkout:
-
-```sh
-mise run install   # builds termctl, harness-ops, termctl-chan-telegram, termctl-chan-teams into ~/.local/bin
-```
-
-Go binaries have zero runtime dependencies (`bun` is only needed if you run TypeScript plugins under `plugins/`). For iTerm2, enable **Settings > General > Magic > Enable Python API** (termctl uses its own Go WebSocket client and runs no Python).
-
----
-
-## Quick Start
-
-### 1. Supervise Coding Agents
-
-```sh
-harness-ops ls --mine                                  # inspect panes, tasks, and open dialogs
-harness-ops attach tmux:%1 --name supervisor           # durable scope surviving session restarts
-harness-ops task new claude --title "Auth fix" \
-  --brief "Fix JWT expiry check" --cwd ~/repo \
-  --sub-depth 1 --accept-trust
-harness-ops msg worker-a "Check failing test"          # draft-checked + queued via batch-window
-```
-
-### 2. Software Factory & AFK Triage
-
-```sh
-harness-ops board post --title "Harden Teams JWT" \
+harness-ops board post --title "Verify Teams JWT" \
   --oracle "go test -race ./cmd/termctl-chan-teams" \
   --paths "cmd/termctl-chan-teams/jwt.go" --risk high
-harness-ops ask --title "Ship v0.24.0?" \
-  --summary "All 35 E2E checks passed." \
+harness-ops ask --title "Ship v0.25.0?" --summary "All 35 E2E checks passed." \
   --option "*Approve:Deploy staging" --option "Hold:Wait" --risk high
 
-harness-ops ui                                         # interactive terminal UI (desktop + 50-col mobile)
-harness-ops serve --listen 127.0.0.1:7509 --token SECRET   # AFK Web UI (tunnel behind ops.3cxo.work)
-harness-ops herdr-mod install                          # native Herdr Desktop side panel
+harness-ops ui                                # raw TTY dashboard (desktop split + 50-col mobile)
+harness-ops serve --listen 127.0.0.1:7509 --token SECRET   # AFK Web Inbox behind your reverse proxy
+harness-ops herdr-mod install                 # native Herdr Desktop side panel
 ```
 
-### 3. Channel Bridge (Telegram, MS Teams & Bun/TS Plugins)
+### 4. Talk to your supervisor from Telegram, MS Teams, or Bun plugins
 
-Put your routes and plugins in `~/.config/termctl/channels.toml` (or drop executables into `~/.config/termctl/channels/`):
+Hook Telegram, MS Teams, or custom Bun/TypeScript plugins straight into a supervisor pane. Incoming messages wait cleanly behind drafts and bursts (`batch-window`), and agents reply back using the same `msg` command.
 
 ```toml
+# ~/.config/termctl/channels.toml
 default_target = "supervisor"
 flush_interval = "1.5s"
 
@@ -105,44 +103,29 @@ allowed_users = ["29:aad-user-id"]
 env = { TEAMS_HMAC_SECRET = "${TEAMS_HMAC_SECRET}", TEAMS_REPLY_WEBHOOK_URL = "${TEAMS_REPLY_WEBHOOK_URL}" }
 ```
 
-Start the bridge alone or alongside Web Inbox:
-
 ```sh
 harness-ops serve --listen 127.0.0.1:7509 --token "$WEB_TOKEN" --channels-config ~/.config/termctl/channels.toml
-# Inbound messages arrive in your pane tagged "chan:tg-4a91c2 via harness-ops".
-# Reply from any agent pane with the normal msg command:
-harness-ops msg chan:tg-4a91c2 "Staging rollout complete."
+# Message arrives in pane tagged "chan:tg-4a91c2 via harness-ops". Reply with:
+harness-ops msg chan:tg-4a91c2 "Staging deploy is live."
 ```
 
-| Plugin / SDK | Stack | Transport & Highlights |
-|---|---|---|
-| `termctl-chan-telegram` | Zero-dep Go | `getUpdates` long polling (or webhook secret), Forum Topics (`message_thread_id`), group `@mention` filter, 4000-rune chunking, `429 retry_after` nack |
-| `termctl-chan-teams` | Zero-dep Go | Dual mode at `/hooks/teams`: Outgoing Webhook (constant-time HMAC-SHA256) + Workflows reply, or Azure Bot Framework (RS256 JWKS JWT, OAuth2, `serviceUrl` SSRF allowlist) |
-| `plugins/sdk-ts/` + `plugins/chan-template-ts/` | Zero-dep Bun / TS | Runtime extensibility (`defineChannelPlugin` for stdio NDJSON and `connectHTTPChannel` for HTTP+SSE) to add Slack, Lark, or Discord without recompiling |
+| Plugin / SDK | What it gives you |
+|---|---|
+| `termctl-chan-telegram` | Zero-dep Go binary. `getUpdates` long polling or webhook secret, topic threads (`message_thread_id`), `@mention` group filter, 4000-rune chunking, `429 retry_after` backoff. |
+| `termctl-chan-teams` | Zero-dep Go binary. `/hooks/teams` supports Outgoing Webhooks (HMAC-SHA256) + Workflows replies, or Azure Bot Framework (RS256 JWKS JWT, OAuth2, `serviceUrl` domain check). |
+| `plugins/sdk-ts/` | Zero-dep Bun/TypeScript SDK (`defineChannelPlugin` over stdio NDJSON, or `connectHTTPChannel` over HTTP+SSE) with [chan-template-ts](plugins/chan-template-ts/index.ts) for Slack, Lark, or Discord. |
 
 ---
 
-## Pane Movement & Backends
+## Supported Terminals
 
-`move`, `pull`, `swap`, `arrange`, and `expand` regroup running panes while keeping their PID, scrollback, label, task, and registry record intact (`--where auto` splits the caller's tab up to 12 panes).
-
-| Backend | `move`, `pull` | `move --to new` | `swap` | `arrange` / `expand` |
-|---|---|---|---|---|
-| **tmux** | yes (`join-pane`) | yes (`break-pane`) | yes (`swap-pane`) | yes (`select-layout`; `even` = `tiled`) |
-| **iTerm2** (3.7+) | yes (`move_session`) | yes (`move_session_to_new_tab`) | yes (`apply_layout`) | yes (`apply_layout`, even sizes) |
-| **Rex** | yes (`session.move_block`), same session | yes (new window + placeholder closed) | yes (`rex swap`), same session | yes (`resize_pane` for `even`; places blocks) |
-| **Herdr (`hc`)** | no | no | no | no (uses `herdr.space` / `herdr.tab` placement + `termctl_*` labels) |
-| **Ghostty** | no | no | no | unsupported (no screen-read API) |
-
-<a id="backends"></a>
-
-| Backend | Status & Notes |
-|---|---|
-| `iterm2` | Tested. Native Go WebSocket client (`get_session_status`, two-line `mark` titles, role badge/tab colors; no `it2` subprocess). |
-| `tmux` | Tested on a private socket in CI and E2E suites. |
-| `hc` | Tested on private `herdr-core` (`mise run test:hc`). `termctl send-text` refused (`hc send` always submits); uses `harness-ops msg` / `slash`. Blocked programs cannot be messaged (`--force` disallowed). |
-| `rex` | Tested on private Rex server (`mise run test:rex`). Found via `REX_BIN_DIR`, `PATH`, or app bundle. Never starts a server; `--where window` opens a new session. |
-| `ghostty` | Unsupported: exits with `"not supported"` because Ghostty 1.4 exposes no screen read or status events. |
+| Backend | Live Move / Swap / Arrange | Notes |
+|---|---|---|
+| **iTerm2** (3.7+) | Yes (`move_session`, `apply_layout`) | Native Go WebSocket client (`get_session_status`, two-line `mark` titles, role badge/tab colors). No `it2` subprocess. |
+| **tmux** | Yes (`join-pane`, `break-pane`, `swap-pane`, `select-layout`) | Tested on private sockets across unit and E2E suites. |
+| **Herdr (`hc`)** | Placement only (`herdr.space`, `herdr.tab`) | Tested on private `herdr-core` (`mise run test:hc`). Uses `harness-ops msg`/`slash` (`send-text` refused because `hc send` submits); blocked panes disallow `--force`. |
+| **Rex** | Yes (same-session move/swap/resize, `--where window` new session) | Tested on private Rex server (`mise run test:rex`). Found via `REX_BIN_DIR`, `PATH`, or app bundle; updates `block.label` and `window.label`. |
+| **Ghostty** | Unsupported | Exits 1 with `"not supported"` because Ghostty 1.4 exposes no screen read or status events. |
 
 ---
 
@@ -215,7 +198,7 @@ harness-ops herdr-mod <install|status>               # install or check the nati
 </details>
 
 <details>
-<summary>Tasks, Review, Closing Panes & State Directory Rules</summary>
+<summary>Tasks, Blind Review, Closing Panes & State Directory Rules</summary>
 
 A task is one harness session tracked in `~/.local/state/termctl/registry.json` (beside `board.json`, `inbox.json`, and `channels.json`). `task new` starts the harness, submits the brief, and sets the pane label.
 
