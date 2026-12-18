@@ -63,9 +63,16 @@ All three surfaces share `ControlPlane` and never invent separate state files:[^
 | **Herdr Desktop Mod** (`herdr-mod`) | `herdr-mod/termctl-inbox/`, `internal/cli/herdr_mod.go` | Native GPUI mod watching `~/.local/state/termctl` and invoking `harness-ops` | Desktop side panel beside live Herdr terminals[^herdr-mod] |
 | **AFK Web Inbox** (`harness-ops serve`) | `internal/web/`, `internal/cli/serve.go` | Embedded SPA + REST + SSE (`/api/events`) + PNG screens (`internal/look`) | Phone/browser triage behind Pocket ID / Cloudflare Tunnel (`ops.3cxo.work`)[^web] |
 
+- **Herdr Desktop Mod (`herdr-mod`):** `herdr-mod/termctl-inbox/main.js` invokes `~/.local/bin/harness-ops` first and falls back to `"harness-ops"` on `PATH` (when absent or exiting with `"unknown command"`) so stale package-manager installs on `PATH` do not shadow local builds; JSON parsing is guarded per command and errors surface across all three tabs.[^herdr-mod]
+- **Backend scoping (`ControlPlane.Backend`):** when `--backend` or `-L <socket>` is given (`harness-ops serve` or `ui`), `ControlPlane` restricts `ListAllPanes` and `OpenBackend` to that single backend rather than enumerating other desktop backends (`iTerm2`, `hc`, `rex`).[^control]
+- **Terminal & wake-up sanitization:** `harness.SanitizeTerminalText` strips ANSI CSI/OSC sequences, BEL, and C0/C1 control bytes in `FormatReplyNotice`, `ControlPlane.SendPane`, and `tui.Render`, preventing untrusted asks, board specs, or pane titles from injecting escape sequences or extra command lines.[^inbox][^tui]
+
 ## Security guards on `serve`
 
-`web.ValidateConfig` fails closed with exit `2` if `--listen` is non-loopback or `--require-auth` is set without `--token` (`TERMCTL_WEB_TOKEN`) or `--trust-proxy-header`. Mutating `POST` handlers enforce same-origin (`Origin` / `Sec-Fetch-Site`) and constant-time Bearer or HMAC-signed HttpOnly cookie verification.[^web]
+`web.ValidateConfig` fails closed with exit `2` if `--listen` is non-loopback or `--require-auth` is set without `--token` (`TERMCTL_WEB_TOKEN`) or `--trust-proxy-header`.[^web]
+
+- **CSRF & auth checks:** mutating `POST` handlers (including `/api/logout`) verify constant-time `Authorization: Bearer` tokens before bypassing browser checks, enforce strict `Sec-Fetch-Site` (`same-origin` or `none`), and parse `Origin` (or `Referer` when `Origin` is absent) via `url.Parse` to reject scheme mismatches and `user@host` authority tricks.[^web]
+- **Artifact preview containment:** `readSafeArtifactPreview` resolves symlinks (`filepath.EvalSymlinks`), pins previews to configured `--project` (or safe non-system, non-dotfile user project roots via `isSafeProjectRoot`), `stateRoot`, and `~/.cache`/`~/.local/state/agent-ops`, blocks secret paths/extensions (`.env*`, `.ssh`, `*secret*`, `*credential*`, `.pem`, `.key`, `.sqlite*`, `.db`), and rejects NUL-containing binaries.[^web]
 
 [^board]: internal/harness/board.go
 [^inbox]: internal/harness/inbox.go
