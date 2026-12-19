@@ -72,6 +72,7 @@ type OutboxItem struct {
 	NextAt         float64           `json:"next_at"`
 	ClaimedAt      float64           `json:"claimed_at,omitempty"`
 	ClaimPid       int               `json:"claim_pid,omitempty"`
+	ClaimSeq       uint64            `json:"claim_seq,omitempty"`
 	LastError      string            `json:"last_error,omitempty"`
 	CreatedAt      float64           `json:"created_at"`
 	UpdatedAt      float64           `json:"updated_at"`
@@ -220,10 +221,10 @@ func (s *ChannelStore) Update(fn func(*ChannelsData, float64) error) error {
 			return err
 		}
 		now := s.now()
+		pruneChannels(d, now)
 		if err := fn(d, now); err != nil {
 			return err
 		}
-		pruneChannels(d, now)
 		return atomicWriteJSON(s.Root, s.Path, ".channels-", "channel store", d)
 	})
 }
@@ -692,6 +693,7 @@ func (s *ChannelStore) ClaimNextOutbound(adapter string, pid int, leaseSec float
 			}
 			it.ClaimedAt = now
 			it.ClaimPid = pid
+			it.ClaimSeq++
 			it.UpdatedAt = now
 			cp := *it
 			cp.Meta = copyMap(it.Meta)
@@ -713,19 +715,51 @@ func (s *ChannelStore) ClaimNextOutbound(adapter string, pid int, leaseSec float
 	return claimed, nil
 }
 
-// AckOutbound marks an outbox item delivered.
+// AckOutbound marks a pending outbox item delivered.
+// It is idempotent if already "sent" and refuses "dead" items with CodeGuard.
 func (s *ChannelStore) AckOutbound(id string) (*OutboxItem, error) {
+	return s.ackOutbound(id, 0, false)
+}
+
+// AckOutboundFenced marks a pending outbox item delivered only when claimSeq matches the active claim.
+// A retry of the winning claimSeq on an already-"sent" item is an idempotent no-op;
+// any stale claimSeq or "dead" status returns CodeGuard without mutating durable state.
+func (s *ChannelStore) AckOutboundFenced(id string, claimSeq uint64) (*OutboxItem, error) {
+	return s.ackOutbound(id, claimSeq, true)
+}
+
+func (s *ChannelStore) ackOutbound(id string, claimSeq uint64, fenced bool) (*OutboxItem, error) {
 	var out *OutboxItem
+	var changed bool
 	err := s.Update(func(d *ChannelsData, now float64) error {
 		for _, it := range d.Outbox {
 			if it.ID != id {
 				continue
+			}
+			switch it.Status {
+			case "sent":
+				if fenced && (claimSeq == 0 || it.ClaimSeq != claimSeq) {
+					return term.Errf(term.CodeGuard, "stale claim_seq %d for outbox item %s (current %d, status sent)", claimSeq, id, it.ClaimSeq)
+				}
+				cp := *it
+				cp.Meta = copyMap(it.Meta)
+				out = &cp
+				return nil
+			case "dead":
+				return term.Errf(term.CodeGuard, "outbox item %s is dead; replay it before acking", id)
+			case "pending":
+				if fenced && (claimSeq == 0 || it.ClaimSeq != claimSeq || it.ClaimedAt == 0) {
+					return term.Errf(term.CodeGuard, "stale or missing claim_seq %d for outbox item %s (current %d)", claimSeq, id, it.ClaimSeq)
+				}
+			default:
+				return term.Errf(term.CodeGuard, "outbox item %s has unexpected status %q; cannot ack", id, it.Status)
 			}
 			it.Status = "sent"
 			it.ClaimedAt = 0
 			it.ClaimPid = 0
 			it.LastError = ""
 			it.UpdatedAt = now
+			changed = true
 			cp := *it
 			cp.Meta = copyMap(it.Meta)
 			out = &cp
@@ -736,21 +770,40 @@ func (s *ChannelStore) AckOutbound(id string) (*OutboxItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.Journal.Record(Entry{
-		Event: "channel.sent",
-		ID:    out.ID,
-		To:    out.ChanID,
-	})
+	if changed {
+		s.Journal.Record(Entry{
+			Event: "channel.sent",
+			ID:    out.ID,
+			To:    out.ChanID,
+		})
+	}
 	return out, nil
 }
 
-// NackOutbound records a failed delivery and schedules exponential backoff, dead-lettering past MaxAttempts.
+// NackOutbound records a failed delivery on a pending item and schedules exponential backoff,
+// dead-lettering at MaxAttempts. Terminal items ("sent", "dead") are refused with CodeGuard.
 func (s *ChannelStore) NackOutbound(id, errMsg string, retryAfterSec float64) (*OutboxItem, error) {
+	return s.nackOutbound(id, 0, false, errMsg, retryAfterSec)
+}
+
+// NackOutboundFenced records a failed delivery only when the item is "pending" and claimSeq matches
+// the active claim. Stale claimSeq values and terminal states return CodeGuard without mutating state.
+func (s *ChannelStore) NackOutboundFenced(id string, claimSeq uint64, errMsg string, retryAfterSec float64) (*OutboxItem, error) {
+	return s.nackOutbound(id, claimSeq, true, errMsg, retryAfterSec)
+}
+
+func (s *ChannelStore) nackOutbound(id string, claimSeq uint64, fenced bool, errMsg string, retryAfterSec float64) (*OutboxItem, error) {
 	var out *OutboxItem
 	err := s.Update(func(d *ChannelsData, now float64) error {
 		for _, it := range d.Outbox {
 			if it.ID != id {
 				continue
+			}
+			if it.Status != "pending" {
+				return term.Errf(term.CodeGuard, "outbox item %s is %s; cannot nack", id, it.Status)
+			}
+			if fenced && (claimSeq == 0 || it.ClaimSeq != claimSeq || it.ClaimedAt == 0) {
+				return term.Errf(term.CodeGuard, "stale or missing claim_seq %d for outbox item %s (current %d)", claimSeq, id, it.ClaimSeq)
 			}
 			it.Attempts++
 			it.ClaimedAt = 0

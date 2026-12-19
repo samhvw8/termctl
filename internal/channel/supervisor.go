@@ -21,10 +21,28 @@ import (
 const webhookTimeout = 10 * time.Second
 
 type pluginProc struct {
-	cfg   PluginConfig
-	stdin io.WriteCloser
-	mu    sync.Mutex
-	ready bool
+	cfg      PluginConfig
+	stdin    io.WriteCloser
+	mu       sync.Mutex
+	ready    bool
+	inFlight map[string]uint64
+}
+
+func (p *pluginProc) trackInFlight(outboxID string, claimSeq uint64) {
+	p.mu.Lock()
+	if p.inFlight == nil {
+		p.inFlight = map[string]uint64{}
+	}
+	p.inFlight[outboxID] = claimSeq
+	p.mu.Unlock()
+}
+
+func (p *pluginProc) takeInFlight(outboxID string) uint64 {
+	p.mu.Lock()
+	seq := p.inFlight[outboxID]
+	delete(p.inFlight, outboxID)
+	p.mu.Unlock()
+	return seq
 }
 
 func (p *pluginProc) send(f Frame) error {
@@ -176,7 +194,7 @@ func (b *Bridge) runPluginOnce(ctx context.Context, pc PluginConfig) error {
 		return err
 	}
 
-	proc := &pluginProc{cfg: pc, stdin: stdin}
+	proc := &pluginProc{cfg: pc, stdin: stdin, inFlight: map[string]uint64{}}
 	b.mu.Lock()
 	b.procs[pc.Name] = proc
 	b.mu.Unlock()
@@ -249,12 +267,14 @@ func (b *Bridge) handlePluginFrame(proc *pluginProc, f Frame) {
 			b.WakeFlush()
 		}
 	case "ack":
-		if _, err := b.CP.Channels().AckOutbound(f.OutboxID); err != nil {
+		seq := proc.takeInFlight(f.OutboxID)
+		if _, err := b.CP.Channels().AckOutboundFenced(f.OutboxID, seq); err != nil {
 			b.Logf("[%s] ack %s failed: %v", proc.cfg.Name, f.OutboxID, err)
 		}
 		b.WakeOutbound()
 	case "nack":
-		if _, err := b.CP.Channels().NackOutbound(f.OutboxID, f.Error, f.RetryAfter); err != nil {
+		seq := proc.takeInFlight(f.OutboxID)
+		if _, err := b.CP.Channels().NackOutboundFenced(f.OutboxID, seq, f.Error, f.RetryAfter); err != nil {
 			b.Logf("[%s] nack %s failed: %v", proc.cfg.Name, f.OutboxID, err)
 		}
 	case "http_res":
@@ -306,6 +326,7 @@ func (b *Bridge) dispatchReadyOutbound() {
 			if it == nil {
 				break
 			}
+			p.trackInFlight(it.ID, it.ClaimSeq)
 			err = p.send(Frame{
 				Type:     "send",
 				OutboxID: it.ID,
@@ -317,7 +338,8 @@ func (b *Bridge) dispatchReadyOutbound() {
 				Meta:     it.Meta,
 			})
 			if err != nil {
-				_, _ = store.NackOutbound(it.ID, err.Error(), 2)
+				p.takeInFlight(it.ID)
+				_, _ = store.NackOutboundFenced(it.ID, it.ClaimSeq, err.Error(), 2)
 				break
 			}
 		}
