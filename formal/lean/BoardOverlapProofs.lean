@@ -42,21 +42,18 @@ def prefixRel (a b : List Segment) : Bool :=
 
 /-- Returns the longest prefix of complete literal segments strictly before the
     first segment containing glob metacharacters (`wild` or `doublestar`).
-    An empty result `[]` represents `"*"` (unrestricted root prefix). -/
+    An empty result `[]` represents `"*"` (unrestricted root prefix).
+    Note: rooted Go globs like `"/*.go"` fall back to `"*"` in Go (`board.go:265-270`),
+    whereas `[lit "", wild _]` yields `[""]` here (still sound for paths starting with `""`). -/
 def globDirPrefix : GlobPat → List Segment
   | [] => []
   | GlobSeg.lit s :: rest => s :: globDirPrefix rest
   | GlobSeg.wild _ :: _ => []
   | GlobSeg.doublestar :: _ => []
 
-/-- True when a pattern contains any glob metacharacter segment. -/
-def hasGlobMeta : GlobPat → Bool
-  | [] => false
-  | GlobSeg.lit _ :: rest => hasGlobMeta rest
-  | GlobSeg.wild _ :: _ => true
-  | GlobSeg.doublestar :: _ => true
-
-/-- Strips a single trailing `/**` or `/*` wildcard suffix, mirroring Go `stripGlobSuffix`. -/
+/-- Strips a single trailing `/**` or `/*` wildcard suffix, mirroring Go `stripGlobSuffix`.
+    Trust boundary: Lean operates on pre-parsed `GlobSeg` lists assuming Go's `hasGlobMeta`
+    and string splitter classify every `*`, `?`, `[`, and Unix `\` segment as `wild`/`doublestar`. -/
 def stripGlobSuffix : GlobPat → GlobPat
   | [] => []
   | [GlobSeg.doublestar] => []
@@ -284,7 +281,8 @@ theorem release_or_expire_preserves_mutex (claims remaining : List LiveClaim)
   intro c1 hc1 c2 hc2 hproj howner
   exact hinv c1 (hsub c1 hc1) c2 (hsub c2 hc2) hproj howner
 
-/-! ### Empty-owner ownership guard model -/
+/-! ### Empty-owner and foreign-owner ownership guard model
+    Trust boundary: Go calls `strings.TrimSpace(owner)` before passing `callerOwner` here. -/
 
 def canMutateClaim (claimOwner callerOwner : Owner) (force : Bool) : Bool :=
   force || (!callerOwner.isEmpty && (callerOwner == claimOwner))
@@ -310,14 +308,16 @@ theorem board_overlap_core_invariants :
       pathsListOverlap ps1 ps2 = true) ∧
     (∀ claims cand, BoardMutex claims → claimAllowed claims cand → BoardMutex (cand :: claims)) ∧
     (∀ claims remaining, (∀ c ∈ remaining, c ∈ claims) → BoardMutex claims → BoardMutex remaining) ∧
-    (∀ claimOwner, canMutateClaim claimOwner "" false = false) :=
+    (∀ claimOwner, canMutateClaim claimOwner "" false = false) ∧
+    (∀ claimOwner callerOwner, callerOwner ≠ claimOwner → canMutateClaim claimOwner callerOwner false = false) :=
   ⟨pathsOverlap_sound,
    pathsOverlap_symm,
    pathsOverlap_refl,
    pathsListOverlap_sound,
    board_mutual_exclusion_inductive,
    release_or_expire_preserves_mutex,
-   empty_owner_nonforce_refused⟩
+   empty_owner_nonforce_refused,
+   foreign_owner_nonforce_refused⟩
 
 #print axioms board_overlap_core_invariants
 

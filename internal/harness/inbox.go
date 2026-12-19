@@ -486,7 +486,8 @@ func (s *InboxStore) Reply(id string, opts ReplyOpts) (*AskItem, error) {
 
 // Dismiss marks an AskItem as dismissed without an answer.
 func (s *InboxStore) Dismiss(id, by string) (*AskItem, error) {
-	if strings.TrimSpace(by) == "" {
+	by = strings.TrimSpace(by)
+	if by == "" {
 		by = "human"
 	}
 	var item *AskItem
@@ -501,9 +502,7 @@ func (s *InboxStore) Dismiss(id, by string) (*AskItem, error) {
 		it.Status = "dismissed"
 		it.WaiterPID = 0
 		it.UpdatedAt = now
-		if it.Answer == nil {
-			it.Answer = &AskAnswer{Action: "dismissed", By: by, At: now}
-		}
+		it.Answer = &AskAnswer{Action: "dismissed", By: by, At: now}
 		item = it
 		return nil
 	})

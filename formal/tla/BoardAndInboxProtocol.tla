@@ -41,7 +41,7 @@ PathsOverlap(p1, p2) ==
 
 \* Concrete file witness overlap oracle (ground truth).
 \* Concrete file "a/xyb" matches both "a/x*b" and "a/xy*".
-\* Concrete file "a/bar/main.go" matches only "a/bar/*.go".
+\* Concrete file "b/bar/x.go" matches only "b/bar/*.go".
 ConcreteMatches(pat, f) ==
     CASE f = "a/xyb"       -> pat \in {"a/x*b", "a/xy*"}
       [] f = "b/bar/x.go"  -> pat = "b/bar/*.go"
@@ -205,7 +205,7 @@ AskDismiss(a, s) ==
          by |-> s]]
     /\ UNCHANGED <<board, ownershipViolation>>
 
-\* Modeled future TTL expiry for pending asks (Go InboxStore currently has no Expire method).
+\* Aspirational future TTL expiry for pending asks (unimplemented in Go InboxStore).
 AskExpire(a) ==
     /\ a \in AskIds
     /\ ask[a].status = "pending"
@@ -261,6 +261,8 @@ PathMutualExclusion ==
          /\ board[i].owner # board[j].owner)
         => ~ConcreteOverlap(board[i].path, board[j].path)
 
+\* Mutation-testing guard monitor: ~ownershipViolation is tautological on the fixed spec
+\* (it fails only if the Renew/Release ownership guard is removed, as in pre-fix runs).
 ClaimOwnershipIntegrity ==
     /\ ~ownershipViolation
     /\ \A id \in BoardIds :

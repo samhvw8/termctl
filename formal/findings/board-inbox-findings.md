@@ -66,7 +66,7 @@
   - State 2: `AskCreate("a1")` -> `status: "pending"`
   - State 3: `AskReply("a1", "web")` -> `status: "answered", answer: "approve", by: "web"`
   - State 4: `AskDismiss("a1", "tui")` -> `status: "dismissed", answer: "approve", by: "web"`
-- **Fix:** Added `if it.Status != "pending" { return term.Errf(term.CodeGuard, "inbox %s is already %s", id, it.Status) }` inside `InboxStore.Dismiss`.
+- **Fix:** Added `if it.Status != "pending" { return term.Errf(term.CodeGuard, "inbox %s is already %s", id, it.Status) }` inside `InboxStore.Dismiss`, trimmed `by` with `strings.TrimSpace` before storing/logging, and unconditionally overwrote `it.Answer` with the dismissal record (instead of keeping a stale non-nil `Answer` on corrupt `pending` JSON).
 - **Caller check:** `internal/tui/model.go:406` and `internal/web/api.go:337` both propagate errors returned from `DismissAsk`.
 
 ---
@@ -78,7 +78,7 @@
 Constants: `BoardIds = {"b1", "b2"}`, `AskIds = {"a1"}`, `Owners = {"w1", "w2"}`, `Surfaces = {"web", "tui"}`, `MaxTTL = 2`, `MaxAttempts = 2`.
 Modeled paths: `b1` uses `"a/x*b"` (`globDirPrefix = "a"`); `b2` uses either `"a/xy*"` (overlapping, `globDirPrefix = "a"`) or `"b/bar/*.go"` (disjoint, `globDirPrefix = "b/bar"`).
 
-Note: During conformance testing, an initial draft used `"a/bar/*.go"` as the disjoint path for `b2`; Go's conservative `globDirPrefix` correctly refused claiming `"a/bar/*.go"` while `"a/x*b"` (`prefix = "a"`) was live, because `HasPrefix("a/bar", "a/")` is `true`. Updating the modeled disjoint path to `"b/bar/*.go"` aligned the TLA+ spec 1-for-1 with Go's exact `globDirPrefix` behavior.
+Note: During conformance testing, an initial draft used `"a/bar/*.go"` as the disjoint path for `b2`; Go's conservative `globDirPrefix` correctly refused claiming `"a/bar/*.go"` while `"a/x*b"` (`prefix = "a"`) was live, because `HasPrefix("a/bar", "a/")` is `true`. Updating the modeled disjoint path to `"b/bar/*.go"` aligned the modeled disjoint witness with Go's `globDirPrefix`.
 
 | Tool | Exit | States generated | Distinct states | Depth | Liveness | Time |
 |---|---:|---:|---:|---:|---|---:|
@@ -127,3 +127,15 @@ Verified with `mise x http:lean@4.34.1 -- lean formal/lean/BoardOverlapProofs.le
 - `internal/harness/formal_board_conformance_test.go`:
   - `TestFormalBoardAndInboxConformance`: PASS (`0.04s`, 2 traces verified by `everystate conform`)
 - Full suite (`TERMCTL_FORMAL_STRICT=1 go test -race ./internal/harness/... ./internal/cli/... ./internal/tui/...`): PASS (`internal/harness` `19.503s`, `internal/cli` `6.552s`, `internal/tui` `1.384s`)
+
+## Known Model Abstractions / Intentional Gaps
+
+- **`ownershipViolation` monitor:** In `BoardAndInboxProtocol.tla`, `~ownershipViolation` inside `ClaimOwnershipIntegrity` is a mutation-testing guard monitor (it fails only when the `Renew`/`Release` guard is weakened, as in pre-fix runs).
+- **TLA+ path table:** `GlobDirPrefix` uses a 3-entry `CASE` table with `PrefixRel(a, b) == (a = b)` and 2 concrete witness files (`"a/xyb"`, `"b/bar/x.go"`). General `globDirPrefix` soundness over arbitrary patterns is proved in Lean (`BoardOverlapProofs.lean`), and string-level `filepath.Match` checks run in Go property tests.
+- **`ExpiredClaimEventuallyReclaimable`:** Holds under `WF_vars(Expire(id))` because `Renew`/`Release` require `ttlLeft > 0`. In Go, `expireClaims` runs eagerly inside `Read`/`Update`, so `(claimed, ttlLeft = 0)` is never externally observable through `BoardStore` (the conformance test snapshots `b1Pre` before calling `bs.Get()`).
+- **`BoardStore.Release` on non-claimed items:** Go (`board.go:600-613`) skips ownership and `Force` checks whenever `Status != "claimed" || Claim == nil` (allowing unflagged `open -> done` or reopening `done`/`failed` to `open`). TLA+ restricts non-claimed `Release` to `force = TRUE` on `verify`/`needs-human`/`open` (`attempts >= 1`) and treats `done`/`failed` as terminal.
+- **`InboxStore.Reply` force override:** Go `Reply` (`inbox.go:445`) accepts `Force: true` to overwrite `answered`/`dismissed` items, and HTTP `/api/inbox/{id}/reply` (`internal/web/api.go:327`) exposes `req.Force`. TLA+ `AskReply` models non-force resolution only (`pending -> answered`).
+- **`AskExpire`:** Aspirational action in `BoardAndInboxProtocol.tla`; Go `InboxStore` has no TTL or `Expire` method.
+- **Unmodeled board dimensions:** TLA+ omits `sameProject` scoping (all items share one project), same-owner re-claim (TTL reset without incrementing `Attempts`), multi-path slices and empty `Paths`, and Go's unbounded `Attempts` (`MaxAttempts = 2` bounds TLC).
+- **Lean trust boundaries:** `BoardOverlapProofs.lean` takes pre-parsed `GlobSeg` lists (Go's string parser / `hasGlobMeta` is verified by Go tests, not Lean), models `canMutateClaim` after `strings.TrimSpace`, and leaves rooted `"/*.go"` as `[""]` rather than Go's `"*"` fallback.
+- **Coverage note:** TLC actions `Renew` (`0:23300`), `Expire` (`0:2339`), and `Idle` (`0:160`) are enabled (non-dead) and visit already-discovered states (`0` new distinct states).

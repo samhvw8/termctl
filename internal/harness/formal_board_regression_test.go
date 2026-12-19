@@ -206,13 +206,19 @@ func TestInboxDismissCannotOverwriteResolved(t *testing.T) {
 		t.Fatalf("answered item corrupted by Dismiss: status=%s answer=%+v updatedAt=%.0f", got.Status, got.Answer, got.UpdatedAt)
 	}
 
-	// Dismissing a pending item succeeds once, and a second Dismiss is refused.
+	// Dismissing a pending item succeeds once (trimming actor and overwriting any stale Answer), and a second Dismiss is refused.
 	ask2, err := is.Ask(AskOpts{Title: "Cleanup?", Kind: "info", Risk: "low"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := is.Update(func(d *InboxData, _ float64) error {
+		d.Items[ask2.ID].Answer = &AskAnswer{Action: "stale", By: "corrupt", At: 1}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	clk.T = 2030
-	if dis, err := is.Dismiss(ask2.ID, "cli"); err != nil || dis.Status != "dismissed" || dis.Answer == nil || dis.Answer.Action != "dismissed" {
+	if dis, err := is.Dismiss(ask2.ID, "  cli  "); err != nil || dis.Status != "dismissed" || dis.Answer == nil || dis.Answer.Action != "dismissed" || dis.Answer.By != "cli" {
 		t.Fatalf("first Dismiss failed: %+v err=%v", dis, err)
 	}
 	clk.T = 2040
