@@ -1,5 +1,5 @@
 ---------------------- MODULE SubmitAndDialogProtocol ----------------------
-EXTENDS Integers
+EXTENDS Integers, Sequences
 
 (*
   Formal model of termctl's submit/clear-first message flow (internal/harness/ops.go)
@@ -8,11 +8,20 @@ EXTENDS Integers
   Captures:
     - Adversarial TUI environment: harness drop to shell (stale Pane.Process),
       draft left after /clear even with --force, Enter-becomes-newline paste,
-      busy retry loop, dialog TOCTOU close/replacement (fp1 -> fp2),
+      busy retry loop, dialog TOCTOU close/replacement (fp1 -> fp2 or fp2 -> fp1 or none),
       same-fingerprint flips of Ambiguous / Hidden / Truncated / Persist,
       and delayed arrow redraw.
-    - Every safety guard enforced by Ops.Msg and Ops.Answer/Deny.
-    - Liveness: every invocation reaches a terminal exit code in {0,2,4,5,6,7}.
+    - Guard monitors (typedIntoShell, joinedDraftNoForce, joinedClearAndMsg,
+      persistViolation, approvedUnsafe, enteredWrongSel): mutation-testing flags
+      that detect violations if their corresponding guards are removed.
+    - Real key-token trace (keysSent): NeverDigitKeyOnDialog and DenyNeverPressesEnter
+      assert directly over the sequence of keys emitted.
+    - Post-exit-5 retry decision (MsgRetryCheck): records that a caller never
+      auto-resends after an ambiguous exit-5 delivery.
+    - Exit codes match Go: 0 ok, 1 backend/TOCTOU/drift, 2 usage, 4 draft,
+      5 timeout/ambiguous delivery, 6 guard, 7 initial dialog missing/expect mismatch.
+    - Liveness: every invocation reaches a terminal exit code in {0,1,2,4,5,6,7}
+      (and resolves any post-exit-5 retry decision).
 *)
 
 CONSTANTS
@@ -23,7 +32,7 @@ VARIABLES
   (* Common lifecycle *)
   mode,           \* "choose" | "msg" | "dialog" | "done"
   phase,          \* current protocol phase
-  exitCode,       \* -1 while running, else 0 | 2 | 4 | 5 | 6 | 7
+  exitCode,       \* -1 while running, else 0 | 1 | 2 | 4 | 5 | 6 | 7
   envFaults,      \* remaining adversarial environment disruptions
 
   (* Terminal / Ops.Msg state *)
@@ -38,8 +47,9 @@ VARIABLES
   enterAsNewline, \* BOOLEAN: pasted Enter became newline instead of submit
   enters,         \* 0..MaxEnters
   ambiguousOut,   \* BOOLEAN: exit 5 ambiguous delivery happened
+  retryChecked,   \* BOOLEAN: post-exit-5 caller checked whether auto-resend is allowed
 
-  (* Safety violation trackers for Ops.Msg *)
+  (* Mutation-check guard monitors for Ops.Msg *)
   typedIntoShell,
   joinedDraftNoForce,
   joinedClearAndMsg,
@@ -59,10 +69,9 @@ VARIABLES
   ansExpect,      \* "any" | "fp1" | "fp2"
   ansPersistFlag, \* BOOLEAN: --persist passed
   arrowSent,      \* BOOLEAN
+  keysSent,       \* Seq({"up", "down", "enter", "escape", "1", "2"})
 
-  (* Safety violation trackers for Ops.Answer *)
-  sentDigitKey,
-  denyPressedEnter,
+  (* Mutation-check guard monitors for Ops.Answer *)
   persistViolation,
   approvedUnsafe,
   enteredWrongSel
@@ -70,16 +79,17 @@ VARIABLES
 vars == <<
   mode, phase, exitCode, envFaults,
   liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-  typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+  typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
   typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
   liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-  seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-  sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+  seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+  persistViolation, approvedUnsafe, enteredWrongSel
 >>
 
-ExitCodes == {0, 2, 4, 5, 6, 7}
+ExitCodes == {0, 1, 2, 4, 5, 6, 7}
 Fps == {"none", "fp1", "fp2"}
 Expects == {"any", "fp1", "fp2"}
+DigitKeys == {"1", "2"}
 
 SafeLiveDialog ==
   /\ liveFp # "none"
@@ -104,6 +114,7 @@ Init ==
   /\ enterAsNewline = FALSE
   /\ enters = 0
   /\ ambiguousOut = FALSE
+  /\ retryChecked = FALSE
   /\ typedIntoShell = FALSE
   /\ joinedDraftNoForce = FALSE
   /\ joinedClearAndMsg = FALSE
@@ -121,8 +132,7 @@ Init ==
   /\ ansExpect = "any"
   /\ ansPersistFlag = FALSE
   /\ arrowSent = FALSE
-  /\ sentDigitKey = FALSE
-  /\ denyPressedEnter = FALSE
+  /\ keysSent = <<>>
   /\ persistViolation = FALSE
   /\ approvedUnsafe = FALSE
   /\ enteredWrongSel = FALSE
@@ -149,11 +159,11 @@ StartMsg(cf, fr, dr, busy, nl, proc) ==
   /\ liveProc' = proc
   /\ envFaults' = MaxEnvFaults
   /\ UNCHANGED <<
-       exitCode, clearPending, typedClear, typedMsg, enters, ambiguousOut,
+       exitCode, clearPending, typedClear, typedMsg, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 StartDialog(deny, n, exp, pflag, amb, hid, tr, per, sel, fp) ==
@@ -183,10 +193,10 @@ StartDialog(deny, n, exp, pflag, amb, hid, tr, per, sel, fp) ==
   /\ envFaults' = MaxEnvFaults
   /\ UNCHANGED <<
        exitCode, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
-       seenFp, verifiedSel, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 (* ------------------------------------------------------------------ *)
@@ -205,11 +215,11 @@ MsgRefuseShell ==
           /\ mode' = mode
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 MsgClearCheck ==
@@ -236,11 +246,11 @@ MsgClearCheck ==
           /\ typedClear' = TRUE
           /\ clearPending' = TRUE
   /\ UNCHANGED <<
-       envFaults, liveProc, msgClearFirst, msgForce, msgBusy, enterAsNewline, enters, ambiguousOut,
+       envFaults, liveProc, msgClearFirst, msgForce, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedMsg, typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 MsgClearConfirm ==
@@ -281,18 +291,18 @@ MsgClearConfirm ==
           /\ ambiguousOut' = TRUE
           /\ enters' = enters
   /\ UNCHANGED <<
-       envFaults, liveProc, msgClearFirst, msgForce, typedClear, typedMsg, msgBusy, enterAsNewline,
+       envFaults, liveProc, msgClearFirst, msgForce, typedClear, typedMsg, msgBusy, enterAsNewline, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 MsgAssertCleared ==
   /\ mode = "msg"
   /\ phase = "msg_assert_cleared"
   /\ IF draftPresent \/ clearPending
-     THEN (* leftover text after /clear refuses even with --force (exit 4) *)
+     THEN (* leftover text after /clear refuses even with --force (exit 4; typedMsg stays FALSE) *)
           /\ mode' = "done"
           /\ phase' = "done"
           /\ exitCode' = 4
@@ -301,11 +311,11 @@ MsgAssertCleared ==
           /\ exitCode' = exitCode
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 MsgDraftCheck ==
@@ -323,18 +333,18 @@ MsgDraftCheck ==
           /\ draftPresent' = FALSE
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 MsgSubmit ==
   /\ mode = "msg"
   /\ phase = "msg_submit"
   /\ IF liveProc = "shell"
-     THEN (* liveShell check in submit refuses stale harness pane now at shell *)
+     THEN (* liveProcess check in refuseShellLive refuses stale harness pane now at shell *)
           /\ mode' = "done"
           /\ phase' = "done"
           /\ exitCode' = 6
@@ -355,10 +365,10 @@ MsgSubmit ==
           /\ joinedClearAndMsg' = (joinedClearAndMsg \/ clearPending)
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, clearPending,
-       typedClear, msgBusy, enterAsNewline, ambiguousOut, autoResentAfterAmbig,
+       typedClear, msgBusy, enterAsNewline, ambiguousOut, retryChecked, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 MsgConfirm ==
@@ -378,7 +388,7 @@ MsgConfirm ==
           /\ draftPresent' = draftPresent
           /\ enters' = enters + 1
           /\ ambiguousOut' = ambiguousOut
-     ELSE (* exit 5: typed=true, ambiguous delivery, never auto-resent *)
+     ELSE (* exit 5: typed=true, ambiguous delivery, caller must not auto-resend *)
           /\ mode' = "done"
           /\ phase' = "done"
           /\ exitCode' = 5
@@ -387,11 +397,28 @@ MsgConfirm ==
           /\ ambiguousOut' = TRUE
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline,
+       typedClear, typedMsg, msgBusy, enterAsNewline, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
+     >>
+
+(* Caller retry decision after exit 5: records that ambiguous exit 5 blocks auto-resend. *)
+MsgRetryCheck ==
+  /\ mode = "done"
+  /\ exitCode = 5
+  /\ ~retryChecked
+  /\ retryChecked' = TRUE
+  /\ autoResentAfterAmbig' = IF ambiguousOut THEN autoResentAfterAmbig ELSE TRUE
+  /\ UNCHANGED <<
+       mode, phase, exitCode, envFaults,
+       liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedIntoShell, joinedDraftNoForce, joinedClearAndMsg,
+       liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 (* ------------------------------------------------------------------ *)
@@ -432,42 +459,47 @@ DialogRead ==
           /\ seenFp' = liveFp
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 DialogRecheckEsc ==
   /\ mode = "dialog"
   /\ phase = "dlg_recheck_esc"
   /\ IF liveFp = "none" \/ liveFp # seenFp
-     THEN /\ mode' = "done"
+     THEN (* Go recheck returns term.BackendErr (CodeBackend = 1) *)
+          /\ mode' = "done"
           /\ phase' = "done"
-          /\ exitCode' = 7
+          /\ exitCode' = 1
+          /\ keysSent' = keysSent
      ELSE (* Esc is allowed even on Ambiguous/Hidden/Truncated/Persist dialogs *)
           /\ mode' = "done"
           /\ phase' = "done"
           /\ exitCode' = 0
+          /\ keysSent' = Append(keysSent, "escape")
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
        seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 DialogRecheckArrows ==
   /\ mode = "dialog"
   /\ phase = "dlg_recheck_arrows"
   /\ IF liveFp = "none" \/ liveFp # seenFp
-     THEN /\ mode' = "done"
+     THEN (* Go recheck returns term.BackendErr (CodeBackend = 1) *)
+          /\ mode' = "done"
           /\ phase' = "done"
-          /\ exitCode' = 7
+          /\ exitCode' = 1
           /\ arrowSent' = arrowSent
           /\ liveSel' = liveSel
+          /\ keysSent' = keysSent
      ELSE IF ~SafeLiveDialog
      THEN (* recheck catches same-fp flips of Ambiguous/Hidden/Truncated/Persist *)
           /\ mode' = "done"
@@ -475,39 +507,43 @@ DialogRecheckArrows ==
           /\ exitCode' = 6
           /\ arrowSent' = arrowSent
           /\ liveSel' = liveSel
+          /\ keysSent' = keysSent
      ELSE (* send arrow key only (never digit key) *)
           /\ mode' = mode
           /\ phase' = "dlg_await_sel"
           /\ exitCode' = exitCode
           /\ arrowSent' = TRUE
           /\ liveSel' = ansN
+          /\ keysSent' = Append(keysSent, IF ansN > liveSel THEN "down" ELSE "up")
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist,
        seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 DialogAwaitSelected ==
   /\ mode = "dialog"
   /\ phase = "dlg_await_sel"
   /\ IF liveFp = "none" \/ liveFp # seenFp
-     THEN /\ mode' = "done"
+     THEN (* Go awaitSelected returns term.BackendErr (CodeBackend = 1) *)
+          /\ mode' = "done"
           /\ phase' = "done"
-          /\ exitCode' = 7
+          /\ exitCode' = 1
           /\ verifiedSel' = verifiedSel
      ELSE IF ~SafeLiveDialog
-     THEN /\ mode' = "done"
+     THEN (* answerGuard returns CodeGuard = 6 *)
+          /\ mode' = "done"
           /\ phase' = "done"
           /\ exitCode' = 6
           /\ verifiedSel' = verifiedSel
      ELSE IF liveSel # ansN
-     THEN (* delayed or missed arrow redraw times out without Enter *)
+     THEN (* Go awaitSelected returns term.BackendErr (CodeBackend = 1) without Enter *)
           /\ mode' = "done"
           /\ phase' = "done"
-          /\ exitCode' = 5
+          /\ exitCode' = 1
           /\ verifiedSel' = verifiedSel
      ELSE /\ mode' = mode
           /\ phase' = "dlg_recheck_enter"
@@ -515,42 +551,43 @@ DialogAwaitSelected ==
           /\ verifiedSel' = liveSel
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 DialogRecheckEnter ==
   /\ mode = "dialog"
   /\ phase = "dlg_recheck_enter"
   /\ IF liveFp = "none" \/ liveFp # seenFp
-     THEN /\ mode' = "done"
+     THEN (* Go recheck returns term.BackendErr (CodeBackend = 1) *)
+          /\ mode' = "done"
           /\ phase' = "done"
-          /\ exitCode' = 7
+          /\ exitCode' = 1
           /\ verifiedSel' = verifiedSel
-          /\ denyPressedEnter' = denyPressedEnter
+          /\ keysSent' = keysSent
           /\ persistViolation' = persistViolation
           /\ approvedUnsafe' = approvedUnsafe
           /\ enteredWrongSel' = enteredWrongSel
      ELSE IF ~SafeLiveDialog
-     THEN (* recheck catches same-fp flips before Enter *)
+     THEN (* recheck catches same-fp flips before Enter (CodeGuard = 6) *)
           /\ mode' = "done"
           /\ phase' = "done"
           /\ exitCode' = 6
           /\ verifiedSel' = verifiedSel
-          /\ denyPressedEnter' = denyPressedEnter
+          /\ keysSent' = keysSent
           /\ persistViolation' = persistViolation
           /\ approvedUnsafe' = approvedUnsafe
           /\ enteredWrongSel' = enteredWrongSel
      ELSE IF liveSel # ansN
-     THEN (* selection drifted before Enter: refuse without pressing Enter *)
+     THEN (* Go Answer line 171 returns term.BackendErr (CodeBackend = 1) without Enter *)
           /\ mode' = "done"
           /\ phase' = "done"
-          /\ exitCode' = 5
+          /\ exitCode' = 1
           /\ verifiedSel' = verifiedSel
-          /\ denyPressedEnter' = denyPressedEnter
+          /\ keysSent' = keysSent
           /\ persistViolation' = persistViolation
           /\ approvedUnsafe' = approvedUnsafe
           /\ enteredWrongSel' = enteredWrongSel
@@ -559,16 +596,16 @@ DialogRecheckEnter ==
           /\ phase' = "done"
           /\ exitCode' = 0
           /\ verifiedSel' = liveSel
-          /\ denyPressedEnter' = (denyPressedEnter \/ ansDeny)
+          /\ keysSent' = Append(keysSent, "enter")
           /\ persistViolation' = (persistViolation \/ (livePersist /\ ~ansPersistFlag))
           /\ approvedUnsafe' = (approvedUnsafe \/ liveAmbiguous \/ liveHidden \/ liveTruncated)
           /\ enteredWrongSel' = (enteredWrongSel \/ liveSel # ansN)
   /\ UNCHANGED <<
        envFaults, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, sentDigitKey
+       seenFp, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent
      >>
 
 (* ------------------------------------------------------------------ *)
@@ -583,11 +620,11 @@ EnvDropToShell ==
   /\ liveProc' = "shell"
   /\ UNCHANGED <<
        mode, phase, exitCode, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 EnvLeftoverAfterClear ==
@@ -599,11 +636,11 @@ EnvLeftoverAfterClear ==
   /\ draftPresent' = TRUE
   /\ UNCHANGED <<
        mode, phase, exitCode, liveProc, msgClearFirst, msgForce, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 EnvMsgUnstuck ==
@@ -616,11 +653,11 @@ EnvMsgUnstuck ==
   /\ enterAsNewline' = FALSE
   /\ UNCHANGED <<
        mode, phase, exitCode, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, enters, ambiguousOut,
+       typedClear, typedMsg, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 EnvDialogReplace ==
@@ -628,14 +665,14 @@ EnvDialogReplace ==
   /\ mode = "dialog"
   /\ phase \in {"dlg_recheck_arrows", "dlg_await_sel", "dlg_recheck_enter", "dlg_recheck_esc"}
   /\ envFaults' = envFaults - 1
-  /\ liveFp' \in {"none", "fp2"}
+  /\ liveFp' \in (Fps \ {seenFp})
   /\ UNCHANGED <<
        mode, phase, exitCode, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveAmbiguous, liveHidden, liveTruncated, livePersist, liveSel,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 EnvDialogFlipSameFp ==
@@ -649,10 +686,10 @@ EnvDialogFlipSameFp ==
      \/ livePersist' = TRUE /\ UNCHANGED <<liveAmbiguous, liveHidden, liveTruncated>>
   /\ UNCHANGED <<
        mode, phase, exitCode, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
-       liveFp, liveSel, seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       liveFp, liveSel, seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 EnvDialogDriftSelection ==
@@ -663,15 +700,16 @@ EnvDialogDriftSelection ==
   /\ liveSel' = IF ansN = 1 THEN 2 ELSE 1
   /\ UNCHANGED <<
        mode, phase, exitCode, liveProc, msgClearFirst, msgForce, draftPresent, clearPending,
-       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut,
+       typedClear, typedMsg, msgBusy, enterAsNewline, enters, ambiguousOut, retryChecked,
        typedIntoShell, joinedDraftNoForce, joinedClearAndMsg, autoResentAfterAmbig,
        liveFp, liveAmbiguous, liveHidden, liveTruncated, livePersist,
-       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent,
-       sentDigitKey, denyPressedEnter, persistViolation, approvedUnsafe, enteredWrongSel
+       seenFp, verifiedSel, ansDeny, ansN, ansExpect, ansPersistFlag, arrowSent, keysSent,
+       persistViolation, approvedUnsafe, enteredWrongSel
      >>
 
 StutterDone ==
   /\ mode = "done"
+  /\ (exitCode # 5 \/ retryChecked)
   /\ UNCHANGED vars
 
 SystemNext ==
@@ -685,6 +723,7 @@ SystemNext ==
   \/ MsgDraftCheck
   \/ MsgSubmit
   \/ MsgConfirm
+  \/ MsgRetryCheck
   \/ DialogRead
   \/ DialogRecheckEsc
   \/ DialogRecheckArrows
@@ -719,20 +758,26 @@ TypeOK ==
   /\ liveSel \in {1, 2}
   /\ ansN \in {1, 2}
   /\ verifiedSel \in 0..2
+  /\ keysSent \in Seq({"up", "down", "enter", "escape", "1", "2"})
 
+(* Mutation-check guard monitors for Ops.Msg *)
 NeverTypeIntoShell == ~typedIntoShell
 NeverJoinDraftWithoutForce == ~joinedDraftNoForce
 NeverJoinClearAndMessage == ~joinedClearAndMsg
 NeverAutoResendAfterAmbiguous == ~autoResentAfterAmbig
-NeverDigitKeyOnDialog == ~sentDigitKey
-DenyNeverPressesEnter == ~denyPressedEnter
+
+(* Key-trace invariants checked directly against keysSent *)
+NeverDigitKeyOnDialog == \A i \in 1..Len(keysSent) : keysSent[i] \notin DigitKeys
+DenyNeverPressesEnter == ansDeny => (\A i \in 1..Len(keysSent) : keysSent[i] # "enter")
+
+(* Mutation-check guard monitors for Ops.Answer *)
 PersistGuardRequired == ~persistViolation
 NoApproveUnsafeDialog == ~approvedUnsafe
 NoEnterOnWrongSelection == ~enteredWrongSel
 
-(* Exit 4 guarantees zero message bytes typed (and zero /clear bytes typed). *)
+(* Exit 4 guarantees zero message bytes typed (note: /clear may have been typed before AssertCleared exits 4). *)
 Exit4GuaranteesZeroTyped ==
-  (mode = "done" /\ exitCode = 4) => (~typedMsg)
+  (mode = "done" /\ exitCode = 4) => (~typedMsg /\ (~msgClearFirst => ~typedClear))
 
 (* ------------------------------------------------------------------ *)
 (* Liveness (checked by TLC 2.19)                                     *)

@@ -95,10 +95,12 @@ def pick (panes : List Pane) (senderId : Option String) (target : String) : Reso
     | some sid => if p.id == sid then .err codeUsage else .ok p tier
     | none => .ok p tier
 
-private theorem resolveTiers_unique_and_non_ambiguous
+private theorem resolveTiers_spec
     (tiers : List Nat) (t : String) (has4 : Bool) (panes : List Pane) (p : Pane) (tier : Nat) :
     resolveTiers tiers t has4 panes = .ok p tier ->
-    filterTier tier t has4 panes = [p] := by
+    ∃ pre suf, tiers = pre ++ tier :: suf ∧
+      (∀ prev ∈ pre, filterTier prev t has4 panes = []) ∧
+      filterTier tier t has4 panes = [p] := by
   induction tiers with
   | nil =>
     intro h
@@ -109,27 +111,50 @@ private theorem resolveTiers_unique_and_non_ambiguous
     cases hf : filterTier hd t has4 panes with
     | nil =>
       simp [hf] at h
-      exact ih h
+      obtain ⟨pre, suf, hsplit, hprev, huniq⟩ := ih h
+      refine ⟨hd :: pre, suf, by simp [hsplit], ?_, huniq⟩
+      intro prev hp
+      simp only [List.mem_cons] at hp
+      cases hp with
+      | inl heq => subst heq; exact hf
+      | inr hmem => exact hprev prev hmem
     | cons a rest =>
       cases rest with
       | nil =>
         simp [hf] at h
         obtain ⟨hp, ht⟩ := h
         subst hp ht
-        exact hf
+        exact ⟨[], tl, rfl, by intro _ hm; simp at hm, hf⟩
       | cons b rest2 =>
         simp [hf] at h
 
+private theorem resolveTiers_ambiguous_err
+    (tiers : List Nat) (t : String) (has4 : Bool) (panes : List Pane) (hd : Nat) (tl : List Nat)
+    (a b : Pane) (rest : List Pane) :
+    tiers = hd :: tl ->
+    filterTier hd t has4 panes = a :: b :: rest ->
+    resolveTiers tiers t has4 panes = .err codeUsage := by
+  intro ht hf
+  subst ht
+  unfold resolveTiers
+  simp [hf]
+
 /-- Theorem: empty/whitespace targets are ALWAYS refused with CodeUsage (2),
-    resolve succeeds ONLY with a singleton match at the winning tier, and
+    resolve succeeds ONLY with a singleton match at the first non-empty tier (precedence),
+    >= 2 matches at the winning tier are ALWAYS refused with CodeUsage (2), and
     pick ALWAYS refuses sender == target with CodeUsage (2). -/
 theorem resolve_unique_and_non_ambiguous :
     (∀ panes target, normTarget target = "" -> resolve panes target = .err codeUsage) ∧
     (∀ panes target p tier,
       resolve panes target = .ok p tier ->
-      filterTier tier (normTarget target) (hasFourChars target) panes = [p]) ∧
+      ∃ pre suf, [0, 1, 2, 3, 4, 5] = pre ++ tier :: suf ∧
+        (∀ prev ∈ pre, filterTier prev (normTarget target) (hasFourChars target) panes = []) ∧
+        filterTier tier (normTarget target) (hasFourChars target) panes = [p]) ∧
+    (∀ hd tl t has4 panes a b rest,
+      filterTier hd t has4 panes = a :: b :: rest ->
+      resolveTiers (hd :: tl) t has4 panes = .err codeUsage) ∧
     (∀ panes sid target p tier, pick panes (some sid) target = .ok p tier -> p.id ≠ sid) := by
-  refine ⟨?empty, ?uniq, ?noself⟩
+  refine ⟨?empty, ?uniq, ?ambig, ?noself⟩
   · intro panes target h
     unfold resolve
     simp only [h]
@@ -140,8 +165,10 @@ theorem resolve_unique_and_non_ambiguous :
     by_cases he : normTarget target = ""
     · simp [he] at h
     · simp [he] at h
-      exact resolveTiers_unique_and_non_ambiguous [0, 1, 2, 3, 4, 5]
+      exact resolveTiers_spec [0, 1, 2, 3, 4, 5]
         (normTarget target) (hasFourChars target) panes p tier h
+  · intro hd tl t has4 panes a b rest hf
+    exact resolveTiers_ambiguous_err (hd :: tl) t has4 panes hd tl a b rest rfl hf
   · intro panes sid target p tier h
     unfold pick at h
     cases hr : resolve panes target with
@@ -404,13 +431,17 @@ theorem dialog_answer_safety_contract :
     (∀ d ra re reEsc opts exp,
       opts.expect = some exp -> d.fp != exp ->
       runAnswer (some d) ra re reEsc opts = ⟨codeDialog, [], none, false, false⟩) ∧
-    -- 2. Enter only fires when rechecked dialog matches fp, is not Ambiguous/Hidden/Truncated,
+    -- 2. Enter only fires when initial dialog matched Expect (if set),
+    --    rechecked dialog matches initial fp, is not Ambiguous/Hidden/Truncated,
     --    respects --persist, and has verifiedSelected = some opts.n
     (∀ init ra re reEsc opts,
       (runAnswer init ra re reEsc opts).entered = true ->
       opts.deny = false ∧
-      ∃ nowE opt,
+      ∃ d nowE opt,
+        init = some d ∧
+        (∀ exp, opts.expect = some exp -> d.fp = exp) ∧
         re = some nowE ∧
+        nowE.fp = d.fp ∧
         nowE.selected = opts.n ∧
         (runAnswer init ra re reEsc opts).verifiedSel = some opts.n ∧
         nowE.ambiguous = false ∧
@@ -440,15 +471,15 @@ theorem dialog_answer_safety_contract :
         simp only [hexp] at hent ⊢
         obtain ⟨hd, ks, heq⟩ := afterExpect_entered_implies_finishEnter d ra re reEsc opts hent
         rw [heq] at hent ⊢
-        obtain ⟨nowE, opt, hre, _, hsel, hvs, hamb, hhid, htr, hopt, hper⟩ := finishEnter_safe_clean d ks re opts hent
-        refine ⟨hd, nowE, opt, hre, hsel, hvs, hamb, hhid, htr, hopt, hper⟩
+        obtain ⟨nowE, opt, hre, hfp, hsel, hvs, hamb, hhid, htr, hopt, hper⟩ := finishEnter_safe_clean d ks re opts hent
+        refine ⟨hd, d, nowE, opt, rfl, (by intro _ hx; cases hx), hre, hfp, hsel, hvs, hamb, hhid, htr, hopt, hper⟩
       | some exp =>
         by_cases hne : d.fp = exp
         · simp only [hexp, hne, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hent ⊢
           obtain ⟨hd, ks, heq⟩ := afterExpect_entered_implies_finishEnter d ra re reEsc opts hent
           rw [heq] at hent ⊢
-          obtain ⟨nowE, opt, hre, _, hsel, hvs, hamb, hhid, htr, hopt, hper⟩ := finishEnter_safe_clean d ks re opts hent
-          refine ⟨hd, nowE, opt, hre, hsel, hvs, hamb, hhid, htr, hopt, hper⟩
+          obtain ⟨nowE, opt, hre, hfp, hsel, hvs, hamb, hhid, htr, hopt, hper⟩ := finishEnter_safe_clean d ks re opts hent
+          refine ⟨hd, d, nowE, opt, rfl, (by intro _ hx; cases hx; exact hne), hre, hfp, hsel, hvs, hamb, hhid, htr, hopt, hper⟩
         · have hbne : (d.fp != exp) = true := by simp [bne, hne]
           simp [hexp, hbne] at hent
   · intro d ra re nowEsc opts hd hexp hfp
@@ -496,11 +527,16 @@ theorem exit_code_contract_disjoint (refusedPre typed confirmed timedOut : Bool)
 /-! ## Master Theorem & Axiom Audit -/
 
 theorem target_and_dialog_core_invariants :
-    -- Target resolution uniqueness, non-empty, and non-self
+    -- Target resolution: empty refusal, tier precedence + singleton uniqueness, ambiguity refusal, non-self
     ((∀ panes target, normTarget target = "" -> resolve panes target = .err codeUsage) ∧
      (∀ panes target p tier,
        resolve panes target = .ok p tier ->
-       filterTier tier (normTarget target) (hasFourChars target) panes = [p]) ∧
+       ∃ pre suf, [0, 1, 2, 3, 4, 5] = pre ++ tier :: suf ∧
+         (∀ prev ∈ pre, filterTier prev (normTarget target) (hasFourChars target) panes = []) ∧
+         filterTier tier (normTarget target) (hasFourChars target) panes = [p]) ∧
+     (∀ hd tl t has4 panes a b rest,
+       filterTier hd t has4 panes = a :: b :: rest ->
+       resolveTiers (hd :: tl) t has4 panes = .err codeUsage) ∧
      (∀ panes sid target p tier, pick panes (some sid) target = .ok p tier -> p.id ≠ sid)) ∧
     -- Dialog answer safety contract
     ((∀ d ra re reEsc opts exp,
@@ -509,8 +545,11 @@ theorem target_and_dialog_core_invariants :
      (∀ init ra re reEsc opts,
        (runAnswer init ra re reEsc opts).entered = true ->
        opts.deny = false ∧
-       ∃ nowE opt,
+       ∃ d nowE opt,
+         init = some d ∧
+         (∀ exp, opts.expect = some exp -> d.fp = exp) ∧
          re = some nowE ∧
+         nowE.fp = d.fp ∧
          nowE.selected = opts.n ∧
          (runAnswer init ra re reEsc opts).verifiedSel = some opts.n ∧
          nowE.ambiguous = false ∧

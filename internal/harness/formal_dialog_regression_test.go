@@ -18,6 +18,8 @@ type scriptBackend struct {
 	keyLog    []string
 	textLog   []string
 	liveProcs map[string]string
+	listErr   error
+	omitPane  string
 }
 
 func (s *scriptBackend) Capture(p *term.Pane, lines int) ([]string, error) {
@@ -47,20 +49,26 @@ func (s *scriptBackend) SendText(p *term.Pane, text string) error {
 }
 
 func (s *scriptBackend) ListPanes() ([]*term.Pane, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
 	panes, err := s.Fake.ListPanes()
 	if err != nil {
 		return nil, err
 	}
-	if len(s.liveProcs) == 0 {
+	if len(s.liveProcs) == 0 && s.omitPane == "" {
 		return panes, nil
 	}
-	out := make([]*term.Pane, len(panes))
-	for i, p := range panes {
+	out := make([]*term.Pane, 0, len(panes))
+	for _, p := range panes {
+		if p.ID == s.omitPane {
+			continue
+		}
 		cp := *p
 		if proc, ok := s.liveProcs[p.ID]; ok {
 			cp.Process = proc
 		}
-		out[i] = &cp
+		out = append(out, &cp)
 	}
 	return out, nil
 }
@@ -350,5 +358,39 @@ func TestFormalReg_ResolveRefusesEmptyAndWhitespace(t *testing.T) {
 				t.Fatalf("Resolve(panes, %q): expected CodeUsage (2) and nil pane, got pane=%+v err=%v", target, got, err)
 			}
 		}
+	}
+}
+
+func TestFormalReg_RefuseShellLiveFailsClosedOnListError(t *testing.T) {
+	_, worker, _, sb, ops := newIsolatedOps(t, "claude")
+	sb.listErr = errors.New("socket hung")
+	sent, err := ops.Msg(worker, "echo unsafe", MsgOpts{})
+	if !hasErrCode(err, term.CodeBackend) || sent.Typed || len(sb.textLog) != 0 {
+		t.Fatalf("expected CodeBackend (1) fail-closed on ListPanes error, got sent=%+v err=%v texts=%v", sent, err, sb.textLog)
+	}
+}
+
+func TestFormalReg_RefuseShellLiveFailsClosedOnMissingPane(t *testing.T) {
+	_, worker, _, sb, ops := newIsolatedOps(t, "claude")
+	sb.omitPane = worker.ID
+	sent, err := ops.Msg(worker, "echo unsafe", MsgOpts{})
+	if !hasErrCode(err, term.CodeGuard) || sent.Typed || len(sb.textLog) != 0 {
+		t.Fatalf("expected CodeGuard (6) fail-closed when pane missing from ListPanes, got sent=%+v err=%v texts=%v", sent, err, sb.textLog)
+	}
+}
+
+func TestFormalReg_ClearInsideMsgChecksLiveShell(t *testing.T) {
+	_, worker, _, sb, ops := newIsolatedOps(t, "omp")
+	// Flip foreground process to zsh on the capture immediately before /clear submits (during assertAlone),
+	// after Msg's initial refuseShellLive check already passed.
+	sb.onCapture = func(n int) ([]string, bool) {
+		if n == 1 {
+			sb.liveProcs[worker.ID] = "zsh"
+		}
+		return nil, false
+	}
+	sent, err := ops.Msg(worker, "echo unsafe", MsgOpts{ClearFirst: true, Timeout: 60})
+	if !hasErrCode(err, term.CodeGuard) || sent.Typed || len(sb.textLog) != 0 {
+		t.Fatalf("expected CodeGuard (6) when shell appeared before /clear submit, got sent=%+v err=%v texts=%v", sent, err, sb.textLog)
 	}
 }
