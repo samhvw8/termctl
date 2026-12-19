@@ -143,7 +143,25 @@ func TestChannelHTTPSSEShapeAndWebhookIngress(t *testing.T) {
 		t.Fatalf("claim failed: %d %+v", rClaim.StatusCode, claimRes)
 	}
 
-	rAck := doAuthed("POST", fmt.Sprintf("/api/channels/outbox/%s/ack", outItem.ID), `{}`)
+	// Missing/zero claim_seq must be refused with 409 Conflict (CodeGuard).
+	rNoSeq := doAuthed("POST", fmt.Sprintf("/api/channels/outbox/%s/ack", outItem.ID), `{}`)
+	rNoSeq.Body.Close()
+	if rNoSeq.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 when claim_seq missing on ack, got %d", rNoSeq.StatusCode)
+	}
+	rNoSeqNack := doAuthed("POST", fmt.Sprintf("/api/channels/outbox/%s/nack", outItem.ID), `{"error":"boom"}`)
+	rNoSeqNack.Body.Close()
+	if rNoSeqNack.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 when claim_seq missing on nack, got %d", rNoSeqNack.StatusCode)
+	}
+	// Stale claim_seq must be refused with 409 Conflict without disturbing the live claim.
+	rStale := doAuthed("POST", fmt.Sprintf("/api/channels/outbox/%s/ack", outItem.ID), fmt.Sprintf(`{"claim_seq":%d}`, claimRes.Item.ClaimSeq+99))
+	rStale.Body.Close()
+	if rStale.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 for stale claim_seq on ack, got %d", rStale.StatusCode)
+	}
+
+	rAck := doAuthed("POST", fmt.Sprintf("/api/channels/outbox/%s/ack", outItem.ID), fmt.Sprintf(`{"claim_seq":%d}`, claimRes.Item.ClaimSeq))
 	rAck.Body.Close()
 	if rAck.StatusCode != 200 {
 		t.Fatalf("ack failed: %d", rAck.StatusCode)

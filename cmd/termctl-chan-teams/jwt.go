@@ -174,7 +174,7 @@ func validateServiceURL(raw string, allowInsecure bool) (string, error) {
 		return "", fmt.Errorf("refusing raw IP serviceUrl %q", raw)
 	}
 	for _, suf := range []string{".botframework.com", ".trafficmanager.net", ".teams.microsoft.com"} {
-		if strings.HasSuffix(host, suf) {
+		if len(host) > len(suf) && strings.HasSuffix(host, suf) {
 			return strings.TrimRight(u.String(), "/"), nil
 		}
 	}

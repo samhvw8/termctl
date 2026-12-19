@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -71,6 +72,7 @@ type OutboxItem struct {
 	MaxAttempts    int               `json:"max_attempts"`
 	NextAt         float64           `json:"next_at"`
 	ClaimedAt      float64           `json:"claimed_at,omitempty"`
+	LeaseUntil     float64           `json:"lease_until,omitempty"`
 	ClaimPid       int               `json:"claim_pid,omitempty"`
 	ClaimSeq       uint64            `json:"claim_seq,omitempty"`
 	LastError      string            `json:"last_error,omitempty"`
@@ -669,10 +671,16 @@ func (s *ChannelStore) EnqueueOutbound(opts OutboundOpts) (*OutboxItem, error) {
 
 // ClaimNextOutbound atomically claims the oldest ready pending outbox item for adapter (or any if "").
 func (s *ChannelStore) ClaimNextOutbound(adapter string, pid int, leaseSec float64) (*OutboxItem, error) {
+	return s.ClaimNextOutboundExcluding(adapter, pid, leaseSec, nil)
+}
+
+// ClaimNextOutboundExcluding behaves like ClaimNextOutbound while skipping any outbox ID present in exclude.
+// It persists LeaseUntil at claim time so a later poller with a shorter leaseSec cannot steal a live claim early.
+func (s *ChannelStore) ClaimNextOutboundExcluding(adapter string, pid int, leaseSec float64, exclude map[string]bool) (*OutboxItem, error) {
 	if pid <= 0 {
 		pid = os.Getpid()
 	}
-	if leaseSec <= 0 {
+	if leaseSec <= 0 || math.IsNaN(leaseSec) || math.IsInf(leaseSec, 0) {
 		leaseSec = 120
 	}
 	var claimed *OutboxItem
@@ -681,17 +689,26 @@ func (s *ChannelStore) ClaimNextOutbound(adapter string, pid int, leaseSec float
 			if it.Status != "pending" {
 				continue
 			}
+			if exclude[it.ID] {
+				continue
+			}
 			if adapter != "" && it.Adapter != adapter {
 				continue
 			}
 			if it.NextAt > now {
 				continue
 			}
-			liveClaim := it.ClaimedAt != 0 && now-it.ClaimedAt <= leaseSec && !claimerDead(it.ClaimPid)
+			leaseUntil := it.LeaseUntil
+			if leaseUntil == 0 && it.ClaimedAt != 0 {
+				// Legacy record written before LeaseUntil existed: fall back to caller leaseSec.
+				leaseUntil = it.ClaimedAt + leaseSec
+			}
+			liveClaim := it.ClaimedAt != 0 && now <= leaseUntil && !claimerDead(it.ClaimPid)
 			if liveClaim {
 				continue
 			}
 			it.ClaimedAt = now
+			it.LeaseUntil = now + leaseSec
 			it.ClaimPid = pid
 			it.ClaimSeq++
 			it.UpdatedAt = now
@@ -756,6 +773,7 @@ func (s *ChannelStore) ackOutbound(id string, claimSeq uint64, fenced bool) (*Ou
 			}
 			it.Status = "sent"
 			it.ClaimedAt = 0
+			it.LeaseUntil = 0
 			it.ClaimPid = 0
 			it.LastError = ""
 			it.UpdatedAt = now
@@ -807,6 +825,7 @@ func (s *ChannelStore) nackOutbound(id string, claimSeq uint64, fenced bool, err
 			}
 			it.Attempts++
 			it.ClaimedAt = 0
+			it.LeaseUntil = 0
 			it.ClaimPid = 0
 			it.LastError = sanitizeSingleLine(errMsg)
 			it.UpdatedAt = now
@@ -822,8 +841,10 @@ func (s *ChannelStore) nackOutbound(id string, claimSeq uint64, fenced bool, err
 				if exp > 300 {
 					exp = 300
 				}
-				if delay < exp {
+				if math.IsNaN(delay) || delay < exp {
 					delay = exp
+				} else if math.IsInf(delay, 1) {
+					delay = 300
 				}
 				it.NextAt = now + delay
 			}
@@ -848,6 +869,7 @@ func (s *ChannelStore) ReplayOutbound(id string) (*OutboxItem, error) {
 			it.Status = "pending"
 			it.Attempts = 0
 			it.ClaimedAt = 0
+			it.LeaseUntil = 0
 			it.ClaimPid = 0
 			it.LastError = ""
 			it.NextAt = now

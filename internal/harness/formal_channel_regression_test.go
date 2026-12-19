@@ -1,12 +1,27 @@
 package harness
 
 import (
+	"math"
 	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/samhvw8/termctl/internal/term"
 	"github.com/samhvw8/termctl/internal/termtest"
 )
+
+func deadTestPID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("true")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start short-lived child for dead PID: %v", err)
+	}
+	pid := cmd.Process.Pid
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("wait short-lived child %d: %v", pid, err)
+	}
+	return pid
+}
 
 func setupOutboxFixture(t *testing.T, maxAttempts int) (*ChannelStore, *termtest.Clock, *OutboxItem) {
 	t.Helper()
@@ -57,8 +72,9 @@ func TestFormalChannelZombieAckNackCannotCorruptLiveClaimOrTerminals(t *testing.
 	t.Parallel()
 	cs, clk, it := setupOutboxFixture(t, 2)
 
-	// Worker 1 (simulated live PID that later dies) claims with seq=1.
-	c1, err := cs.ClaimNextOutbound("telegram", 9999999, 60)
+	// Worker 1 (verified-dead child PID) claims with seq=1.
+	w1PID := deadTestPID(t)
+	c1, err := cs.ClaimNextOutbound("telegram", w1PID, 60)
 	if err != nil || c1 == nil || c1.ClaimSeq != 1 {
 		t.Fatalf("expected claim seq=1, got %+v err=%v", c1, err)
 	}
@@ -251,5 +267,64 @@ func TestFormalChannelInboundSeenEventExpiresBeforeDedup(t *testing.T) {
 	clk.Sleep(1)
 	if _, _, dedup, err := cs.ReceiveInbound(ev); err != nil || dedup {
 		t.Fatalf("expected expired event accepted immediately past TTL, got dedup=%v err=%v", dedup, err)
+	}
+}
+
+func TestFormalChannelClaimPersistsLeaseUntilAndClampsNonFiniteBackoff(t *testing.T) {
+	t.Parallel()
+	cs, clk, it := setupOutboxFixture(t, 8)
+
+	// Worker 1 claims with a 120s lease.
+	c1, err := cs.ClaimNextOutbound("telegram", os.Getpid(), 120)
+	if err != nil || c1 == nil || c1.LeaseUntil != clk.T+120 {
+		t.Fatalf("expected LeaseUntil=%v, got %+v err=%v", clk.T+120, c1, err)
+	}
+
+	// Advance 30s (still within worker 1's 120s lease). A second poller passing a
+	// shorter 10s leaseSec MUST NOT steal worker 1's live claim early.
+	clk.Sleep(30)
+	if stolen, err := cs.ClaimNextOutbound("telegram", os.Getpid()+1, 10); err != nil || stolen != nil {
+		t.Fatalf("short caller leaseSec stole live claim early: %+v err=%v", stolen, err)
+	}
+
+	// NaN retryAfter must clamp to exp (2s for attempt 1), NOT leave NextAt=NaN.
+	n1, err := cs.NackOutboundFenced(it.ID, c1.ClaimSeq, "nan retry", math.NaN())
+	if err != nil {
+		t.Fatalf("nack NaN failed: %v", err)
+	}
+	if math.IsNaN(n1.NextAt) || n1.NextAt != clk.T+2 {
+		t.Fatalf("expected NaN clamped to now+2 (%v), got %v", clk.T+2, n1.NextAt)
+	}
+	// Item must NOT be immediately reclaimable at clk.T.
+	if early, err := cs.ClaimNextOutbound("telegram", os.Getpid(), 60); err != nil || early != nil {
+		t.Fatalf("NaN backoff allowed immediate 0s reclaim: %+v err=%v", early, err)
+	}
+
+	// +Inf retryAfter must clamp to 300s cap (not wedge NextAt at +Inf).
+	clk.Sleep(2)
+	c2, err := cs.ClaimNextOutbound("telegram", os.Getpid(), 60)
+	if err != nil || c2 == nil {
+		t.Fatalf("claim c2 failed: %+v err=%v", c2, err)
+	}
+	n2, err := cs.NackOutboundFenced(it.ID, c2.ClaimSeq, "inf retry", math.Inf(1))
+	if err != nil {
+		t.Fatalf("nack +Inf failed: %v", err)
+	}
+	if math.IsInf(n2.NextAt, 0) || n2.NextAt != clk.T+300 {
+		t.Fatalf("expected +Inf clamped to now+300 (%v), got %v", clk.T+300, n2.NextAt)
+	}
+
+	// -Inf retryAfter must clamp to exp (8s for attempt 3).
+	clk.Sleep(300)
+	c3, err := cs.ClaimNextOutbound("telegram", os.Getpid(), 60)
+	if err != nil || c3 == nil {
+		t.Fatalf("claim c3 failed: %+v err=%v", c3, err)
+	}
+	n3, err := cs.NackOutboundFenced(it.ID, c3.ClaimSeq, "neginf retry", math.Inf(-1))
+	if err != nil {
+		t.Fatalf("nack -Inf failed: %v", err)
+	}
+	if math.IsInf(n3.NextAt, 0) || n3.NextAt != clk.T+8 {
+		t.Fatalf("expected -Inf clamped to now+8 (%v), got %v", clk.T+8, n3.NextAt)
 	}
 }

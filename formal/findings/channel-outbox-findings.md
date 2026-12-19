@@ -1,12 +1,12 @@
 # Channel Outbox & Security Boundary Formal Verification Findings
 
-Scope: `internal/harness/channel.go`, `internal/channel/supervisor.go`, `internal/web/channels.go`, plus read-only formal proofs over `internal/harness/inbox.go:587-637` (`SanitizeTerminalText`), `cmd/termctl-chan-teams/jwt.go:158-182` (`validateServiceURL`), and `internal/web/server.go:216-306` (`authEnabled`, `authenticate`, `sameOriginOK`, `guard`).
+Scope: `internal/harness/channel.go`, `internal/channel/supervisor.go`, `internal/web/channels.go`, `cmd/termctl-chan-teams/jwt.go:158-182` (`validateServiceURL`), plus read-only formal proofs over `internal/harness/inbox.go:589-637` (`SanitizeTerminalText`) and `internal/web/server.go:214-309` (`authEnabled`, `authenticate`, `sameOriginOK`, `guard`).
 
 Tools used:
 - `everystate 0.4.13` (model check + `conform` runtime trace verification)
 - Official `TLC 2.19` (`tla2tools.jar`, rev `5a47802`, with `-coverage 1` and temporal liveness)
 - `Lean 4.34.1` (standalone, zero Lake/Mathlib deps, zero `sorry`/`native_decide`/custom axioms)
-- `go test -race` with `TERMCTL_FORMAL_STRICT=1`
+- `go test -race -count=1` with `TERMCTL_FORMAL_STRICT=1`
 
 ---
 
@@ -14,20 +14,25 @@ Tools used:
 
 | # | Severity | Location | Finding | Status |
 |---|---|---|---|---|
-| 1 | High | `internal/harness/channel.go:717-785` | Zombie `AckOutbound`/`NackOutbound` race: neither checked `it.Status` or a monotonic lease-fencing token. A stale worker could flip `"sent"` → `"dead"`, resurrect `"dead"` → `"sent"`, push `Attempts` past `MaxAttempts`, or wipe another live worker's active claim. | Fixed (`ClaimSeq` + terminal-state guards + `*Fenced` APIs + callers wired in `supervisor.go` and `web/channels.go`) |
-| 2 | Medium | `internal/harness/channel.go:223-227` | `ChannelStore.Update` called `pruneChannels(d, now)` **after** `fn(d, now)` instead of before. An inbound event arriving strictly after `seenEventTTL` (24h) hit the expired `d.SeenEvents` entry, was wrongly dropped as `dedup=true`, and only pruned afterward. Caught by `everystate conform`. | Fixed (moved `pruneChannels(d, now)` before `fn(d, now)`) |
+| 1 | High | `internal/harness/channel.go:748-859` | Zombie `AckOutbound`/`NackOutbound` race: neither checked `it.Status` or a monotonic lease-fencing token. A stale worker could flip `"sent"` → `"dead"`, resurrect `"dead"` → `"sent"`, push `Attempts` past `MaxAttempts`, or wipe another live worker's active claim. | Fixed (`ClaimSeq` + terminal-state guards + `*Fenced` APIs) |
+| 2 | High | `internal/channel/supervisor.go:23-69,280-360` | Initial fix-round `pluginProc.inFlight` used `map[string]uint64`, which overwrote `seq=1` with `seq=2` on same-bridge reclaim after lease expiry, letting attempt 1's delayed reply pop `seq=2`. | Fixed (FIFO `map[string][]uint64`, `ClaimNextOutboundExcluding`, and `dispatchItem` duplicate-dispatch refusal) |
+| 3 | High | `internal/web/channels.go:139-185` | Initial fix-round HTTP `/ack` and `/nack` silently fell back to unfenced `AckOutbound`/`NackOutbound` when `claim_seq` was omitted or `0`, allowing live-claim hijacks over HTTP. | Fixed (`claim_seq > 0` required; missing/zero returns `CodeGuard` / HTTP `409 Conflict`) |
+| 4 | Medium | `internal/harness/channel.go:223-227` | `ChannelStore.Update` called `pruneChannels(d, now)` **after** `fn(d, now)` instead of before. An inbound event arriving strictly after `seenEventTTL` (24h) hit the expired `d.SeenEvents` entry, was wrongly dropped as `dedup=true`, and only pruned afterward. Caught by `everystate conform`. | Fixed (moved `pruneChannels(d, now)` before `fn(d, now)`) |
+| 5 | Medium | `internal/harness/channel.go:679-721` | `ClaimNextOutbound` evaluated `now-it.ClaimedAt <= leaseSec` using the *caller's* `leaseSec` instead of persisting claim-time lease duration, letting a poller with a shorter `leaseSec` steal a live claim early. | Fixed (persisted `LeaseUntil` on `OutboxItem`, cleared on ack/nack/replay; legacy fallback when `LeaseUntil == 0`) |
+| 6 | Medium | `internal/harness/channel.go:838-849` | `retryAfterSec = NaN` bypassed `delay < exp` leaving `NextAt = NaN` (making `it.NextAt > now` false so the item became immediately reclaimable with 0 backoff); `+Inf` permanently wedged `NextAt`. | Fixed (`math.IsNaN(delay) \|\| delay < exp` clamps to `exp`; `+Inf` clamps to `300`) |
+| 7 | Low | `cmd/termctl-chan-teams/jwt.go:177` | `strings.HasSuffix(host, suf)` without `len(host) > len(suf)` accepted bare `.botframework.com` (empty subdomain label; unresolvable in DNS). | Fixed (`len(host) > len(suf) && strings.HasSuffix(host, suf)`) |
 
 ---
 
 ## Bug 1: Zombie `AckOutbound` / `NackOutbound` Race
 
 ### Root Cause
-Before the fix, `internal/harness/channel.go:717-785` had no `ClaimSeq` fencing token on `OutboxItem` and no status guard in either `AckOutbound` or `NackOutbound`:
+Before the fix, `internal/harness/channel.go` had no `ClaimSeq` fencing token on `OutboxItem` and no status guard in either `AckOutbound` or `NackOutbound`:
 - `AckOutbound(id)` unconditionally set `it.Status = "sent"`, cleared `ClaimedAt`/`ClaimPid`/`LastError`, and emitted a duplicate `channel.sent` journal event even when `it.Status == "dead"` or another live worker held the claim.
 - `NackOutbound(id, errMsg, retryAfterSec)` unconditionally incremented `it.Attempts`, cleared `ClaimedAt`/`ClaimPid`, overwrote `it.LastError`, and flipped `it.Status = "dead"` when `it.Attempts >= maxAtt`, even when `it.Status == "sent"`, `it.Status == "dead"`, or another live worker held the claim.
 
-### BEFORE Counterexamples (Unguarded Model)
-Running both `TLC 2.19` and `everystate 0.4.13` against the unguarded model (`ChannelOutboxBuggy.tla`, matching the original `AckOutbound`/`NackOutbound` with `Workers = {"w1","w2"}`, `Items = {"o1"}`, `MaxAttempts = 2`, `LeaseDur = 1`, `MaxTime = 4`, `MaxSeq = 4`) exited with status `12` and violated all three outbox safety invariants:
+### BEFORE Counterexamples (Ephemeral Pre-Fix Unguarded Model)
+Reproduced against an ephemeral pre-fix unguarded model (`ChannelOutboxBuggy.tla`, not committed under `formal/tla/`) matching the original `AckOutbound`/`NackOutbound` with `Workers = {"w1","w2"}`, `Items = {"o1"}`, `MaxAttempts = 2`, `LeaseDur = 1`, `MaxTime = 4`, `MaxSeq = 4`. Both `TLC 2.19` and `everystate 0.4.13` exited with status `12` and violated all three outbox safety invariants:
 
 #### 1a. `FencedClaimIntegrity` violated in 6 states (TLC 2.19: 471 generated / 261 distinct, depth 9; everystate: 147 generated / 85 distinct, depth 6)
 ```text
@@ -59,50 +64,48 @@ State 10: NackUnguarded(w2,o1,3) -> status="dead", attempts=3 (> MaxAttempts!)
           <-- VIOLATES AttemptsBounded
 ```
 
-### Surgical Fix
+### Surgical Fixes (Bugs 1–7)
 1. **`internal/harness/channel.go`**:
-   - Added monotonic `ClaimSeq uint64` (`json:"claim_seq,omitempty"`) to `OutboxItem`.
-   - `ClaimNextOutbound` increments `it.ClaimSeq++` on every claim.
-   - `ReplayOutbound` resets `status/attempts/claim_pid/claimed_at` while **preserving** `it.ClaimSeq` monotonically so pre-replay zombie tokens remain stale.
-   - `AckOutbound(id)` (backward compatible) is now an idempotent no-op when already `"sent"` (without journaling a duplicate `channel.sent`) and returns `CodeGuard` when `"dead"`.
-   - `NackOutbound(id, errMsg, retryAfterSec)` (backward compatible) refuses `"sent"` and `"dead"` with `CodeGuard`.
-   - Added `AckOutboundFenced(id, claimSeq)` and `NackOutboundFenced(id, claimSeq, errMsg, retryAfterSec)`: require `claimSeq > 0`, `it.ClaimSeq == claimSeq`, and `it.ClaimedAt != 0` on `"pending"` items (and allow idempotent retry of the winning `claimSeq` on `"sent"`). Any stale/missing token returns `CodeGuard` without mutating durable state.
+   - Added monotonic `ClaimSeq uint64` (`json:"claim_seq,omitempty"`) and `LeaseUntil float64` (`json:"lease_until,omitempty"`) on `OutboxItem`.
+   - `ClaimNextOutboundExcluding` skips IDs in `exclude`, persists `LeaseUntil = now + leaseSec` (with legacy `it.ClaimedAt + leaseSec` fallback when `LeaseUntil == 0`), clamps invalid `leaseSec` (`<= 0`, `NaN`, `Inf`) to `120`, and increments `it.ClaimSeq++`. `ClaimNextOutbound` delegates with `exclude = nil`.
+   - `ReplayOutbound` resets `status/attempts/claim_pid/claimed_at/lease_until` while preserving `it.ClaimSeq` monotonically so pre-replay zombie tokens remain stale.
+   - `AckOutbound(id)` (backward-compatible Go API) is an idempotent no-op when already `"sent"` (without journaling a duplicate `channel.sent`) and returns `CodeGuard` when `"dead"`.
+   - `NackOutbound(id, errMsg, retryAfterSec)` (backward-compatible Go API) refuses `"sent"` and `"dead"` with `CodeGuard`.
+   - Added `AckOutboundFenced(id, claimSeq)` and `NackOutboundFenced(id, claimSeq, errMsg, retryAfterSec)`: require `claimSeq > 0`, `it.ClaimSeq == claimSeq`, and `it.ClaimedAt != 0` on `"pending"` items (allowing idempotent retry of the winning `claimSeq` on `"sent"`). Any stale/missing token returns `CodeGuard` without mutating durable state.
+   - `nackOutbound` (`channel.go:844-848`): clamps `NaN` and negative `retryAfterSec` (including `-Inf`) to `exp`, and clamps `+Inf` to `300`.
+   - `ChannelStore.Update` (`channel.go:224`): calls `pruneChannels(d, now)` before `fn(d, now)`.
 2. **`internal/channel/supervisor.go`**:
-   - Tracks `inFlight map[string]uint64` per `pluginProc` (guarded by `proc.mu`) so unmodified stdio Go and Bun/TS plugins get lease-fencing automatically without breaking the NDJSON wire protocol.
-   - Routes `ack`, `nack`, and send-failure paths through `AckOutboundFenced` / `NackOutboundFenced`.
-   - Unsolicited `ack`/`nack` frames without an in-flight entry pass `claimSeq = 0` and are rejected with `CodeGuard`.
+   - Tracks `inFlight map[string][]uint64` (FIFO queue per `outbox_id`) on each `pluginProc`.
+   - `dispatchReadyOutbound` calls `ClaimNextOutboundExcluding` with `p.inFlightIDs()`, and `dispatchItem` refuses duplicate in-flight dispatch for the same `outbox_id` on the same `proc` until settled.
+   - `ack`/`nack` frames pop the oldest queued `claimSeq` (`popInFlight`) and route through `AckOutboundFenced`/`NackOutboundFenced`. Send failures pop the just-pushed tail entry (`removeLastInFlight`) and call `NackOutboundFenced`.
+   - Unsolicited `ack`/`nack` frames with no in-flight entry pop `0` and are rejected with `CodeGuard`.
+   - Verified by `TestBridgeInFlightFIFOAndDuplicateDispatchRefusal` in `internal/channel/bridge_test.go`.
+   - *(Note: `proc.ready` is set on `"ready"` frame but is not currently gated before `ClaimNextOutboundExcluding`; left unchanged as pre-existing behavior.)*
 3. **`internal/web/channels.go`**:
-   - Accepts optional `"claim_seq"` in `POST /api/channels/outbox/{id}/ack` and `/nack`. When `claim_seq > 0`, routes through `AckOutboundFenced` / `NackOutboundFenced`; otherwise falls back to terminal-state-safe `AckOutbound` / `NackOutbound`.
+   - `handleChannelOutboxAck` and `handleChannelOutboxNack` require `claim_seq > 0` and return `term.CodeGuard` (`409 Conflict`) when missing or zero.
+   - Updated `internal/web/channels_test.go` to pass `claim_seq` and assert `409 Conflict` for missing and stale `claim_seq`.
+   - *(Integration follow-up: `plugins/sdk-ts/index.ts:226-254` currently posts `{}` to `/ack` and omits `claim_seq` on `/nack`; it should forward `it.claim_seq` against live `harness-ops serve`.)*
+4. **`cmd/termctl-chan-teams/jwt.go:177`**:
+   - Changed suffix check to `len(host) > len(suf) && strings.HasSuffix(host, suf)`.
 
 ---
 
-## Bug 2: Expired `SeenEvents` Dropped First Post-TTL Delivery
+## Read-Only Security Audits & Modeling Boundaries
 
-### Root Cause
-In `internal/harness/channel.go:223-227`, `ChannelStore.Update` executed `fn(d, now)` before `pruneChannels(d, now)`. When `TestFormalChannelConformanceSentAndZombieRejection` advanced the clock by `seenEventTTL + 1` (24h + 1s) and re-sent `EventID: "e1"`, `ReceiveInbound` still saw the expired key in `d.SeenEvents`, returned `dedup = true`, dropped the legitimate event, and only then deleted the expired key.
-
-### Surgical Fix
-Moved `pruneChannels(d, now)` before `fn(d, now)` in `ChannelStore.Update` (`internal/harness/channel.go:224`). Added regression test `TestFormalChannelInboundSeenEventExpiresBeforeDedup` confirming:
-- At exactly `seenEventTTL` (`now - ts == seenEventTTL`): still deduplicated (`dedup = true`).
-- At `seenEventTTL + 1` (`now - ts > seenEventTTL`): accepted on the very first call (`dedup = false`).
-
----
-
-## Read-Only Security Audits & Observations
-
-1. **`routePermits` (`internal/harness/channel.go:421-432`)**:
-   - Confirmed intentional fail-closed **user-priority**: when both `AllowedUsers` and `AllowedChats` are non-empty, `len(r.AllowedUsers) == 0` is false, so `AllowedChats` does not widen access to unlisted senders.
-   - Empty routes (`AllowAll == false`, empty `AllowedUsers`, empty `AllowedChats`) and empty `senderID`/`chatID` always return `false`.
-   - Exact semantics proved in Lean (`route_permits_fail_closed`, `route_permits_empty_refuses`, `route_permits_user_priority`) and tested in `TestFormalChannelRoutePermitsUserPriority`. No code change made.
-2. **`NackOutbound` Backoff (`internal/harness/channel.go:757-773`)**:
-   - `exp = float64(int(1) << min(it.Attempts, 8))` maxes out at `256`, which is strictly below the `if exp > 300 { exp = 300 }` cap; `delay = max(retryAfterSec, exp)` is always `>= 2` for `attempts >= 1` and `<= max(retryAfterSec, 300)`.
-   - Minor note (unmodified): in Go float64 arithmetic, passing `retryAfterSec = NaN` makes `delay < exp` false and leaves `NextAt = NaN`.
-3. **`validateServiceURL` (`cmd/termctl-chan-teams/jwt.go:158-182`)**:
-   - Proved strict SSRF safety in Lean when `allowInsecure = false`: accepted URLs must have `scheme == "https"`, `hasUserInfo == false`, `isRawIP == false`, and a host ending in `.botframework.com`, `.trafficmanager.net`, or `.teams.microsoft.com` (bare `botframework.com` and lookalikes like `evil-botframework.com` are rejected).
-   - Minor note (unmodified): Go checks `strings.HasSuffix(host, suf)` without `len(host) > len(suf)`, so syntactically degenerate `https://.botframework.com` passes the string check (non-resolvable in DNS; not a practical SSRF).
-4. **`Server.sameOriginOK` + `Server.authenticate` + `Server.guard` (`internal/web/server.go:216-306`)**:
+1. **`routePermits` (`internal/harness/channel.go:424-434`)**:
+   - Intentional fail-closed **user-priority**: when both `AllowedUsers` and `AllowedChats` are non-empty, `len(r.AllowedUsers) == 0` is false, so `AllowedChats` does not widen access to unlisted senders.
+   - Proved in Lean (`route_permits_fail_closed`, `route_permits_empty_refuses`, `route_permits_user_priority`) and tested in `TestFormalChannelRoutePermitsUserPriority`.
+2. **`Server.sameOriginOK` + `Server.authenticate` + `Server.guard` (`internal/web/server.go:214-309`)**:
    - Proved fail-closed in Lean (`web_guard_fail_closed`).
-   - Minor note (unmodified): `authenticate` compares against `strings.TrimSpace(s.cfg.Token)`, whereas `sameOriginOK` compares against raw `s.cfg.Token`. If a token contains leading/trailing whitespace, `sameOriginOK` is strictly stricter (no fail-open bypass).
+   - Minor note (unmodified): `authenticate` compares against `strings.TrimSpace(s.cfg.Token)`, whereas `sameOriginOK` compares against raw `s.cfg.Token` (strictly stricter on whitespace tokens; no fail-open).
+3. **TLA+ model abstractions (`formal/tla/ChannelOutboxProtocol.tla` / `.cfg`)**:
+   - Bounded model checks `Items={"o1"}`, `Events={"e1"}`, `AllowedSenders={"ok"}`, `Senders={"ok","bad"}`; cross-item claim selection and multi-event pruning are outside the 1-item/1-event model check.
+   - `staleRejected` is a diagnostic-only coverage flag (not read by any invariant or property).
+   - Omitted Go details: `adapter:` prefix on `SeenEvents`, empty `EventID` dedup bypass, `AllowAll`/`AllowedChats`/`in.Policy`/`matchStoredRoute`, and winning-token idempotent re-ack on `"sent"` (TLA+ removes `t` from `tokens` on first ack).
+4. **Lean 4 scope boundaries (`formal/lean/ChannelSecurityProofs.lean`)**:
+   - `sanitizeTerminal` covers ESC `[` CSI, ESC `]` OSC (BEL/ST), 2-byte ESC, C0, DEL, and C1 (`0x80..0x9f`); DCS/APC/PM/SOS payloads, C1-CSI trailing bytes, and Unicode BiDi controls (`U+202A..202E`/`U+2066..2069`) are outside scope.
+   - `nackStep` models terminal-state guarding and `retryAfter : Nat`; `ClaimSeq`, `ClaimedAt`, and IEEE-754 float edge cases are verified in Go (`TestFormalChannelClaimPersistsLeaseUntilAndClampsNonFiniteBackoff`).
+   - `validateServiceURL` and `webGuardOK` operate on pre-parsed fields (`net/url.Parse`, `net.ParseIP`, non-443 port numbers, HMAC cookie signing/verification, `SameSite`/`Secure` attrs, and header-absent CSRF are outside scope).
 
 ---
 
@@ -114,20 +117,20 @@ Constants: `Workers={"w1","w2"}`, `Items={"o1"}`, `Senders={"ok","bad"}`, `Allow
 | Checker | States Generated | Distinct States | Depth / Diameter | Invariants | Liveness (`OutboxEventualResolution`) | Runtime | Exit |
 |---|---:|---:|---:|---|---|---:|---:|
 | `everystate 0.4.13` | 68,938 | 13,778 | 17 | 6/6 PASS | PASS | 00s | 0 |
-| `TLC 2.19` | 68,938 | 13,778 | 17 | 6/6 PASS | PASS | 02s | 0 |
+| `TLC 2.19` | 68,938 | 13,778 | 17 | 6/6 PASS | PASS | 01s | 0 |
 
 Invariants verified: `TypeOK`, `TerminalMonotonicity`, `FencedClaimIntegrity`, `AttemptsBounded`, `NoUnauthorizedInbound`, `InboundDedupExact`.
 
-Action coverage (`TLC 2.19 -coverage 1`, zero dead actions):
+Action coverage (`TLC 2.19 -coverage 1`, zero dead `0:0` actions):
 - `Init`: 1 / 1
-- `Enqueue`: 39 / 118
-- `ClaimNext`: 1,362 / 5,853
-- `WorkerCrash`: 333 / 4,692
-- `LeaseExpire`: 225 / 624
-- `AckFenced`: 1,403 / 16,319 (7,494 valid acks, 8,828 stale/zombie rejections)
-- `NackFenced`: 696 / 16,319 (7,494 valid nacks: 2,864 dead-letter / 4,630 retry; 8,828 stale/zombie rejections)
-- `AdvanceTime`: 2,060 / 3,390
-- `ReceiveInbound`: 7,659 / 20,731
+- `Enqueue`: 49 / 108
+- `ClaimNext`: 1,533 / 5,850
+- `WorkerCrash`: 414 / 4,682
+- `LeaseExpire`: 253 / 624
+- `AckFenced`: 1,518 / 16,316
+- `NackFenced`: 824 / 16,316
+- `AdvanceTime`: 2,225 / 3,372
+- `ReceiveInbound`: 6,961 / 20,701
 - `Terminating`: 0 / 1,088 (terminal stutter self-loops)
 
 ### 2. Lean 4.34.1 Proofs (`formal/lean/ChannelSecurityProofs.lean`)
@@ -142,18 +145,17 @@ Theorems proved:
 - `sanitize_terminal_safe`, `sanitize_terminal_idempotent`, `sanitize_terminal_preserves_plain`
 - `route_permits_fail_closed`, `route_permits_empty_refuses`, `route_permits_user_priority`
 - `backoff_bounded_and_terminating`
-- `teams_service_url_ssrf_safe`, `teams_rejects_evil_lookalike`, `teams_rejects_http`, `teams_rejects_userinfo`, `teams_rejects_raw_ip`, `teams_accepts_valid_subdomain`
+- `teams_service_url_ssrf_safe`, `teams_rejects_evil_lookalike`, `teams_rejects_bare_dot_suffix`, `teams_rejects_http`, `teams_rejects_userinfo`, `teams_rejects_raw_ip`, `teams_accepts_valid_subdomain`
 - `web_guard_fail_closed`
 - `channel_security_core_invariants` (master conjunction)
 
-### 3. Conformance & Regression Tests (`TERMCTL_FORMAL_STRICT=1 go test -race`)
-- `TestFormalChannelConformanceSentAndZombieRejection`: PASS (`everystate conform` exit 0)
-- `TestFormalChannelConformanceDeadLetter`: PASS (`everystate conform` exit 0)
-- `TestFormalChannelZombieAckNackCannotCorruptLiveClaimOrTerminals`: PASS
-- `TestFormalChannelRoutePermitsUserPriority`: PASS
-- `TestFormalChannelInboundSeenEventExpiresBeforeDedup`: PASS
-- Full package race suite (`TERMCTL_FORMAL_STRICT=1 go test -race`):
-  - `github.com/samhvw8/termctl/internal/harness`: PASS (18.159s)
-  - `github.com/samhvw8/termctl/internal/channel`: PASS (5.018s)
-  - `github.com/samhvw8/termctl/internal/web`: PASS (1.960s, run outside sandbox for loopback `httptest`)
-  - `github.com/samhvw8/termctl/cmd/termctl-chan-teams`: PASS (1.296s, run outside sandbox for loopback `httptest`)
+### 3. Conformance & Regression Tests (`TERMCTL_FORMAL_STRICT=1 go test -race -count=1`)
+- `internal/harness/formal_channel_conformance_test.go`: all 3 traces (`sent_and_zombie`, `stale_ack_rejected`, `dead_letter`) record state directly from live `ChannelStore` structs and verified-dead child PID (`deadTestPID`), and pass `everystate conform`.
+- `internal/harness/formal_channel_regression_test.go`: zombie fenced Ack/Nack, terminal guards, monotonic `ClaimSeq` across `ReplayOutbound`, `routePermits` user-priority, `seenEventTTL` boundary, `LeaseUntil` persistence against shorter caller `leaseSec`, and `NaN`/`+Inf`/`-Inf` backoff clamping.
+- `internal/channel/bridge_test.go`: `TestBridgeInFlightFIFOAndDuplicateDispatchRefusal`.
+- `internal/web/channels_test.go`: HTTP `409 Conflict` when `claim_seq` is missing or stale on `/ack` and `/nack`.
+- Package results:
+  - `github.com/samhvw8/termctl/internal/harness`: PASS (20.504s)
+  - `github.com/samhvw8/termctl/internal/channel`: PASS (5.072s)
+  - `github.com/samhvw8/termctl/internal/web`: PASS (2.530s, outside sandbox for loopback `httptest`)
+  - `github.com/samhvw8/termctl/cmd/termctl-chan-teams`: PASS (1.540s, outside sandbox for loopback `httptest`)
