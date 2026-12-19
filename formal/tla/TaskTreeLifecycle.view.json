@@ -1,0 +1,31 @@
+{
+  "title": "termctl Task Tree Lifecycle",
+  "state": {
+    "serverEpoch": "epoch",
+    "tasks": "tasks",
+    "scopes": "scopes",
+    "created": "created",
+    "paneLive": "paneLive",
+    "paneHarness": "paneHarness"
+  },
+  "group": {
+    "by": "serverEpoch",
+    "map": {
+      "1": "epoch-1",
+      "2": "epoch-2"
+    },
+    "default": "other"
+  },
+  "colors": {
+    "epoch-1": "#2563eb",
+    "epoch-2": "#7c3aed",
+    "other": "#64748b",
+    "running": "#16a34a",
+    "ready": "#0284c7",
+    "failed": "#dc2626",
+    "blocked": "#d97706",
+    "done": "#0f766e",
+    "exited": "#9333ea",
+    "lost": "#b91c1c"
+  }
+}

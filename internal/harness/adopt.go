@@ -255,6 +255,13 @@ func (t *Tasks) adoptTask(me *term.Pane, x *Job, xl *Lease, b term.Backend, p *t
 	if err != nil {
 		return nil, err
 	}
+	limit := 0
+	if reopen {
+		limit, err = envInt("TERMCTL_MAX_TASKS", defaultMaxTasks)
+		if err != nil {
+			return nil, err
+		}
+	}
 	old, wasStatus := xl.Owner, x.Status
 	var out *Task
 	var outJob Job
@@ -295,6 +302,9 @@ func (t *Tasks) adoptTask(me *term.Pane, x *Job, xl *Lease, b term.Backend, p *t
 			return err
 		}
 		if reopen {
+			if err := checkReopenCaps(d, cl, me.ID, t.callerRef(), me.Address(), limit); err != nil {
+				return err
+			}
 			now := t.clock().Now()
 			c.Status, c.Ended, c.Summary, c.Notify, c.Seen, c.ExitCode = "running", 0, "", "none", false, nil
 			c.Round++
