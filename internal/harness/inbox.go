@@ -495,6 +495,9 @@ func (s *InboxStore) Dismiss(id, by string) (*AskItem, error) {
 		if it == nil {
 			return term.TargetErr("inbox item %s not found", id)
 		}
+		if it.Status != "pending" {
+			return term.Errf(term.CodeGuard, "inbox %s is already %s", id, it.Status)
+		}
 		it.Status = "dismissed"
 		it.WaiterPID = 0
 		it.UpdatedAt = now

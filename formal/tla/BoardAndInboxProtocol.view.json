@@ -1,0 +1,30 @@
+{
+  "title": "Board and Inbox Protocol",
+  "state": [
+    "board",
+    "ask",
+    "ownershipViolation"
+  ],
+  "group": {
+    "by": "board.b1.status",
+    "map": {
+      "absent": "init",
+      "open": "open",
+      "claimed": "claimed",
+      "verify": "review",
+      "needs-human": "escalated",
+      "done": "terminal",
+      "failed": "terminal"
+    },
+    "default": "other"
+  },
+  "colors": {
+    "init": "#6b7280",
+    "open": "#2563eb",
+    "claimed": "#d97706",
+    "review": "#7c3aed",
+    "escalated": "#dc2626",
+    "terminal": "#059669",
+    "other": "#94a3b8"
+  }
+}

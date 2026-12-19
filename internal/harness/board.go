@@ -251,19 +251,27 @@ func stripGlobSuffix(p string) string {
 }
 
 func hasGlobMeta(p string) bool {
-	return strings.ContainsAny(p, "*?[")
+	return strings.ContainsAny(p, "*?[\\")
 }
 
-func globBasePrefix(p string) string {
-	idx := strings.IndexAny(p, "*?[")
-	if idx < 0 {
-		return p
+// globDirPrefix returns the longest prefix of complete literal path segments
+// strictly before the first segment containing glob metacharacters, or "*" if
+// the first segment itself contains glob metacharacters.
+func globDirPrefix(p string) string {
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		if hasGlobMeta(seg) {
+			if i == 0 {
+				return "*"
+			}
+			prefix := strings.Join(segs[:i], "/")
+			if prefix == "" {
+				return "*"
+			}
+			return prefix
+		}
 	}
-	prefix := strings.TrimSuffix(p[:idx], "/")
-	if prefix == "" {
-		return "*"
-	}
-	return prefix
+	return p
 }
 
 // PathsOverlap reports whether two declared repo-relative path specs can touch the same files.
@@ -299,7 +307,7 @@ func PathsOverlap(a, b string) bool {
 		}
 	}
 	if hasGlobMeta(na) || hasGlobMeta(nb) {
-		pa, pb := globBasePrefix(sa), globBasePrefix(sb)
+		pa, pb := globDirPrefix(sa), globDirPrefix(sb)
 		if pa == "*" || pb == "*" {
 			return true
 		}
@@ -539,6 +547,7 @@ func (s *BoardStore) Claim(id string, opts BoardClaimOpts) (*BoardItem, error) {
 
 // Renew extends an active claim's TTL.
 func (s *BoardStore) Renew(id, owner string, ttl time.Duration, force bool) (*BoardItem, error) {
+	owner = strings.TrimSpace(owner)
 	if ttl <= 0 {
 		ttl = DefaultClaimTTL
 	}
@@ -551,7 +560,10 @@ func (s *BoardStore) Renew(id, owner string, ttl time.Duration, force bool) (*Bo
 		if it.Status != "claimed" || it.Claim == nil {
 			return term.Errf(term.CodeGuard, "board %s is not claimed (status=%s)", id, it.Status)
 		}
-		if !force && owner != "" && it.Claim.Owner != owner {
+		if !force && (owner == "" || it.Claim.Owner != owner) {
+			if owner == "" {
+				return term.Errf(term.CodeGuard, "board %s is claimed by %s; specify --owner %s or --force", id, it.Claim.Owner, it.Claim.Owner)
+			}
 			return term.Errf(term.CodeGuard, "board %s is claimed by %s, not %s", id, it.Claim.Owner, owner)
 		}
 		it.Claim.ExpiresAt = now + ttl.Seconds()
@@ -577,6 +589,7 @@ type BoardReleaseOpts struct {
 
 // Release releases a claim and transitions the item to open, verify, needs-human, done, or failed.
 func (s *BoardStore) Release(id string, opts BoardReleaseOpts) (*BoardItem, error) {
+	owner := strings.TrimSpace(opts.Owner)
 	status := strings.TrimSpace(opts.Status)
 	if status == "" {
 		status = "open"
@@ -590,8 +603,11 @@ func (s *BoardStore) Release(id string, opts BoardReleaseOpts) (*BoardItem, erro
 		if it == nil {
 			return term.TargetErr("board item %s not found", id)
 		}
-		if it.Status == "claimed" && it.Claim != nil && !opts.Force && opts.Owner != "" && it.Claim.Owner != opts.Owner {
-			return term.Errf(term.CodeGuard, "board %s is claimed by %s, not %s (use --force to override)", id, it.Claim.Owner, opts.Owner)
+		if it.Status == "claimed" && it.Claim != nil && !opts.Force && (owner == "" || it.Claim.Owner != owner) {
+			if owner == "" {
+				return term.Errf(term.CodeGuard, "board %s is claimed by %s; specify --owner %s or --force", id, it.Claim.Owner, it.Claim.Owner)
+			}
+			return term.Errf(term.CodeGuard, "board %s is claimed by %s, not %s (use --force to override)", id, it.Claim.Owner, owner)
 		}
 		it.Status = status
 		it.Claim = nil
@@ -614,7 +630,7 @@ func (s *BoardStore) Release(id string, opts BoardReleaseOpts) (*BoardItem, erro
 	s.Journal.Record(Entry{
 		Event:   "board.release",
 		Project: item.Project,
-		From:    opts.Owner,
+		From:    owner,
 		ID:      item.ID,
 		Status:  item.Status,
 		Text:    item.Summary,
