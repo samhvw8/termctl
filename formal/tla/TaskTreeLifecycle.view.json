@@ -17,15 +17,15 @@
     "default": "other"
   },
   "colors": {
-    "epoch-1": "#2563eb",
-    "epoch-2": "#7c3aed",
-    "other": "#64748b",
-    "running": "#16a34a",
-    "ready": "#0284c7",
-    "failed": "#dc2626",
-    "blocked": "#d97706",
-    "done": "#0f766e",
-    "exited": "#9333ea",
-    "lost": "#b91c1c"
+    "epoch-1": "blue",
+    "epoch-2": "purple",
+    "other": "tan",
+    "running": "teal",
+    "ready": "blue",
+    "failed": "pink",
+    "blocked": "yellow",
+    "done": "teal",
+    "exited": "purple",
+    "lost": "pink"
   }
 }

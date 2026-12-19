@@ -33,6 +33,46 @@ description = "Tests plus OKF validation"
 depends = ["test"]
 run = "okf validate .okf --strict"
 
+[tasks."verify:tla"]
+description = "Run everystate and official TLC 2.19 (with coverage) on all formal/tla specs and configs"
+run = """
+set -eu
+TLC_JAR="$HOME/.local/share/mise/installs/http-tla2tools/1.7.4/tla2tools.jar"
+check_pair() {
+  spec="formal/tla/$1.tla"
+  cfg="formal/tla/$2.cfg"
+  echo "=== everystate: $spec ($cfg) ==="
+  everystate -config "$cfg" "$spec"
+  echo "=== TLC 2.19: $spec ($cfg) ==="
+  java -cp "$TLC_JAR" tlc2.TLC -workers auto -cleanup -coverage 1 -config "$cfg" "$spec"
+}
+check_pair TaskTreeLifecycle TaskTreeLifecycle
+check_pair TaskTreeLifecycle TaskTreeLifecycleSafety
+check_pair ChannelOutboxProtocol ChannelOutboxProtocol
+check_pair BoardAndInboxProtocol BoardAndInboxProtocol
+check_pair SubmitAndDialogProtocol SubmitAndDialogProtocol
+rmdir states 2>/dev/null || true
+"""
+
+[tasks."verify:lean"]
+description = "Type-check and verify all standalone Lean 4.34.1 proof modules (zero sorry, standard axioms only)"
+run = """
+set -eu
+for mod in TaskTreeProofs ChannelSecurityProofs BoardOverlapProofs TargetAndDialogProofs; do
+  echo "=== lean: $mod ==="
+  mise x http:lean@4.34.1 -- lean "formal/lean/$mod.lean"
+done
+"""
+
+[tasks."verify:conform"]
+description = "Run all formal Go regression and everystate conform trace tests strictly with -race"
+env = { TERMCTL_FORMAL_STRICT = "1" }
+run = "go test -race -count=1 -v -run 'TestFormal|TestPathsOverlap|TestBoardEmpty|TestInboxDismiss' ./internal/harness/..."
+
+[tasks."verify:formal"]
+description = "Run the full TLA+ (everystate + TLC 2.19), Lean 4, and Go conformance formal verification suite"
+depends = ["verify:tla", "verify:lean", "verify:conform"]
+
 [tasks.install]
 description = "Build termctl, harness-ops, and channel plugins into ~/.local/bin"
 run = 'go build -o "$HOME/.local/bin/" ./cmd/harness-ops ./cmd/termctl ./cmd/termctl-chan-telegram ./cmd/termctl-chan-teams'

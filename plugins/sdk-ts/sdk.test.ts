@@ -88,12 +88,17 @@ describe("sdk-ts channel SDK", () => {
         if (url.pathname === "/api/channels/outbox/claim") {
           if (ackedId) return Response.json({ item: null });
           return Response.json({
-            item: { id: "o-sse-1", adapter: "echo-ts", external_chat: "C1", text: "sse reply" },
+            item: { id: "o-sse-1", adapter: "echo-ts", external_chat: "C1", text: "sse reply", claim_seq: 7 },
           });
         }
         if (url.pathname === "/api/channels/outbox/o-sse-1/ack") {
-          ackedId = "o-sse-1";
-          return Response.json({ item: { id: "o-sse-1", status: "sent" } });
+          return req.json().then((body: { claim_seq?: number }) => {
+            if (body.claim_seq !== 7) {
+              return Response.json({ error: "missing claim_seq" }, { status: 409 });
+            }
+            ackedId = "o-sse-1";
+            return Response.json({ item: { id: "o-sse-1", status: "sent" } });
+          });
         }
         return new Response("not found", { status: 404 });
       },

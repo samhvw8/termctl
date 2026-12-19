@@ -12,10 +12,10 @@
     "default": "Other"
   },
   "colors": {
-    "Idle": "#6b7280",
-    "In-Flight": "#f59e0b",
-    "Delivered": "#10b981",
-    "Dead-Letter": "#ef4444",
-    "Other": "#8b5cf6"
+    "Idle": "tan",
+    "In-Flight": "yellow",
+    "Delivered": "teal",
+    "Dead-Letter": "pink",
+    "Other": "purple"
   }
 }

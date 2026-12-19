@@ -394,8 +394,9 @@ env = { ECHO_SENT_LOG = %q }
 	}
 	var claimed struct {
 		Item *struct {
-			ID   string `json:"id"`
-			Text string `json:"text"`
+			ID       string `json:"id"`
+			Text     string `json:"text"`
+			ClaimSeq uint64 `json:"claim_seq"`
 		} `json:"item"`
 	}
 	_ = json.NewDecoder(claimResp.Body).Decode(&claimed)
@@ -404,7 +405,8 @@ env = { ECHO_SENT_LOG = %q }
 		t.Fatalf("unexpected claimed item: %+v", claimed)
 	}
 
-	ackReq, _ := http.NewRequest("POST", baseURL+"/api/channels/outbox/"+claimed.Item.ID+"/ack", strings.NewReader(`{}`))
+	ackBody := fmt.Sprintf(`{"claim_seq":%d}`, claimed.Item.ClaimSeq)
+	ackReq, _ := http.NewRequest("POST", baseURL+"/api/channels/outbox/"+claimed.Item.ID+"/ack", strings.NewReader(ackBody))
 	ackReq.Header.Set("Authorization", "Bearer bun-tok")
 	ackReq.Header.Set("Content-Type", "application/json")
 	ackResp, err := http.DefaultClient.Do(ackReq)

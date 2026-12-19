@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-19
+* 07:51 **Update**: Add deep formal verification suite (4 TLA+ specs, 4 Lean 4.34.1 proof modules, everystate conform tests, mise run verify:formal) and fix 23 bugs across tasks, channel outbox, board/inbox, and submit/dialog
+
 ## 2026-12-18
 * 18:16 **Update**: Fix 8 live harness-ops issues: agy idle_patterns overriding stale OSC 7501 working, msg.queued journal logging, isolated TERMCTL_STATE_DIR backend guard, once-only stall logging and screen/status alignment, report --notify guidance, Codex 3-option hooks-trust startup handling, CloseWithNote dead-pane check, IdleOnly busy check before uncalibrated draft warning, Reconcile Closed guard, and resume dead-task separation.
 * 09:49 **Update**: Focus README.md on capabilities, quick-start recipes, and demos; drop architecture diagram

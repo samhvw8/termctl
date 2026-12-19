@@ -84,7 +84,7 @@ State 10: NackUnguarded(w2,o1,3) -> status="dead", attempts=3 (> MaxAttempts!)
 3. **`internal/web/channels.go`**:
    - `handleChannelOutboxAck` and `handleChannelOutboxNack` require `claim_seq > 0` and return `term.CodeGuard` (`409 Conflict`) when missing or zero.
    - Updated `internal/web/channels_test.go` to pass `claim_seq` and assert `409 Conflict` for missing and stale `claim_seq`.
-   - *(Integration follow-up: `plugins/sdk-ts/index.ts:226-254` currently posts `{}` to `/ack` and omits `claim_seq` on `/nack`; it should forward `it.claim_seq` against live `harness-ops serve`.)*
+   - Updated `plugins/sdk-ts/index.ts:226-254` (forwarding `claim_seq` on `/ack` and `/nack`), `plugins/sdk-ts/sdk.test.ts:88-98` (asserting `409` on missing `claim_seq`), and `e2e/channel_bridge_test.go:395-410` (forwarding `claimed.Item.ClaimSeq` on `/ack`).
 4. **`cmd/termctl-chan-teams/jwt.go:177`**:
    - Changed suffix check to `len(host) > len(suf) && strings.HasSuffix(host, suf)`.
 

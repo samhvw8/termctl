@@ -21,3 +21,4 @@ Read in this order:
 6. [Why Go](/decisions/go-own-iterm2-client.md) - the language decision.
 7. [Add a backend](/playbooks/add-a-backend.md) - the steps.
 8. [AFK web inbox and Herdr setup](/playbooks/afk-web-inbox.md) - running `ui`, `herdr-mod`, and `serve` behind `3cxo.work`.
+9. [Formal verification](/architecture/formal-verification.md) - TLA+ specs, Lean 4 proofs, `everystate conform` trace tests, and `mise run verify:formal`.

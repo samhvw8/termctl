@@ -33,14 +33,14 @@
     "default": "Other"
   },
   "colors": {
-    "Start": "#64748b",
-    "Msg Guards": "#0284c7",
-    "Msg /clear": "#0d9488",
-    "Msg Submit": "#2563eb",
-    "Dialog Read": "#7c3aed",
-    "Dialog Deny": "#ea580c",
-    "Dialog Navigate": "#d97706",
-    "Dialog Commit": "#16a34a",
-    "Terminal": "#334155"
+    "Start": "tan",
+    "Msg Guards": "blue",
+    "Msg /clear": "teal",
+    "Msg Submit": "blue",
+    "Dialog Read": "purple",
+    "Dialog Deny": "orange",
+    "Dialog Navigate": "yellow",
+    "Dialog Commit": "teal",
+    "Terminal": "tan"
   }
 }

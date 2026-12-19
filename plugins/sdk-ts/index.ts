@@ -223,9 +223,10 @@ export function connectHTTPChannel(opts: HTTPConnectorOpts) {
           signal: ac.signal,
         });
         if (!claimRes.ok) break;
-        const data = (await claimRes.json()) as { item?: RawFrame & { id?: string; chan_id?: string; external_chat?: string; external_thread?: string } };
+        const data = (await claimRes.json()) as { item?: RawFrame & { id?: string; chan_id?: string; external_chat?: string; external_thread?: string; claim_seq?: number } };
         const it = data.item;
         if (!it || !it.id) break;
+        const claimSeq = it.claim_seq ?? 0;
         try {
           await opts.onSend({
             outboxId: it.id,
@@ -239,7 +240,7 @@ export function connectHTTPChannel(opts: HTTPConnectorOpts) {
           await fetch(`${base}/api/channels/outbox/${encodeURIComponent(it.id)}/ack`, {
             method: "POST",
             headers,
-            body: "{}",
+            body: JSON.stringify({ claim_seq: claimSeq }),
             signal: ac.signal,
           });
         } catch (err) {
@@ -248,6 +249,7 @@ export function connectHTTPChannel(opts: HTTPConnectorOpts) {
             method: "POST",
             headers,
             body: JSON.stringify({
+              claim_seq: claimSeq,
               error: err instanceof Error ? err.message : String(err),
               retry_after: retryAfter,
             }),

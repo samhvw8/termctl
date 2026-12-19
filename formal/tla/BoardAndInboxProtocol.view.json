@@ -19,12 +19,12 @@
     "default": "other"
   },
   "colors": {
-    "init": "#6b7280",
-    "open": "#2563eb",
-    "claimed": "#d97706",
-    "review": "#7c3aed",
-    "escalated": "#dc2626",
-    "terminal": "#059669",
-    "other": "#94a3b8"
+    "init": "tan",
+    "open": "blue",
+    "claimed": "yellow",
+    "review": "purple",
+    "escalated": "pink",
+    "terminal": "teal",
+    "other": "orange"
   }
 }
