@@ -225,14 +225,35 @@ func (o *Ops) refuseShell(p *term.Pane) error {
 		p.Address(), p.Process)
 }
 
+// refuseShellLive refreshes the pane's foreground process from ListPanes so a stale p.Process snapshot
+// (for example, a harness that exited to a shell during /clear or before --force) cannot bypass the guard.
+func (o *Ops) refuseShellLive(p *term.Pane) error {
+	shell := o.liveShell(p)
+	if shell == "" {
+		return nil
+	}
+	return term.Errf(term.CodeGuard, "%s is at a shell (%s), not in a harness: the shell would run the text as a command; start the harness there first",
+		p.Address(), shell)
+}
+
 // submit reports typed: the line reached the pane, so an error after it is no refusal.
 func (o *Ops) submit(p *term.Pane, line string, prof *Profile, from string, starting bool) (bool, error) {
+	return o.submitChecked(p, line, prof, from, starting, false)
+}
+
+func (o *Ops) submitChecked(p *term.Pane, line string, prof *Profile, from string, starting, liveShellCheck bool) (bool, error) {
 	if prof == nil {
 		prof = ForProcess(p.Process)
 	}
 	// The first line of a spawned generic harness may be meant for a shell (spawn generic --command sh).
 	if !(starting && prof.Name == "generic") {
-		if err := o.refuseShell(p); err != nil {
+		var err error
+		if liveShellCheck {
+			err = o.refuseShellLive(p)
+		} else {
+			err = o.refuseShell(p)
+		}
+		if err != nil {
 			return false, err
 		}
 	}
@@ -519,17 +540,21 @@ var shellCheck = 1.0
 // spawned "sh" waited out its whole timeout (seen on 2026-11-29: "sh-3.2$" for 120 s). A shell is in
 // front only while it waits at its prompt: a command it runs is the foreground instead (tmux and iTerm2
 // name a pane from the tty's foreground group, Rex and hc from their foreground process).
-func (o *Ops) shellIdle(p *term.Pane) bool {
+func (o *Ops) liveShell(p *term.Pane) string {
 	panes, err := o.Backend.ListPanes()
 	if err != nil {
-		return false
+		return ""
 	}
 	for _, q := range panes {
-		if q.ID == p.ID {
-			return isShell(q.Process)
+		if q.ID == p.ID && isShell(q.Process) {
+			return q.Process
 		}
 	}
-	return false
+	return ""
+}
+
+func (o *Ops) shellIdle(p *term.Pane) bool {
+	return o.liveShell(p) != ""
 }
 
 // waitStarted waits for a starting harness to get idle. With trust roots, a folder-trust prompt that stops
@@ -693,7 +718,12 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 				p.Address(), time.Unix(prev.T, 0).Format("15:04:05"), now-prev.T)
 		}
 	}
-	if err := o.refuseShell(p); err != nil { // before a forced ctrl-u or a message file
+	liveShellCheck := opts.ClearFirst || opts.Force || !opts.Retry
+	if liveShellCheck {
+		if err := o.refuseShellLive(p); err != nil { // before a forced ctrl-u or a message file
+			return Sent{}, err
+		}
+	} else if err := o.refuseShell(p); err != nil {
 		return Sent{}, err
 	}
 	prof := ForProcess(p.Process)
@@ -743,7 +773,7 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 		line = text
 	}
 	line = Flat(signed(line+opts.Suffix, tag))
-	typed, err := o.submit(p, line, prof, o.caller(), false)
+	typed, err := o.submitChecked(p, line, prof, o.caller(), false, liveShellCheck)
 	e := o.entry("msg", p)
 	e.Text, e.File, e.Error, e.ID = text, file, errText(err), opts.ID
 	if typed {

@@ -1,0 +1,46 @@
+{
+  "title": "Submit, Clear-First, and Dialog Answering Protocol",
+  "state": [
+    "mode",
+    "phase",
+    "exitCode",
+    "liveProc",
+    "typedClear",
+    "typedMsg",
+    "liveFp",
+    "liveSel",
+    "verifiedSel",
+    "ansDeny"
+  ],
+  "group": {
+    "by": "phase",
+    "map": {
+      "choose": "Start",
+      "msg_refuse_shell": "Msg Guards",
+      "msg_clear_check": "Msg /clear",
+      "msg_clear_confirm": "Msg /clear",
+      "msg_assert_cleared": "Msg /clear",
+      "msg_draft_check": "Msg Guards",
+      "msg_submit": "Msg Submit",
+      "msg_confirm": "Msg Submit",
+      "dlg_read": "Dialog Read",
+      "dlg_recheck_esc": "Dialog Deny",
+      "dlg_recheck_arrows": "Dialog Navigate",
+      "dlg_await_sel": "Dialog Navigate",
+      "dlg_recheck_enter": "Dialog Commit",
+      "done": "Terminal"
+    },
+    "default": "Other"
+  },
+  "colors": {
+    "Start": "#64748b",
+    "Msg Guards": "#0284c7",
+    "Msg /clear": "#0d9488",
+    "Msg Submit": "#2563eb",
+    "Dialog Read": "#7c3aed",
+    "Dialog Deny": "#ea580c",
+    "Dialog Navigate": "#d97706",
+    "Dialog Commit": "#16a34a",
+    "Terminal": "#334155"
+  }
+}
