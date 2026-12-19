@@ -8,9 +8,15 @@ import (
 	"github.com/samhvw8/termctl/internal/termtest"
 )
 
+func newFormalRig(t *testing.T) *rig {
+	t.Helper()
+	t.Setenv("TERMCTL_MAX_TASKS", "6")
+	t.Setenv("TERMCTL_MAX_DEPTH", "4")
+	return newRig(t)
+}
+
 func TestFormalBug_SendBypassesOwnerSlotCap(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
+	r := newFormalRig(t)
 	first := r.mustNew(t, nil, NewOpts{Title: "t1"})
 	for i := 0; i < defaultMaxTasks-1; i++ {
 		r.mustNew(t, nil, NewOpts{Title: "fill"})
@@ -33,8 +39,7 @@ func TestFormalBug_SendBypassesOwnerSlotCap(t *testing.T) {
 }
 
 func TestFormalBug_SendBypassesTreeMaxCap(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
+	r := newFormalRig(t)
 	lead := r.mustNew(t, nil, NewOpts{Title: "lead", SubDepth: 2, TreeMax: 2})
 	w1 := r.mustNew(t, r.as(r.pane(lead)), NewOpts{Title: "w1"})
 	r.done(t, w1, "ok", "done round 1")
@@ -56,8 +61,7 @@ func TestFormalBug_SendBypassesTreeMaxCap(t *testing.T) {
 }
 
 func TestFormalBug_SendOnSupersededDoneTask(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
+	r := newFormalRig(t)
 	t1 := r.mustNew(t, nil, NewOpts{Title: "t1"})
 	r.done(t, t1, "ok", "accepted work")
 	if _, err := r.tasks.Accept(t1.ID, false); err != nil {
@@ -81,9 +85,8 @@ func TestFormalBug_SendOnSupersededDoneTask(t *testing.T) {
 }
 
 func TestFormalBug_AdoptReopenBypassesOwnerAndTreeCaps(t *testing.T) {
-	t.Parallel()
 	t.Run("owner_slot_cap", func(t *testing.T) {
-		r := newRig(t)
+		r := newFormalRig(t)
 		ex := r.mustNew(t, nil, NewOpts{Title: "exited-job"})
 		r.pane(ex).Process = "zsh"
 		if err := r.tasks.Reconcile(); err != nil {
@@ -101,12 +104,13 @@ func TestFormalBug_AdoptReopenBypassesOwnerAndTreeCaps(t *testing.T) {
 	})
 
 	t.Run("tree_max_cap", func(t *testing.T) {
-		r2 := newRig(t)
+		r2 := newFormalRig(t)
 		lead := r2.mustNew(t, nil, NewOpts{Title: "lead", SubDepth: 2, TreeMax: 2})
 		w1 := r2.mustNew(t, r2.as(r2.pane(lead)), NewOpts{Title: "w1"})
 		r2.pane(w1).Process = "zsh"
 		if err := r2.tasks.Reconcile(); err != nil {
-			t.Fatal(err)
+			t2 := r2.get(t, w1.ID)
+			t.Fatalf("Reconcile failed: %v (%+v)", err, t2)
 		}
 		r2.pane(w1).Process = "claude"
 		r2.mustNew(t, r2.as(r2.pane(lead)), NewOpts{Title: "w2"}) // tree at 2/2
@@ -119,10 +123,106 @@ func TestFormalBug_AdoptReopenBypassesOwnerAndTreeCaps(t *testing.T) {
 	})
 }
 
+func TestFormalBug_AdoptNonReopenOwnerSlotCap(t *testing.T) {
+	r := newFormalRig(t)
+	leadA := termtest.MakePane(2, "leadA", "", "~/w/a", "omp")
+	r.b.Panes = append(r.b.Panes, leadA)
+	r.b.State[leadA.ID] = &termtest.Screen{Log: []string{"idle"}}
+	runningA := r.mustNew(t, r.as(leadA), NewOpts{Title: "from-A"})
+
+	// Fill owner's 6 slots.
+	for i := 0; i < defaultMaxTasks; i++ {
+		r.mustNew(t, nil, NewOpts{Title: "fill"})
+	}
+	if _, err := r.tasks.Adopt(runningA.ID, true); !isCode(err, term.CodeGuard) {
+		t.Fatalf("expected CodeGuard (exit 6) when non-reopen adopt exceeds owner slot cap, got err=%v running=%d",
+			err, countRunningForOwner(r.data(), r.owner.ID, r.tasks.callerRef()))
+	}
+}
+
+func TestFormalBug_ReparentLeaseEnforcesDestTreeMax(t *testing.T) {
+	t.Run("adopt_running_subtree", func(t *testing.T) {
+		r := newFormalRig(t)
+		leadA := termtest.MakePane(2, "leadA", "", "~/w/a", "omp")
+		leadB := termtest.MakePane(3, "leadB", "", "~/w/b", "omp")
+		r.b.Panes = append(r.b.Panes, leadA, leadB)
+		r.b.State[leadA.ID] = &termtest.Screen{Log: []string{"idle"}}
+		r.b.State[leadB.ID] = &termtest.Screen{Log: []string{"idle"}}
+
+		// Tree A runs 2 tasks: parentA + childA.
+		parentA := r.mustNew(t, r.as(leadA), NewOpts{Title: "parentA", SubDepth: 1, TreeMax: 4})
+		r.mustNew(t, r.as(r.pane(parentA)), NewOpts{Title: "childA"})
+
+		// Tree B has treeMax = 2 and already runs 1 task (destLead). Moving 2 running tasks into B would yield 3 > 2.
+		destLead := r.mustNew(t, r.as(leadB), NewOpts{Title: "destLead", SubDepth: 2, TreeMax: 2})
+		if _, err := r.as(r.pane(destLead)).Adopt(parentA.ID, true); !isCode(err, term.CodeGuard) {
+			d := r.data()
+			t.Fatalf("expected CodeGuard (exit 6) when adopting running subtree exceeds dest treeMax, got err=%v inTree=%d",
+				err, runningInTree(d, rootOf(d.leaseOf(d.Jobs[destLead.ID]))))
+		}
+	})
+
+	t.Run("attach_force_scope_with_running_children", func(t *testing.T) {
+		r := newFormalRig(t)
+		leadA := termtest.MakePane(2, "leadA", "", "~/w/a", "omp")
+		mid := termtest.MakePane(4, "mid", "", "~/w/a", "omp")
+		leadB := termtest.MakePane(3, "leadB", "", "~/w/b", "omp")
+		r.b.Panes = append(r.b.Panes, leadA, mid, leadB)
+		for _, p := range []*term.Pane{leadA, mid, leadB} {
+			r.b.State[p.ID] = &termtest.Screen{Log: []string{"idle"}}
+		}
+		if _, _, err := r.as(leadA).Attach(AttachOpts{Target: mid.ID, Name: "svc", SubDepth: 2, HasSubDepth: true, TreeMax: 4, HasTreeMax: true}); err != nil {
+			t.Fatal(err)
+		}
+		r.mustNew(t, r.as(mid), NewOpts{Title: "c1"})
+		r.mustNew(t, r.as(mid), NewOpts{Title: "c2"})
+
+		// Destination tree runs 1/2 (destLead); attaching mid (with 2 running children) would make 3 > 2.
+		destLead := r.mustNew(t, r.as(leadB), NewOpts{Title: "destLead", SubDepth: 2, TreeMax: 2})
+		if _, _, err := r.as(r.pane(destLead)).Attach(AttachOpts{Target: mid.ID, Name: "svc", Force: true}); !isCode(err, term.CodeGuard) {
+			d := r.data()
+			t.Fatalf("expected CodeGuard (exit 6) when Attach --force moves running descendants over dest treeMax, got err=%v inTree=%d",
+				err, runningInTree(d, rootOf(d.leaseOf(d.Jobs[destLead.ID]))))
+		}
+	})
+}
+
+func TestFormalBug_AcceptOwnershipAndStatusRecheck(t *testing.T) {
+	t.Run("same_server_owner_check", func(t *testing.T) {
+		r := newFormalRig(t)
+		r.b.Ref = map[string]string{"core_id": "epoch-1"}
+		r.tasks.SenderRef = map[string]string{"core_id": "epoch-1"}
+		x := r.mustNew(t, nil, NewOpts{Title: "ep1"})
+		r.done(t, x, "ok", "ready")
+
+		impostor := r.as(r.owner)
+		impostor.SenderRef = map[string]string{"core_id": "epoch-2"}
+		if _, err := impostor.Accept(x.ID, false); !isCode(err, term.CodeUsage) {
+			t.Fatalf("expected CodeUsage (exit 2) when accepting task from different server epoch, got err=%v status=%s",
+				err, r.get(t, x.ID).Status)
+		}
+	})
+
+	t.Run("status_recheck_under_lock", func(t *testing.T) {
+		r := newFormalRig(t)
+		x := r.mustNew(t, nil, NewOpts{Title: "ready-race"})
+		r.done(t, x, "ok", "ready")
+		// Flip status away from ready right before Update commits via hook on Reg? Test Accept directly after flipping to failed.
+		if err := r.reg.Update(func(d *Data) error {
+			d.Jobs[x.ID].Status = "failed"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.tasks.Accept(x.ID, false); !isCode(err, term.CodeUsage) {
+			t.Fatalf("expected CodeUsage (exit 2) accepting failed task, got err=%v status=%s", err, r.get(t, x.ID).Status)
+		}
+	})
+}
+
 func TestFormalBug_HoldsTaskIgnoresClosedAndServerEpoch(t *testing.T) {
-	t.Parallel()
 	t.Run("closed_ready", func(t *testing.T) {
-		r := newRig(t)
+		r := newFormalRig(t)
 		p := termtest.MakePane(20, "reuse-me", "", "~/w/x", "claude")
 		r.b.Panes = append(r.b.Panes, p)
 		r.b.State[p.ID] = &termtest.Screen{Log: []string{"idle"}}
@@ -140,7 +240,7 @@ func TestFormalBug_HoldsTaskIgnoresClosedAndServerEpoch(t *testing.T) {
 	})
 
 	t.Run("server_epoch", func(t *testing.T) {
-		r2 := newRig(t)
+		r2 := newFormalRig(t)
 		r2.b.Ref = map[string]string{"core_id": "epoch-1"}
 		r2.tasks.SenderRef = map[string]string{"core_id": "epoch-1"}
 		old := r2.mustNew(t, nil, NewOpts{Title: "epoch1"})
@@ -167,8 +267,7 @@ func (h *hookListBackend) ListPanes() ([]*term.Pane, error) {
 }
 
 func TestFormalBug_ReconcileDownLoopSkipsClosedCheck(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
+	r := newFormalRig(t)
 	x := r.mustNew(t, nil, NewOpts{Title: "close-race"})
 	r.done(t, x, "ok", "ready")
 
@@ -209,8 +308,7 @@ func TestFormalBug_ReconcileDownLoopSkipsClosedCheck(t *testing.T) {
 }
 
 func TestFormalBug_ClosePaneIgnoresServerEpochOnCreatedDelete(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
+	r := newFormalRig(t)
 	r.b.Ref = map[string]string{"core_id": "epoch-1"}
 	r.tasks.SenderRef = map[string]string{"core_id": "epoch-1"}
 	t1 := r.mustNew(t, nil, NewOpts{Title: "ep1-task"})
