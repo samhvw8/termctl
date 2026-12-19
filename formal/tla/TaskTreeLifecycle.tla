@@ -4,38 +4,42 @@
  * server-epoch isolation, and reconcile.
  *
  * Models:
- *   - Tasks (running, ready, failed, blocked, done, exited, lost) and closed flag
+ *   - Tasks (running, ready, failed, blocked, done, exited, lost), closed flag, round
  *   - Active leases across both jobs (Tasks) and scopes (Scopes, 0 slot cost)
  *   - Ownership, parent/root tree links, depth, subDepth, treeMax
  *   - Terminal server epochs (ServerRestart with pane-ID reuse)
  *   - CreatedPane close guard (created epoch + owning lease)
  *   - Reconcile and weak-fairness liveness (EventuallyReconciled)
  *
- * Safety invariants:
- *   TypeOK, AcceptOnlyReady, ClosedNeverLost, OwnPaneNeverClosed,
- *   ReusedOrAttachedPaneNeverClosed, ServerEpochIsolation,
+ * State invariants:
+ *   TypeOK, OwnPaneNeverSupervised, ServerEpochIsolation,
  *   OwnerSlotCap, TreeCapAndDepth, SingleActiveLeasePerPane.
+ *
+ * Action properties (checked on every transition):
+ *   AcceptOnlyReady, ClosedNeverLost, SafePaneClose.
  *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
     Tasks,      \* Bounded set of task IDs (e.g., {"t1", "t2"})
     Scopes,     \* Bounded set of scope IDs (e.g., {"s1"})
-    Owners,     \* Bounded set of owner panes (e.g., {"o1", "o2"})
-    Panes,      \* Bounded set of worker panes (e.g., {"p1", "p2"})
-    MaxEpoch,   \* Maximum terminal server epoch (>= 2 to model restarts)
+    Owners,     \* Bounded set of owner panes (may overlap Panes)
+    Panes,      \* Bounded set of worker panes
+    MaxEpoch,   \* Maximum terminal server epoch (>= 1; >= 2 models restarts)
     MaxDepth,   \* Hard depth ceiling (TERMCTL_MAX_DEPTH, scaled)
     OwnerCap,   \* Per-owner running task limit (TERMCTL_MAX_TASKS, scaled)
-    TreeCap     \* Root tree_max default/ceiling (defaultTreeMax, scaled)
+    TreeCap,    \* Root tree_max ceiling (defaultTreeMax, scaled)
+    MaxRound    \* Bounded round counter for TaskSend/TaskAdopt distinct-state coverage
 
 ASSUME /\ Tasks # {}
        /\ Scopes # {}
        /\ Owners # {}
        /\ Panes # {}
-       /\ MaxEpoch >= 2
+       /\ MaxEpoch >= 1
        /\ MaxDepth >= 1
        /\ OwnerCap >= 1
        /\ TreeCap >= 1
+       /\ MaxRound >= 1
 
 Leases == Tasks \cup Scopes
 TaskStatuses == {"none", "running", "ready", "failed", "blocked", "done", "exited", "lost"}
@@ -43,21 +47,14 @@ LeaseStates == {"none", "active", "ended", "exited", "lost"}
 HarnessStates == {"alive", "shell"}
 
 VARIABLES
-    serverEpoch,          \* Current live terminal server epoch (1..MaxEpoch)
-    paneLive,             \* [Panes -> BOOLEAN]
-    paneHarness,          \* [Panes -> HarnessStates]
-    created,              \* [Panes -> [epoch: 0..MaxEpoch, forLease: Leases \cup {"none"}]]
-    tasks,                \* [Tasks -> TaskRec]
-    scopes,               \* [Scopes -> ScopeRec]
-    acceptedFrom,         \* [Tasks -> {"none", "ready"}] (ghost: status prior to TaskAccept)
-    lostAfterClose,       \* BOOLEAN (ghost: true if a closed task transitions to lost)
-    ownPaneClosed,        \* BOOLEAN (ghost: true if an owner's own pane is closed)
-    unsafePaneClosed,     \* BOOLEAN (ghost: true if a reused or scope-attached pane is closed)
-    epochMismatchClosed   \* BOOLEAN (ghost: true if an epoch-mismatched pane is closed)
+    serverEpoch,    \* Current live terminal server epoch (1..MaxEpoch)
+    paneLive,       \* [Panes -> BOOLEAN]
+    paneHarness,    \* [Panes -> HarnessStates]
+    created,        \* [Panes -> [epoch: 0..MaxEpoch, forLease: Leases \cup {"none"}]]
+    tasks,          \* [Tasks -> TaskRec]
+    scopes          \* [Scopes -> ScopeRec]
 
-vars == <<serverEpoch, paneLive, paneHarness, created, tasks, scopes,
-          acceptedFrom, lostAfterClose, ownPaneClosed, unsafePaneClosed,
-          epochMismatchClosed>>
+vars == <<serverEpoch, paneLive, paneHarness, created, tasks, scopes>>
 
 EmptyCreated == [epoch |-> 0, forLease |-> "none"]
 
@@ -65,6 +62,7 @@ EmptyTask == [
     exists     |-> FALSE,
     status     |-> "none",
     closed     |-> FALSE,
+    round      |-> 0,
     owner      |-> "none",
     ownerEpoch |-> 0,
     pane       |-> "none",
@@ -108,6 +106,7 @@ TaskRec == [
     exists     : BOOLEAN,
     status     : TaskStatuses,
     closed     : BOOLEAN,
+    round      : 0..MaxRound,
     owner      : Owners \cup {"none"},
     ownerEpoch : 0..MaxEpoch,
     pane       : Panes \cup {"none"},
@@ -190,7 +189,7 @@ OtherTaskBlocksPaneClose(t) ==
         /\ ~tasks[u].closed
         /\ ~IsSettled(tasks[u].status)
 
-\* Exact model of paneKeepReason == "" (may close pane)
+\* Exact model of paneKeepReason == "" (may close pane) in CloseWithNote
 CanCloseTaskPane(t) ==
     LET p == tasks[t].pane
         ep == tasks[t].paneEpoch
@@ -217,7 +216,7 @@ ScopeNeedsReconcile(s) ==
          \/ ~paneLive[scopes[s].pane]
          \/ paneHarness[scopes[s].pane] = "shell" )
 
-\* Canonical task slot allocation to eliminate duplicate permutations
+\* Canonical task slot allocation to reduce duplicate permutations
 CanAllocTask(t) ==
     IF "t1" \in Tasks /\ t = "t2" THEN tasks["t1"].exists
     ELSE IF "t2" \in Tasks /\ t = "t3" THEN tasks["t2"].exists
@@ -232,6 +231,7 @@ ClosedTask(t, newStatus) ==
         exists     |-> TRUE,
         status     |-> newStatus,
         closed     |-> TRUE,
+        round      |-> tasks[t].round,
         owner      |-> "none",
         ownerEpoch |-> 0,
         pane       |-> IF keepPane THEN p ELSE "none",
@@ -245,15 +245,15 @@ ClosedTask(t, newStatus) ==
         treeMax    |-> 1
     ]
 
-\* Canonical owner-pane relation: each owner pane is excluded from closing itself.
 IsOwnPane(o, p) == o = p
 
-\* Canonical parameter restrictions on model-checking size (preserves all invariants and action paths)
 AllowedRootTreeMax(t, tmax) ==
     IF "t2" \in Tasks /\ t = "t2" THEN tmax = TreeCap ELSE tmax \in 1..TreeCap
 
 AllowedReused(t, p, reused) ==
     IF created[p].epoch # 0 THEN reused = TRUE ELSE TRUE
+
+NextRound(r) == IF r < MaxRound THEN r + 1 ELSE MaxRound
 
 ---------------------------------------------------------------------------
 (* Initial state *)
@@ -266,11 +266,6 @@ Init ==
     /\ created = [p \in Panes |-> EmptyCreated]
     /\ tasks = [t \in Tasks |-> EmptyTask]
     /\ scopes = [s \in Scopes |-> EmptyScope]
-    /\ acceptedFrom = [t \in Tasks |-> "none"]
-    /\ lostAfterClose = FALSE
-    /\ ownPaneClosed = FALSE
-    /\ unsafePaneClosed = FALSE
-    /\ epochMismatchClosed = FALSE
 
 ---------------------------------------------------------------------------
 (* Actions *)
@@ -325,6 +320,7 @@ TaskNew(t, o, p, par, sub, tmax, reused) ==
                     exists     |-> TRUE,
                     status     |-> "running",
                     closed     |-> FALSE,
+                    round      |-> 1,
                     owner      |-> o,
                     ownerEpoch |-> serverEpoch,
                     pane       |-> p,
@@ -344,27 +340,24 @@ TaskNew(t, o, p, par, sub, tmax, reused) ==
     /\ created' = IF ~reused
                   THEN [created EXCEPT ![p] = [epoch |-> serverEpoch, forLease |-> t]]
                   ELSE created
-    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, scopes,
-                   acceptedFrom, lostAfterClose, ownPaneClosed,
-                   unsafePaneClosed, epochMismatchClosed>>
+    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, scopes>>
 
 (*
- * TaskSend: reopen a ready/failed/blocked task back to running.
- * Fixed contract: enforces active lease, OwnerCap, and TreeCap (tree_max).
+ * TaskSend: reopen a ready/failed/blocked/done task back to running (matching Go Send).
+ * Enforces active lease, OwnerCap, and TreeCap (tree_max), and advances round.
  *)
 TaskSend(t) ==
     /\ tasks[t].exists
     /\ ~tasks[t].closed
-    /\ tasks[t].status \in {"ready", "failed", "blocked"}
+    /\ tasks[t].status \in {"ready", "failed", "blocked", "done"}
     /\ tasks[t].leaseState = "active"
     /\ tasks[t].paneEpoch = serverEpoch
     /\ paneLive[tasks[t].pane]
     /\ OwnerRunningCount(tasks[t].owner, tasks[t].ownerEpoch) < OwnerCap
     /\ TreeRunningCount(tasks[t].root) < tasks[t].treeMax
-    /\ tasks' = [tasks EXCEPT ![t].status = "running"]
-    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created, scopes,
-                   acceptedFrom, lostAfterClose, ownPaneClosed,
-                   unsafePaneClosed, epochMismatchClosed>>
+    /\ tasks' = [tasks EXCEPT ![t].status = "running",
+                              ![t].round = NextRound(tasks[t].round)]
+    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created, scopes>>
 
 (*
  * TaskDone: worker reports ok -> ready, failed -> failed, or blocked -> blocked.
@@ -376,9 +369,7 @@ TaskDone(t, nextStatus) ==
     /\ nextStatus \in {"ready", "failed", "blocked"}
     /\ nextStatus # tasks[t].status
     /\ tasks' = [tasks EXCEPT ![t].status = nextStatus]
-    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created, scopes,
-                   acceptedFrom, lostAfterClose, ownPaneClosed,
-                   unsafePaneClosed, epochMismatchClosed>>
+    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created, scopes>>
 
 (*
  * TaskAccept: owner accepts a ready task -> done (only ready can become done).
@@ -387,16 +378,13 @@ TaskAccept(t) ==
     /\ tasks[t].exists
     /\ ~tasks[t].closed
     /\ tasks[t].status = "ready"
-    /\ acceptedFrom' = [acceptedFrom EXCEPT ![t] = tasks[t].status]
     /\ tasks' = [tasks EXCEPT ![t].status = "done"]
-    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created, scopes,
-                   lostAfterClose, ownPaneClosed, unsafePaneClosed,
-                   epochMismatchClosed>>
+    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created, scopes>>
 
 (*
  * TaskClose: close a task (force allows closing unsettled tasks, never own pane).
  * Leaves reused/attached/superseded panes open; deletes created[p] only when
- * epoch matches and pane is closed.
+ * epoch matches and created[p].forLease = t.
  *)
 TaskClose(t, force) ==
     /\ tasks[t].exists
@@ -408,7 +396,7 @@ TaskClose(t, force) ==
            mayClose == CanCloseTaskPane(t)
            closeNow == mayClose /\ ep = serverEpoch /\ paneLive[p]
            newStatus == IF tasks[t].status = "running" THEN "failed" ELSE tasks[t].status
-           delCreated == mayClose /\ ep = serverEpoch /\ created[p].epoch = ep
+           delCreated == mayClose /\ ep = serverEpoch /\ created[p].epoch = ep /\ created[p].forLease = t
        IN /\ created' = IF delCreated
                         THEN [created EXCEPT ![p] = EmptyCreated]
                         ELSE created
@@ -429,10 +417,7 @@ TaskClose(t, force) ==
                 THEN EndedScope("ended")
                 ELSE scopes[s]]
           /\ paneLive' = IF closeNow THEN [paneLive EXCEPT ![p] = FALSE] ELSE paneLive
-          /\ ownPaneClosed' = (ownPaneClosed \/ (closeNow /\ IsOwnPane(tasks[t].owner, p)))
-          /\ unsafePaneClosed' = (unsafePaneClosed \/ (closeNow /\ (tasks[t].reused \/ HasActiveScopeOnPane(p, ep))))
-          /\ epochMismatchClosed' = (epochMismatchClosed \/ (closeNow /\ ep # serverEpoch))
-    /\ UNCHANGED <<serverEpoch, paneHarness, acceptedFrom, lostAfterClose>>
+    /\ UNCHANGED <<serverEpoch, paneHarness>>
 
 (*
  * ScopeAttach: attach pane p as a durable Scope (0 slot cost, 0 tree_max cost).
@@ -473,9 +458,7 @@ ScopeAttach(s, o, p, sub, tmax, force) ==
                                       ![s].subDepth = IF sub < scopes[s].subDepth THEN sub ELSE scopes[s].subDepth,
                                       ![s].treeMax  = IF tmax < scopes[s].treeMax THEN tmax ELSE scopes[s].treeMax]
           /\ UNCHANGED tasks
-    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created,
-                   acceptedFrom, lostAfterClose, ownPaneClosed,
-                   unsafePaneClosed, epochMismatchClosed>>
+    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created>>
 
 (*
  * ScopeDetach: end an active Scope lease without closing the pane or touching created[p].
@@ -483,14 +466,12 @@ ScopeAttach(s, o, p, sub, tmax, force) ==
 ScopeDetach(s) ==
     /\ scopes[s].state = "active"
     /\ scopes' = [scopes EXCEPT ![s] = EndedScope("ended")]
-    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created, tasks,
-                   acceptedFrom, lostAfterClose, ownPaneClosed,
-                   unsafePaneClosed, epochMismatchClosed>>
+    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, created, tasks>>
 
 (*
  * TaskAdopt: transfer ownership of an open task, or reopen an exited/lost task on a live pane.
- * Reopen enforces OwnerCap, TreeCap, ends any competing active scope lease on (p, serverEpoch),
- * and requires force when a different owner holds the active scope or task.
+ * Non-reopen running adopt enforces OwnerCap; reopen enforces OwnerCap, TreeCap, ends any
+ * competing active scope lease on (p, serverEpoch), advances round, and marks harness alive.
  *)
 TaskAdopt(t, o, force) ==
     /\ tasks[t].exists
@@ -516,7 +497,9 @@ TaskAdopt(t, o, force) ==
              /\ OwnerRunningCount(o, serverEpoch) < OwnerCap
              /\ TreeRunningCount(tasks[t].root) < tasks[t].treeMax
              /\ tasks' = [u \in Tasks |->
-                    IF u = t THEN [tasks[u] EXCEPT !.status = "running", !.leaseState = "active",
+                    IF u = t THEN [tasks[u] EXCEPT !.status = "running",
+                                                   !.round = NextRound(tasks[u].round),
+                                                   !.leaseState = "active",
                                                    !.owner = o, !.ownerEpoch = serverEpoch]
                     ELSE IF tasks[u].exists /\ tasks[u].leaseState = "active"
                             /\ tasks[u].pane = p /\ tasks[u].paneEpoch = ep
@@ -527,9 +510,7 @@ TaskAdopt(t, o, force) ==
                     THEN EndedScope("ended")
                     ELSE scopes[s]]
              /\ paneHarness' = [paneHarness EXCEPT ![p] = "alive"]
-    /\ UNCHANGED <<serverEpoch, paneLive, created,
-                   acceptedFrom, lostAfterClose, ownPaneClosed,
-                   unsafePaneClosed, epochMismatchClosed>>
+    /\ UNCHANGED <<serverEpoch, paneLive, created>>
 
 (*
  * WorkerExit: a live worker harness exits back to a bare shell.
@@ -542,13 +523,11 @@ WorkerExit(p) ==
          \/ (\E s \in Scopes : scopes[s].state = "active"
             /\ scopes[s].pane = p /\ scopes[s].paneEpoch = serverEpoch) )
     /\ paneHarness' = [paneHarness EXCEPT ![p] = "shell"]
-    /\ UNCHANGED <<serverEpoch, paneLive, created, tasks, scopes,
-                   acceptedFrom, lostAfterClose, ownPaneClosed,
-                   unsafePaneClosed, epochMismatchClosed>>
+    /\ UNCHANGED <<serverEpoch, paneLive, created, tasks, scopes>>
 
 (*
  * ServerRestart: terminal server restarts (epoch increments) and panes come back
- * reusing the same pane IDs with fresh shells.
+ * reusing the same pane IDs with fresh harnesses.
  *)
 ServerRestart ==
     /\ serverEpoch < MaxEpoch
@@ -557,8 +536,7 @@ ServerRestart ==
     /\ serverEpoch' = serverEpoch + 1
     /\ paneLive' = [p \in Panes |-> TRUE]
     /\ paneHarness' = [p \in Panes |-> "alive"]
-    /\ UNCHANGED <<created, tasks, scopes, acceptedFrom, lostAfterClose,
-                   ownPaneClosed, unsafePaneClosed, epochMismatchClosed>>
+    /\ UNCHANGED <<created, tasks, scopes>>
 
 (*
  * Reconcile: mark unclosed open tasks/scopes whose epoch changed or pane vanished as lost,
@@ -603,9 +581,7 @@ Reconcile ==
                 IF created[p].epoch # 0 /\ lostOnPane(p, created[p].epoch)
                 THEN EmptyCreated
                 ELSE created[p]]
-          /\ lostAfterClose' = (lostAfterClose \/ (\E t \in Tasks : tasks[t].closed /\ taskLost(t)))
-    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness, acceptedFrom,
-                   ownPaneClosed, unsafePaneClosed, epochMismatchClosed>>
+    /\ UNCHANGED <<serverEpoch, paneLive, paneHarness>>
 
 ---------------------------------------------------------------------------
 (* Next-state relation & fairness *)
@@ -628,8 +604,10 @@ Next ==
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Reconcile)
 
+SafetySpec == Init /\ [][Next]_vars
+
 ---------------------------------------------------------------------------
-(* Safety invariants & temporal liveness *)
+(* Safety invariants, action properties, & temporal liveness *)
 ---------------------------------------------------------------------------
 
 TypeOK ==
@@ -639,24 +617,13 @@ TypeOK ==
     /\ created \in [Panes -> [epoch: 0..MaxEpoch, forLease: Leases \cup {"none"}]]
     /\ tasks \in [Tasks -> TaskRec]
     /\ scopes \in [Scopes -> ScopeRec]
-    /\ acceptedFrom \in [Tasks -> {"none", "ready"}]
-    /\ lostAfterClose \in BOOLEAN
-    /\ ownPaneClosed \in BOOLEAN
-    /\ unsafePaneClosed \in BOOLEAN
-    /\ epochMismatchClosed \in BOOLEAN
 
-AcceptOnlyReady ==
-    \A t \in Tasks : tasks[t].status = "done" => acceptedFrom[t] = "ready"
-
-ClosedNeverLost == ~lostAfterClose
-
-OwnPaneNeverClosed == ~ownPaneClosed
-
-ReusedOrAttachedPaneNeverClosed == ~unsafePaneClosed
+OwnPaneNeverSupervised ==
+    /\ \A t \in Tasks : tasks[t].exists /\ ~tasks[t].closed => ~IsOwnPane(tasks[t].owner, tasks[t].pane)
+    /\ \A s \in Scopes : scopes[s].state = "active" => ~IsOwnPane(scopes[s].owner, scopes[s].pane)
 
 ServerEpochIsolation ==
-    /\ ~epochMismatchClosed
-    /\ \A p \in Panes :
+    \A p \in Panes :
         created[p].epoch = serverEpoch /\ created[p].forLease # "none" =>
             \/ (created[p].forLease \in Tasks
                 /\ tasks[created[p].forLease].exists
@@ -677,7 +644,11 @@ TreeCapAndDepth ==
             /\ tasks[t].depth + tasks[t].subDepth <= MaxDepth
             /\ tasks[t].treeMax >= 1
             /\ tasks[t].treeMax <= TreeCap
-    /\ \A r \in Leases : TreeRunningCount(r) <= TreeCap
+    /\ \A r \in Leases :
+        TreeRunningCount(r) <=
+            IF r \in Tasks /\ tasks[r].exists /\ ~tasks[r].closed
+            THEN tasks[r].treeMax
+            ELSE TreeCap
     /\ \A s \in Scopes :
         scopes[s].state = "active" =>
             /\ scopes[s].depth >= 1
@@ -688,6 +659,31 @@ TreeCapAndDepth ==
 
 SingleActiveLeasePerPane ==
     \A p \in Panes : \A ep \in 1..MaxEpoch : ActiveLeasesOnPane(p, ep) <= 1
+
+AcceptOnlyReadyStep ==
+    \A t \in Tasks :
+        (tasks[t].status # "done" /\ tasks'[t].status = "done") => tasks[t].status = "ready"
+
+AcceptOnlyReady == [][AcceptOnlyReadyStep]_vars
+
+ClosedNeverLostStep ==
+    \A t \in Tasks :
+        tasks[t].closed => tasks'[t].status = tasks[t].status
+
+ClosedNeverLost == [][ClosedNeverLostStep]_vars
+
+SafePaneCloseStep ==
+    \A p \in Panes :
+        (paneLive[p] /\ ~paneLive'[p]) =>
+            /\ created[p].epoch = serverEpoch
+            /\ created[p].forLease \in Tasks
+            /\ ~tasks[created[p].forLease].reused
+            /\ ~HasActiveScopeOnPane(p, serverEpoch)
+            /\ \A t \in Tasks :
+                (tasks[t].exists /\ tasks[t].pane = p /\ tasks[t].paneEpoch = serverEpoch) =>
+                    ~IsOwnPane(tasks[t].owner, p)
+
+SafePaneClose == [][SafePaneCloseStep]_vars
 
 EventuallyReconciled ==
     \A t \in Tasks :

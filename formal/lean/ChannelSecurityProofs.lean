@@ -6,11 +6,23 @@
   Zero sorry, zero native_decide, zero custom axioms/unsafe/implemented_by.
 
   Go sources modeled:
-    - internal/harness/inbox.go:587-637      (SanitizeTerminalText)
-    - internal/harness/channel.go:421-432    (routePermits)
-    - internal/harness/channel.go:748-785    (NackOutbound backoff & dead-lettering)
+    - internal/harness/inbox.go:589-637      (SanitizeTerminalText)
+    - internal/harness/channel.go:424-434    (routePermits)
+    - internal/harness/channel.go:813-859    (nackOutbound backoff & dead-lettering)
     - cmd/termctl-chan-teams/jwt.go:158-182  (validateServiceURL)
-    - internal/web/server.go:216-306         (authEnabled, authenticate, sameOriginOK, guard)
+    - internal/web/server.go:214-309         (authEnabled, authenticate, sameOriginOK, guard)
+
+  Scope boundaries (modeled explicitly as abstractions):
+    - sanitizeTerminal covers ESC [ CSI, ESC ] OSC (BEL/ST), 2-byte ESC, C0, DEL,
+      and C1 (0x80..0x9f); DCS/APC/PM/SOS payloads, C1-CSI trailing bytes, and
+      Unicode BiDi controls (U+202A..202E, U+2066..2069) are outside scope.
+    - nackStep models terminal-state guarding and retryAfter : Nat; ClaimSeq,
+      ClaimedAt, and IEEE-754 float edge cases (NaN/Inf/negative) are enforced
+      in Go (channel.go:844-848) and verified by Go regression tests.
+    - validateServiceURL and webGuardOK operate on pre-parsed URL/request fields
+      (net/url.Parse, net.ParseIP, arbitrary non-443 port numbers, HMAC cookie
+      signing/verification, SameSite/Secure attrs, and header-absent CSRF are
+      outside scope).
 -/
 
 namespace ChannelSecurityProofs
@@ -426,17 +438,18 @@ structure ParsedURL where
   isRawIP     : Bool     -- net.ParseIP(host) != nil
   deriving Repr
 
-/-- Exact suffix match on character lists (models strings.HasSuffix). -/
-def listEndsWith (s suf : List Char) : Bool :=
-  s.reverse.take suf.length == suf.reverse
+/-- Strict subdomain suffix match (models len(host) > len(suf) && strings.HasSuffix(host, suf)). -/
+def listEndsWithStrict (s suf : List Char) : Bool :=
+  (s.length > suf.length) && (s.reverse.take suf.length == suf.reverse)
 
 def isTrustedTeamsHost (hostLower : String) : Bool :=
   let cs := hostLower.toList
-  listEndsWith cs ".botframework.com".toList ||
-  listEndsWith cs ".trafficmanager.net".toList ||
-  listEndsWith cs ".teams.microsoft.com".toList
+  listEndsWithStrict cs ".botframework.com".toList ||
+  listEndsWithStrict cs ".trafficmanager.net".toList ||
+  listEndsWithStrict cs ".teams.microsoft.com".toList
 
-/-- Exact model of validateServiceURL (jwt.go:158-182). -/
+/-- Exact model of validateServiceURL (jwt.go:158-182).
+    Note: ParsedURL omits port, so non-443 ports on matching subdomains remain allowed. -/
 def validateServiceURL (u : ParsedURL) (allowInsecure : Bool) : Bool :=
   if allowInsecure then
     u.scheme == "http" || u.scheme == "https"
@@ -446,7 +459,7 @@ def validateServiceURL (u : ParsedURL) (allowInsecure : Bool) : Bool :=
     else isTrustedTeamsHost u.hostLower
 
 /-- When allowInsecure = false, accepted URLs must be https, no userinfo,
-    not a raw IP, and strictly a dot-subdomain of an allowlisted Microsoft domain. -/
+    not a raw IP, and strictly a non-empty dot-subdomain of an allowlisted Microsoft domain. -/
 theorem teams_service_url_ssrf_safe (u : ParsedURL)
     (h : validateServiceURL u false = true) :
     u.scheme = "https" ∧
@@ -483,6 +496,10 @@ theorem teams_rejects_raw_ip :
 
 theorem teams_accepts_valid_subdomain :
     validateServiceURL ⟨"https", false, "smba.trafficmanager.net", false⟩ false = true := by
+  decide
+
+theorem teams_rejects_bare_dot_suffix :
+    validateServiceURL ⟨"https", false, ".botframework.com", false⟩ false = false := by
   decide
 
 -- ============================================================================
@@ -641,6 +658,7 @@ theorem channel_security_core_invariants :
       u.isRawIP = false ∧
       isTrustedTeamsHost u.hostLower = true) ∧
     (validateServiceURL ⟨"https", false, "evil-botframework.com", false⟩ false = false) ∧
+    (validateServiceURL ⟨"https", false, ".botframework.com", false⟩ false = false) ∧
     (validateServiceURL ⟨"http", false, "smba.trafficmanager.net", false⟩ false = false) ∧
     (∀ cfg req,
       (webGuardOK cfg req = true →
@@ -679,6 +697,7 @@ theorem channel_security_core_invariants :
    backoff_bounded_and_terminating,
    teams_service_url_ssrf_safe,
    teams_rejects_evil_lookalike,
+   teams_rejects_bare_dot_suffix,
    teams_rejects_http,
    web_guard_fail_closed⟩
 

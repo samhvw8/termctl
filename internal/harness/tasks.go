@@ -2785,6 +2785,12 @@ func (t *Tasks) CloseWithNote(id string, force bool) (*Task, string, error) {
 	var cl Lease
 	err = t.Reg.Update(func(d *Data) error {
 		c := d.Jobs[j.ID]
+		if c == nil || c.Closed {
+			return term.UsageErr("task %s is closed", j.ID)
+		}
+		if !settled(c.Status) && !force {
+			return term.Errf(term.CodeGuard, "task %s is %s, not accepted; use task accept, or --force", c.ID, c.Status)
+		}
 		l := d.leaseOf(c)
 		now := t.clock().Now()
 		kept = paneKeepReason(d, c, l)
@@ -2797,12 +2803,17 @@ func (t *Tasks) CloseWithNote(id string, force bool) (*Task, string, error) {
 		}
 		wasLive := l.State == "active" || l.State == "exited"
 		if kept == "" && l.Pane != "" {
-			if cp := d.Created[l.Pane]; cp != nil && sameServer(cp.Ref, l.Ref) {
+			if cp := d.Created[l.Pane]; cp != nil && cp.ForLease == l.ID && sameServer(cp.Ref, l.Ref) {
 				delete(d.Created, l.Pane)
 			}
 			endLease(l, now)
 			for _, ol := range d.Leases {
 				if ol.State == "active" && ol.Pane == l.Pane && sameServer(ol.Ref, l.Ref) {
+					if ol.Scope != "" {
+						if s := d.Scopes[ol.Scope]; s != nil && s.Lease == ol.ID {
+							s.Lease = ""
+						}
+					}
 					endLease(ol, now)
 				}
 			}
@@ -2845,14 +2856,25 @@ func (t *Tasks) Accept(id string, closeIt bool) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if t.Sender == nil || t.Sender.ID != l.Owner {
+	if !t.owns(l) {
 		return nil, term.TargetErr("only the owner of task %s can accept it", j.ID)
 	}
 	if j.Status != "ready" {
 		return nil, term.UsageErr("task %s is %s; only a ready task can be accepted", j.ID, j.Status)
 	}
 	if err := t.Reg.Update(func(d *Data) error {
-		d.Jobs[j.ID].Status = "done"
+		c := d.Jobs[j.ID]
+		if c == nil || c.Closed {
+			return term.UsageErr("task %s is closed", j.ID)
+		}
+		cl := d.leaseOf(c)
+		if !t.owns(cl) {
+			return term.TargetErr("only the owner of task %s can accept it", j.ID)
+		}
+		if c.Status != "ready" {
+			return term.UsageErr("task %s is %s; only a ready task can be accepted", j.ID, c.Status)
+		}
+		c.Status = "done"
 		return nil
 	}); err != nil {
 		return nil, err

@@ -45,7 +45,7 @@ VARIABLES
     liveSeq,        \* [Items -> 0..MaxSeq] (ghost: token of current live claimant)
     everSent,       \* SUBSET Items (ghost: items that ever reached "sent")
     everDead,       \* SUBSET Items (ghost: items that ever reached "dead")
-    staleRejected,  \* BOOLEAN (ghost: TRUE once a zombie ack/nack was safely rejected)
+    staleRejected,  \* BOOLEAN (diagnostic-only coverage flag; not read by invariants)
     seenAt,         \* [Events -> -1..MaxTime] (timestamp in d.SeenEvents, -1 when absent/pruned)
     inboundAccepted,\* SUBSET [sender : Senders, event : Events, ts : 0..MaxTime]
     inboundDenied,  \* SUBSET [sender : Senders, event : Events]

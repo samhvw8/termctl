@@ -25,24 +25,64 @@ type pluginProc struct {
 	stdin    io.WriteCloser
 	mu       sync.Mutex
 	ready    bool
-	inFlight map[string]uint64
+	inFlight map[string][]uint64
 }
 
-func (p *pluginProc) trackInFlight(outboxID string, claimSeq uint64) {
+func (p *pluginProc) hasInFlight(outboxID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.inFlight[outboxID]) > 0
+}
+
+func (p *pluginProc) inFlightIDs() map[string]bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.inFlight) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(p.inFlight))
+	for id, q := range p.inFlight {
+		if len(q) > 0 {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func (p *pluginProc) pushInFlight(outboxID string, claimSeq uint64) {
 	p.mu.Lock()
 	if p.inFlight == nil {
-		p.inFlight = map[string]uint64{}
+		p.inFlight = map[string][]uint64{}
 	}
-	p.inFlight[outboxID] = claimSeq
+	p.inFlight[outboxID] = append(p.inFlight[outboxID], claimSeq)
 	p.mu.Unlock()
 }
 
-func (p *pluginProc) takeInFlight(outboxID string) uint64 {
+func (p *pluginProc) popInFlight(outboxID string) uint64 {
 	p.mu.Lock()
-	seq := p.inFlight[outboxID]
-	delete(p.inFlight, outboxID)
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	q := p.inFlight[outboxID]
+	if len(q) == 0 {
+		return 0
+	}
+	seq := q[0]
+	if len(q) == 1 {
+		delete(p.inFlight, outboxID)
+	} else {
+		p.inFlight[outboxID] = q[1:]
+	}
 	return seq
+}
+
+func (p *pluginProc) removeLastInFlight(outboxID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	q := p.inFlight[outboxID]
+	if len(q) <= 1 {
+		delete(p.inFlight, outboxID)
+		return
+	}
+	p.inFlight[outboxID] = q[:len(q)-1]
 }
 
 func (p *pluginProc) send(f Frame) error {
@@ -194,7 +234,7 @@ func (b *Bridge) runPluginOnce(ctx context.Context, pc PluginConfig) error {
 		return err
 	}
 
-	proc := &pluginProc{cfg: pc, stdin: stdin, inFlight: map[string]uint64{}}
+	proc := &pluginProc{cfg: pc, stdin: stdin, inFlight: map[string][]uint64{}}
 	b.mu.Lock()
 	b.procs[pc.Name] = proc
 	b.mu.Unlock()
@@ -267,13 +307,13 @@ func (b *Bridge) handlePluginFrame(proc *pluginProc, f Frame) {
 			b.WakeFlush()
 		}
 	case "ack":
-		seq := proc.takeInFlight(f.OutboxID)
+		seq := proc.popInFlight(f.OutboxID)
 		if _, err := b.CP.Channels().AckOutboundFenced(f.OutboxID, seq); err != nil {
 			b.Logf("[%s] ack %s failed: %v", proc.cfg.Name, f.OutboxID, err)
 		}
 		b.WakeOutbound()
 	case "nack":
-		seq := proc.takeInFlight(f.OutboxID)
+		seq := proc.popInFlight(f.OutboxID)
 		if _, err := b.CP.Channels().NackOutboundFenced(f.OutboxID, seq, f.Error, f.RetryAfter); err != nil {
 			b.Logf("[%s] nack %s failed: %v", proc.cfg.Name, f.OutboxID, err)
 		}
@@ -306,6 +346,30 @@ func (b *Bridge) runOutboundLoop(ctx context.Context) {
 	}
 }
 
+func (b *Bridge) dispatchItem(p *pluginProc, store *harness.ChannelStore, it *harness.OutboxItem) bool {
+	if p.hasInFlight(it.ID) {
+		b.Logf("[%s] skipping duplicate in-flight dispatch for %s (claim_seq=%d)", p.cfg.Name, it.ID, it.ClaimSeq)
+		return false
+	}
+	p.pushInFlight(it.ID, it.ClaimSeq)
+	err := p.send(Frame{
+		Type:     "send",
+		OutboxID: it.ID,
+		Adapter:  it.Adapter,
+		Channel:  it.ExternalChat,
+		Thread:   it.ExternalThread,
+		Text:     it.Text,
+		ReplyTo:  it.ReplyTo,
+		Meta:     it.Meta,
+	})
+	if err != nil {
+		p.removeLastInFlight(it.ID)
+		_, _ = store.NackOutboundFenced(it.ID, it.ClaimSeq, err.Error(), 2)
+		return false
+	}
+	return true
+}
+
 func (b *Bridge) dispatchReadyOutbound() {
 	b.mu.Lock()
 	procs := make([]*pluginProc, 0, len(b.procs))
@@ -318,7 +382,7 @@ func (b *Bridge) dispatchReadyOutbound() {
 	store := b.CP.Channels()
 	for _, p := range procs {
 		for {
-			it, err := store.ClaimNextOutbound(p.cfg.Name, pid, 120)
+			it, err := store.ClaimNextOutboundExcluding(p.cfg.Name, pid, 120, p.inFlightIDs())
 			if err != nil {
 				b.Logf("[%s] claim outbox error: %v", p.cfg.Name, err)
 				break
@@ -326,20 +390,7 @@ func (b *Bridge) dispatchReadyOutbound() {
 			if it == nil {
 				break
 			}
-			p.trackInFlight(it.ID, it.ClaimSeq)
-			err = p.send(Frame{
-				Type:     "send",
-				OutboxID: it.ID,
-				Adapter:  it.Adapter,
-				Channel:  it.ExternalChat,
-				Thread:   it.ExternalThread,
-				Text:     it.Text,
-				ReplyTo:  it.ReplyTo,
-				Meta:     it.Meta,
-			})
-			if err != nil {
-				p.takeInFlight(it.ID)
-				_, _ = store.NackOutboundFenced(it.ID, it.ClaimSeq, err.Error(), 2)
+			if !b.dispatchItem(p, store, it) {
 				break
 			}
 		}

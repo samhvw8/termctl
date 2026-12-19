@@ -157,9 +157,26 @@ func (t *Tasks) reparentLease(d *Data, cl *Lease, me *term.Pane, meRef map[strin
 		sub = maxDepth - cl.Depth
 	}
 	cl.Parent = ""
+	oldRoot := rootOf(cl)
 	if pl != nil {
 		root, treeMax, sub = k.root, min(treeMax, k.treeMax), min(sub, k.sub-1)
 		cl.Parent = pl.ID
+	}
+	if pl != nil && root != oldRoot {
+		moving := 0
+		if isRunningJob(d, cl) {
+			moving++
+		}
+		for _, y := range below {
+			if isRunningJob(d, y) && rootOf(y) != root {
+				moving++
+			}
+		}
+		if moving > 0 {
+			if cur := runningInTree(d, root); cur+moving > k.treeMax {
+				return "", term.Errf(term.CodeGuard, "tree %s would run %d tasks (limit %d)", treeName(d, root), cur+moving, k.treeMax)
+			}
+		}
 	}
 	sub = min(sub, maxDepth-depth)
 	shift := depth - cl.Depth
@@ -255,12 +272,9 @@ func (t *Tasks) adoptTask(me *term.Pane, x *Job, xl *Lease, b term.Backend, p *t
 	if err != nil {
 		return nil, err
 	}
-	limit := 0
-	if reopen {
-		limit, err = envInt("TERMCTL_MAX_TASKS", defaultMaxTasks)
-		if err != nil {
-			return nil, err
-		}
+	limit, err := envInt("TERMCTL_MAX_TASKS", defaultMaxTasks)
+	if err != nil {
+		return nil, err
 	}
 	old, wasStatus := xl.Owner, x.Status
 	var out *Task
@@ -273,13 +287,30 @@ func (t *Tasks) adoptTask(me *term.Pane, x *Job, xl *Lease, b term.Backend, p *t
 			return term.UsageErr("task %s is closed; there is nothing to adopt", x.ID)
 		}
 		cl := d.leaseOf(c)
-		if reopen {
-			if other, _ := otherTaskOnPane(d, c, cl); other != nil {
-				return term.UsageErr("pane %s already holds task %s (%s); adopt the pane or that task instead", cl.Pane, other.ID, other.Status)
+		curReopen := !c.Closed && (c.Status == "exited" || c.Status == "lost")
+		if curReopen != reopen {
+			return term.UsageErr("task %s changed status to %s; retry adopt", x.ID, c.Status)
+		}
+		if !reopen && t.owns(cl) {
+			return term.UsageErr("task %s is yours already", x.ID)
+		}
+		if settled(c.Status) && !reopen {
+			return term.UsageErr("task %s is %s; there is nothing to adopt", x.ID, c.Status)
+		}
+		if !reopen && c.Status == "running" {
+			if running := ownerRunningCount(d, me.ID, t.callerRef()); running >= limit {
+				return term.Errf(term.CodeGuard, "%s already runs %d tasks (limit %d); use --max to raise it", me.Address(), running, limit)
 			}
+		}
+		if reopen {
 			paneRef := cl.Ref
 			if b != nil {
 				paneRef = b.ServerRef()
+			}
+			probe := *cl
+			probe.Ref = paneRef
+			if other, _ := otherTaskOnPane(d, c, &probe); other != nil {
+				return term.UsageErr("pane %s already holds task %s (%s); adopt the pane or that task instead", cl.Pane, other.ID, other.Status)
 			}
 			if al := activeLeaseForPane(d, cl.Pane, paneRef); al != nil && al != cl && al.Scope != "" && !t.owns(al) {
 				scName := al.Scope

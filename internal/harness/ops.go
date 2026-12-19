@@ -227,13 +227,20 @@ func (o *Ops) refuseShell(p *term.Pane) error {
 
 // refuseShellLive refreshes the pane's foreground process from ListPanes so a stale p.Process snapshot
 // (for example, a harness that exited to a shell during /clear or before --force) cannot bypass the guard.
+// It fails closed if ListPanes errors or no longer lists the pane.
 func (o *Ops) refuseShellLive(p *term.Pane) error {
-	shell := o.liveShell(p)
-	if shell == "" {
-		return nil
+	proc, found, err := o.liveProcess(p)
+	if err != nil {
+		return term.BackendErr("cannot verify foreground process on %s before typing: %v", p.Address(), err)
 	}
-	return term.Errf(term.CodeGuard, "%s is at a shell (%s), not in a harness: the shell would run the text as a command; start the harness there first",
-		p.Address(), shell)
+	if !found {
+		return term.Errf(term.CodeGuard, "%s is no longer present in pane list; refusing to type", p.Address())
+	}
+	if isShell(proc) {
+		return term.Errf(term.CodeGuard, "%s is at a shell (%s), not in a harness: the shell would run the text as a command; start the harness there first",
+			p.Address(), proc)
+	}
+	return nil
 }
 
 // submit reports typed: the line reached the pane, so an error after it is no refusal.
@@ -540,21 +547,22 @@ var shellCheck = 1.0
 // spawned "sh" waited out its whole timeout (seen on 2026-11-29: "sh-3.2$" for 120 s). A shell is in
 // front only while it waits at its prompt: a command it runs is the foreground instead (tmux and iTerm2
 // name a pane from the tty's foreground group, Rex and hc from their foreground process).
-func (o *Ops) liveShell(p *term.Pane) string {
+func (o *Ops) liveProcess(p *term.Pane) (string, bool, error) {
 	panes, err := o.Backend.ListPanes()
 	if err != nil {
-		return ""
+		return "", false, err
 	}
 	for _, q := range panes {
-		if q.ID == p.ID && isShell(q.Process) {
-			return q.Process
+		if q.ID == p.ID {
+			return q.Process, true, nil
 		}
 	}
-	return ""
+	return "", false, nil
 }
 
 func (o *Ops) shellIdle(p *term.Pane) bool {
-	return o.liveShell(p) != ""
+	proc, found, err := o.liveProcess(p)
+	return err == nil && found && isShell(proc)
 }
 
 // waitStarted waits for a starting harness to get idle. With trust roots, a folder-trust prompt that stops
@@ -590,6 +598,10 @@ var slashRe = regexp.MustCompile(`^/\S+( [^\n\r]*)?$`)
 
 // Slash sends a slash command alone on its line.
 func (o *Ops) Slash(p *term.Pane, command string, force, wait bool, timeout float64) error {
+	return o.slash(p, command, force, wait, timeout, true)
+}
+
+func (o *Ops) slash(p *term.Pane, command string, force, wait bool, timeout float64, liveShellCheck bool) error {
 	command = strings.TrimSpace(command)
 	if !slashRe.MatchString(command) {
 		return term.UsageErr("a slash command is one line starting with '/': got %q", command)
@@ -601,7 +613,7 @@ func (o *Ops) Slash(p *term.Pane, command string, force, wait bool, timeout floa
 	if err := o.assertAlone(p, prof, force); err != nil {
 		return err
 	}
-	err := o.Submit(p, command, prof)
+	_, err := o.submitChecked(p, command, prof, "", false, liveShellCheck)
 	e := o.entry("slash", p)
 	e.Text, e.Error = command, errText(err)
 	o.Journal.Record(e)
@@ -616,7 +628,11 @@ func (o *Ops) Slash(p *term.Pane, command string, force, wait bool, timeout floa
 
 // Clear sends /clear and waits until the harness is idle.
 func (o *Ops) Clear(p *term.Pane, force bool, timeout float64) error {
-	return o.Slash(p, "/clear", force, true, timeout)
+	return o.clear(p, force, timeout, true)
+}
+
+func (o *Ops) clear(p *term.Pane, force bool, timeout float64, liveShellCheck bool) error {
+	return o.slash(p, "/clear", force, true, timeout, liveShellCheck)
 }
 
 // Tag builds the sender tag of a message.
@@ -740,7 +756,7 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 		busyChecked = true
 	}
 	if opts.ClearFirst {
-		if err := o.Clear(p, opts.Force, opts.Timeout); err != nil {
+		if err := o.clear(p, opts.Force, opts.Timeout, liveShellCheck); err != nil {
 			if c := errCode(err); c != 0 {
 				return Sent{}, term.Errf(c, "%v (that was /clear; the message itself was not typed)", err)
 			}

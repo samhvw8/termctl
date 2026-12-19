@@ -229,3 +229,89 @@ func TestBridgeSubprocessInboundWebhookAndOutboundRetry(t *testing.T) {
 	cancel()
 	<-done
 }
+
+type noopWriteCloser struct{ count int }
+
+func (n *noopWriteCloser) Write(p []byte) (int, error) {
+	n.count++
+	return len(p), nil
+}
+func (n *noopWriteCloser) Close() error { return nil }
+
+func TestBridgeInFlightFIFOAndDuplicateDispatchRefusal(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "state")
+	clk := &termtest.Clock{T: 1000}
+	cp := harness.NewControlPlane(root, "", clk)
+	cs := cp.Channels()
+	if err := cs.SetRoute(harness.ChannelRoute{
+		Adapter:      "mock",
+		TargetScope:  "supervisor",
+		AllowedUsers: []string{"u-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	th, _, _, err := cs.ReceiveInbound(harness.InboundEvent{
+		Adapter: "mock", ExternalChat: "c-1", SenderID: "u-1", Text: "hi", EventID: "e-fifo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := cs.EnqueueOutbound(harness.OutboundOpts{ChanID: th.ID, Text: "reply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sink := &noopWriteCloser{}
+	proc := &pluginProc{cfg: PluginConfig{Name: "mock"}, stdin: sink, inFlight: map[string][]uint64{}}
+	bridge := NewBridge(cp, &Config{}, t.Logf)
+
+	// First claim (seq=1) dispatches to proc.
+	c1, err := cs.ClaimNextOutbound("mock", os.Getpid(), 10)
+	if err != nil || c1 == nil || c1.ClaimSeq != 1 {
+		t.Fatalf("claim 1 failed: %+v err=%v", c1, err)
+	}
+	if ok := bridge.dispatchItem(proc, cs, c1); !ok || sink.count != 1 {
+		t.Fatalf("expected initial dispatch ok with sink.count=1, got ok=%v count=%d", ok, sink.count)
+	}
+
+	// Lease expires while proc still has attempt 1 in flight.
+	// Another worker (or reclaim) gets seq=2, and dispatchReadyOutbound on the same proc
+	// must skip the already-in-flight ID (zero duplicate send, ClaimSeq untouched).
+	clk.Sleep(20)
+	bridge.mu.Lock()
+	bridge.procs["mock"] = proc
+	bridge.mu.Unlock()
+	bridge.dispatchReadyOutbound()
+	if sink.count != 1 {
+		t.Fatalf("expected duplicate dispatch skipped while in-flight, sink.count=%d", sink.count)
+	}
+
+	// Simulate an external reclaim winning seq=2.
+	c2, err := cs.ClaimNextOutbound("mock", os.Getpid()+1, 60)
+	if err != nil || c2 == nil || c2.ClaimSeq != 2 {
+		t.Fatalf("reclaim seq=2 failed: %+v err=%v", c2, err)
+	}
+	// Direct duplicate dispatch attempt on proc must also be refused without overwriting seq=1.
+	if ok := bridge.dispatchItem(proc, cs, c2); ok || sink.count != 1 {
+		t.Fatalf("expected duplicate dispatchItem refused, got ok=%v count=%d", ok, sink.count)
+	}
+
+	// Delayed nack from proc for attempt 1 pops seq=1 (NOT seq=2!) and is safely rejected.
+	bridge.handlePluginFrame(proc, Frame{Type: "nack", OutboxID: it.ID, Error: "late attempt 1", RetryAfter: 5})
+	items, err := cs.ListOutbox("mock", "")
+	if err != nil || len(items) != 1 {
+		t.Fatalf("list outbox failed: %+v err=%v", items, err)
+	}
+	got := items[0]
+	if got.Status != "pending" || got.ClaimSeq != 2 || got.ClaimPid != os.Getpid()+1 || got.Attempts != 0 {
+		t.Fatalf("delayed attempt-1 nack corrupted attempt-2 claim: %+v", got)
+	}
+
+	// Unsolicited ack without an in-flight entry pops 0 and is refused with CodeGuard.
+	bridge.handlePluginFrame(proc, Frame{Type: "ack", OutboxID: it.ID})
+	items, err = cs.ListOutbox("mock", "")
+	if err != nil || len(items) != 1 || items[0].Status != "pending" || items[0].ClaimSeq != 2 {
+		t.Fatalf("unsolicited ack mutated active claim: %+v err=%v", items, err)
+	}
+}

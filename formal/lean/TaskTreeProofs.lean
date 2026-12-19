@@ -4,7 +4,7 @@
 
   Mirrors:
     - internal/harness/tree.go: capsOf, rootOf, runningInTree, placeLease
-    - internal/harness/tasks.go: CloseWithNote, ClosePane, paneKeepReason
+    - internal/harness/tasks.go: CloseWithNote, paneKeepReason (ClosePane only shares the ownPane refusal when force = true)
     - internal/harness/view.go: isRunningJob, createdFor
 
   Zero external dependencies, zero sorry, zero native_decide, zero custom axioms.
@@ -280,7 +280,8 @@ theorem placeLease_tree_cap_preserved
       rw [hs.2.2.2.2.2.2.2.2.2.2.1, hNotJob]
     simp [runningInTree, isRunningJob, hChildNotJob]
 
-/-- Close-guard inputs mirroring `CloseWithNote`, `ClosePane`, and `paneKeepReason`. -/
+/-- Close-guard inputs mirroring `CloseWithNote` and `paneKeepReason`
+    (`ClosePane` with `force = true` bypasses the non-self guards and only enforces `ownPane`). -/
 structure CloseCtx where
   ownPane             : Bool
   settled             : Bool
@@ -349,6 +350,15 @@ theorem task_tree_core_invariants
     ∧ (countsTree = true → runningInTree (child :: leases) c.root ≤ c.treeMax)
     ∧ (l.isJob = false → runningInTree (child :: leases) c.root = runningInTree leases c.root)
     ∧ (ctx.ownPane = true → closeGuard ctx = .refused)
+    ∧ ((ctx.reused = true
+          ∨ ctx.createdMatchesEpoch = false
+          ∨ ctx.createdForLease = false
+          ∨ ctx.otherTaskBlocks = true
+          ∨ ctx.leaseEnded = true) →
+        closeGuard ctx ≠ .closeRecordAndPane)
+    ∧ (∀ {sub' treeMaxReq' : Nat} {countsTree' : Bool} {l' p' : Lease},
+        (capsOf (some p') maxDepth).sub = 0 →
+        placeLease leases l' (some p') sub' treeMaxReq' maxDepth countsTree' = .error .leaf)
     ∧ (∀ {sub' treeMaxReq' : Nat} {countsTree' : Bool} {l' p' : Lease},
         p'.root ≠ "" → p'.subDepth = 0 →
         placeLease leases l' (some p') sub' treeMaxReq' maxDepth countsTree' = .error .leaf)
@@ -358,7 +368,9 @@ theorem task_tree_core_invariants
   have hs := placeLease_strict_depth_increase hPlace
   have hm := placeLease_monotonic_narrowing hPlace
   have ht := placeLease_tree_cap_preserved hPlace
-  refine ⟨hd, hs, hm, ht.1, ht.2, close_pane_safety ctx, ?_, ?_⟩
+  refine ⟨hd, hs, hm, ht.1, ht.2, close_pane_safety ctx, close_unsafe_pane_never_closed ctx, ?_, ?_, ?_⟩
+  · intro sub' treeMaxReq' countsTree' l' p' hLeaf
+    exact placeLease_leaf_refused hLeaf
   · intro sub' treeMaxReq' countsTree' l' p' hRoot hSub
     exact placeLease_zero_subDepth_refused hRoot hSub
   · intro sub' treeMaxReq' countsTree' l' pl'
