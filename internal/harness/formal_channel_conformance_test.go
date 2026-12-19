@@ -17,7 +17,7 @@ type conformanceObs struct {
 	State  map[string]any `json:"state,omitempty"`
 }
 
-func runEverystateConform(t *testing.T, name string, obs []conformanceObs) {
+func runChannelEverystateConform(t *testing.T, name string, obs []conformanceObs) {
 	t.Helper()
 	bin, err := exec.LookPath("everystate")
 	if err != nil {
@@ -248,7 +248,7 @@ func TestFormalChannelConformanceSentAndZombieRejection(t *testing.T) {
 		},
 	})
 
-	runEverystateConform(t, "sent_and_zombie", trace)
+	runChannelEverystateConform(t, "sent_and_zombie", trace)
 }
 
 func TestFormalChannelConformanceDeadLetter(t *testing.T) {
@@ -346,5 +346,5 @@ func TestFormalChannelConformanceDeadLetter(t *testing.T) {
 		},
 	}
 
-	runEverystateConform(t, "dead_letter", trace)
+	runChannelEverystateConform(t, "dead_letter", trace)
 }

@@ -17,7 +17,7 @@ type conformObs struct {
 	State  map[string]any `json:"state,omitempty"`
 }
 
-func runEverystateConform(t *testing.T, name string, trace []conformObs) {
+func runDialogEverystateConform(t *testing.T, name string, trace []conformObs) {
 	t.Helper()
 	bin, err := exec.LookPath("everystate")
 	if err != nil {
@@ -57,7 +57,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if err != nil || !sent.Typed || len(sb.textLog) != 1 {
 			t.Fatalf("unexpected MsgHappy: sent=%+v err=%v texts=%v", sent, err, sb.textLog)
 		}
-		runEverystateConform(t, "msg-happy", []conformObs{
+		runDialogEverystateConform(t, "msg-happy", []conformObs{
 			{Action: "StartMsg", Params: []any{false, false, false, false, false, "harness"}, State: map[string]any{"mode": "msg", "phase": "msg_refuse_shell", "exitCode": -1}},
 			{Action: "MsgRefuseShell", State: map[string]any{"phase": "msg_draft_check"}},
 			{Action: "MsgDraftCheck", State: map[string]any{"phase": "msg_submit"}},
@@ -73,7 +73,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if !hasErrCode(err, term.CodeDraft) || sent.Typed || len(sb.textLog) != 0 {
 			t.Fatalf("unexpected MsgDraftRefused: sent=%+v err=%v texts=%v", sent, err, sb.textLog)
 		}
-		runEverystateConform(t, "msg-draft-refused", []conformObs{
+		runDialogEverystateConform(t, "msg-draft-refused", []conformObs{
 			{Action: "StartMsg", Params: []any{false, false, true, false, false, "harness"}, State: map[string]any{"mode": "msg", "phase": "msg_refuse_shell", "draftPresent": true}},
 			{Action: "MsgRefuseShell", State: map[string]any{"phase": "msg_draft_check"}},
 			{Action: "MsgDraftCheck", State: map[string]any{"mode": "done", "phase": "done", "exitCode": 4, "typedMsg": false}},
@@ -86,7 +86,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if err != nil || !sent.Typed || len(sb.textLog) != 2 || sb.textLog[0] != "/clear" {
 			t.Fatalf("unexpected MsgClearFirstHappy: sent=%+v err=%v texts=%v", sent, err, sb.textLog)
 		}
-		runEverystateConform(t, "msg-clear-happy", []conformObs{
+		runDialogEverystateConform(t, "msg-clear-happy", []conformObs{
 			{Action: "StartMsg", Params: []any{true, false, false, false, false, "harness"}, State: map[string]any{"mode": "msg", "phase": "msg_refuse_shell"}},
 			{Action: "MsgRefuseShell", State: map[string]any{"phase": "msg_clear_check"}},
 			{Action: "MsgClearCheck", State: map[string]any{"phase": "msg_clear_confirm", "typedClear": true}},
@@ -108,7 +108,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if !hasErrCode(err, term.CodeGuard) || sent.Typed || len(sb.textLog) != 1 || sb.textLog[0] != "/clear" {
 			t.Fatalf("unexpected MsgClearFirstDropsToShell: sent=%+v err=%v texts=%v", sent, err, sb.textLog)
 		}
-		runEverystateConform(t, "msg-clear-shell-drop", []conformObs{
+		runDialogEverystateConform(t, "msg-clear-shell-drop", []conformObs{
 			{Action: "StartMsg", Params: []any{true, false, false, false, false, "harness"}, State: map[string]any{"mode": "msg", "phase": "msg_refuse_shell"}},
 			{Action: "MsgRefuseShell", State: map[string]any{"phase": "msg_clear_check"}},
 			{Action: "MsgClearCheck", State: map[string]any{"phase": "msg_clear_confirm", "typedClear": true}},
@@ -141,7 +141,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if !hasErrCode(err, term.CodeDraft) || sent.Typed || len(sb.textLog) != 1 {
 			t.Fatalf("unexpected MsgClearFirstLeftoverDraft: sent=%+v err=%v texts=%v", sent, err, sb.textLog)
 		}
-		runEverystateConform(t, "msg-clear-leftover", []conformObs{
+		runDialogEverystateConform(t, "msg-clear-leftover", []conformObs{
 			{Action: "StartMsg", Params: []any{true, true, false, false, false, "harness"}, State: map[string]any{"mode": "msg", "phase": "msg_refuse_shell"}},
 			{Action: "MsgRefuseShell", State: map[string]any{"phase": "msg_clear_check"}},
 			{Action: "MsgClearCheck", State: map[string]any{"phase": "msg_clear_confirm", "typedClear": true}},
@@ -164,7 +164,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if !hasErrCode(err, term.CodeTimeout) || !sent.Typed {
 			t.Fatalf("unexpected MsgAmbiguousTimeoutExit5: sent=%+v err=%v", sent, err)
 		}
-		runEverystateConform(t, "msg-exit5", []conformObs{
+		runDialogEverystateConform(t, "msg-exit5", []conformObs{
 			{Action: "StartMsg", Params: []any{false, false, false, true, false, "harness"}, State: map[string]any{"mode": "msg", "phase": "msg_refuse_shell", "msgBusy": true}},
 			{Action: "MsgRefuseShell", State: map[string]any{"phase": "msg_draft_check"}},
 			{Action: "MsgDraftCheck", State: map[string]any{"phase": "msg_submit"}},
@@ -186,7 +186,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if err != nil || res.Chosen == nil || res.Chosen.N != 2 || dlg.Answer != 2 {
 			t.Fatalf("unexpected DialogArrowAndEnterHappy: res=%+v err=%v dlg=%+v keys=%v", res, err, dlg, sb.keyLog)
 		}
-		runEverystateConform(t, "dialog-arrow-happy", []conformObs{
+		runDialogEverystateConform(t, "dialog-arrow-happy", []conformObs{
 			{Action: "StartDialog", Params: []any{false, 2, "fp1", false, false, false, false, false, 1, "fp1"}, State: map[string]any{"mode": "dialog", "phase": "dlg_read"}},
 			{Action: "DialogRead", State: map[string]any{"phase": "dlg_recheck_arrows", "seenFp": "fp1"}},
 			{Action: "DialogRecheckArrows", State: map[string]any{"phase": "dlg_await_sel", "arrowSent": true, "liveSel": 2}},
@@ -202,7 +202,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if !hasErrCode(err, term.CodeDialog) || len(sb.keyLog) != 0 {
 			t.Fatalf("unexpected DialogExpectMismatch: err=%v keys=%v", err, sb.keyLog)
 		}
-		runEverystateConform(t, "dialog-expect-mismatch", []conformObs{
+		runDialogEverystateConform(t, "dialog-expect-mismatch", []conformObs{
 			{Action: "StartDialog", Params: []any{false, 1, "fp2", false, false, false, false, false, 1, "fp1"}, State: map[string]any{"mode": "dialog", "phase": "dlg_read"}},
 			{Action: "DialogRead", State: map[string]any{"mode": "done", "phase": "done", "exitCode": 7}},
 		})
@@ -223,7 +223,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if !hasErrCode(err, term.CodeGuard) || len(sb.keyLog) != 0 {
 			t.Fatalf("unexpected DialogHiddenFlipOnRecheck: err=%v keys=%v", err, sb.keyLog)
 		}
-		runEverystateConform(t, "dialog-hidden-flip", []conformObs{
+		runDialogEverystateConform(t, "dialog-hidden-flip", []conformObs{
 			{Action: "StartDialog", Params: []any{false, 1, "fp1", false, false, false, false, false, 1, "fp1"}, State: map[string]any{"mode": "dialog", "phase": "dlg_read"}},
 			{Action: "DialogRead", State: map[string]any{"phase": "dlg_recheck_enter", "seenFp": "fp1"}},
 			{Action: "EnvDialogFlipSameFp", State: map[string]any{"liveHidden": true, "liveFp": "fp1"}},
@@ -245,7 +245,7 @@ func TestFormalDialogConformance(t *testing.T) {
 		if err != nil || !res.Escaped || len(sb.keyLog) != 1 || sb.keyLog[0] != "escape" {
 			t.Fatalf("unexpected DialogDenyOnHiddenAllowed: res=%+v err=%v keys=%v", res, err, sb.keyLog)
 		}
-		runEverystateConform(t, "dialog-deny-hidden", []conformObs{
+		runDialogEverystateConform(t, "dialog-deny-hidden", []conformObs{
 			{Action: "StartDialog", Params: []any{true, 1, "fp1", false, false, true, false, false, 1, "fp1"}, State: map[string]any{"mode": "dialog", "phase": "dlg_read", "liveHidden": true}},
 			{Action: "DialogRead", State: map[string]any{"phase": "dlg_recheck_esc", "seenFp": "fp1"}},
 			{Action: "DialogRecheckEsc", State: map[string]any{"mode": "done", "phase": "done", "exitCode": 0, "denyPressedEnter": false}},

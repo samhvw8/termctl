@@ -99,7 +99,7 @@ func writeTraceJSONL(t *testing.T, path string, rows []formalBoardTraceRow) {
 	}
 }
 
-func runEverystateConform(t *testing.T, tracePath string) {
+func runBoardEverystateConform(t *testing.T, tracePath string) {
 	t.Helper()
 	bin, err := exec.LookPath("everystate")
 	if err != nil {
@@ -285,7 +285,7 @@ func TestFormalBoardAndInboxConformance(t *testing.T) {
 
 	trace1 := filepath.Join(root, "board_inbox_trace1.jsonl")
 	writeTraceJSONL(t, trace1, rows)
-	runEverystateConform(t, trace1)
+	runBoardEverystateConform(t, trace1)
 
 	// Trace 2: disjoint path pair ("a/x*b" vs "b/bar/*.go") claimed concurrently + AskDismiss.
 	stateDir2 := filepath.Join(root, "state2")
@@ -352,5 +352,5 @@ func TestFormalBoardAndInboxConformance(t *testing.T) {
 
 	trace2 := filepath.Join(root, "board_inbox_trace2.jsonl")
 	writeTraceJSONL(t, trace2, rows2)
-	runEverystateConform(t, trace2)
+	runBoardEverystateConform(t, trace2)
 }
