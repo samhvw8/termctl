@@ -85,6 +85,34 @@ func noDialog(p *term.Pane) error {
 	return term.Errf(term.CodeDialog, "no dialog on %s", p.Address())
 }
 
+func answerGuard(p *term.Pane, d *Dialog, n int, persist bool, key string) (*Option, error) {
+	prefix := ""
+	suffix := ""
+	if key != "" {
+		suffix = fmt.Sprintf("; %s was not pressed", key)
+	}
+	if d.Ambiguous {
+		return nil, term.Errf(term.CodeGuard, "%sthe dialog on %s is ambiguous: lines shaped like its choices are out of sequence or more than one is selected, so which choice is which cannot be told. Read the pane and answer there by hand, or deny it%s", prefix, p.Address(), suffix)
+	}
+	if d.Hidden {
+		return nil, term.Errf(term.CodeGuard, "%sthe dialog on %s shows only part of its request (the harness hid lines or cut a line): fingerprint %s does not cover the hidden part, so it cannot be approved. Deny it (harness-ops deny), have the worker write the command to a file and run that file, read the file while that short dialog waits, and answer it%s", prefix, p.Address(), d.Fingerprint, suffix)
+	}
+	if d.Truncated {
+		return nil, term.Errf(term.CodeGuard, "%sthe request in the dialog on %s is longer than the screen: its start is not read, so fingerprint %s does not cover it. Read the pane and answer there by hand, or deny it%s", prefix, p.Address(), d.Fingerprint, suffix)
+	}
+	chosen := d.Option(n)
+	if chosen == nil {
+		if key != "" {
+			return nil, term.BackendErr("the dialog on %s changed before %s (choice %d missing); %s was not pressed. Read it again before answering", p.Address(), key, n, key)
+		}
+		return nil, term.UsageErr("the dialog on %s has choices 1-%d, not %d", p.Address(), len(d.Options), n)
+	}
+	if chosen.Persist && !persist {
+		return nil, term.Errf(term.CodeGuard, "choice %d widens permission beyond this request (%q); pass --persist to choose it%s", n, chosen.Text, suffix)
+	}
+	return chosen, nil
+}
+
 // Answer picks a choice of the dialog on a pane. It moves the selection with up and down, checks on screen
 // that the selection reached the choice and the dialog is the same, and only then presses Enter: digit keys
 // submit at once on Claude Code, with no chance to check. A choice that widens permission needs Persist.
@@ -103,19 +131,10 @@ func (o *Ops) Answer(p *term.Pane, opts AnswerOpts) (*Answered, error) {
 	if opts.Expect != "" && d.Fingerprint != opts.Expect {
 		return nil, term.Errf(term.CodeDialog, "the dialog on %s is %s, not %s: %q; read it again before answering", p.Address(), d.Fingerprint, opts.Expect, d.Question)
 	}
-	if d.Ambiguous && !opts.Deny {
-		return nil, term.Errf(term.CodeGuard, "the dialog on %s is ambiguous: lines shaped like its choices are out of sequence or more than one is selected, so which choice is which cannot be told. Read the pane and answer there by hand, or deny it", p.Address())
-	}
-	if d.Hidden && !opts.Deny {
-		return nil, term.Errf(term.CodeGuard, "the dialog on %s shows only part of its request (the harness hid lines or cut a line): fingerprint %s does not cover the hidden part, so it cannot be approved. Deny it (harness-ops deny), have the worker write the command to a file and run that file, read the file while that short dialog waits, and answer it", p.Address(), d.Fingerprint)
-	}
-	if d.Truncated && !opts.Deny {
-		return nil, term.Errf(term.CodeGuard, "the request in the dialog on %s is longer than the screen: its start is not read, so fingerprint %s does not cover it. Read the pane and answer there by hand, or deny it", p.Address(), d.Fingerprint)
-	}
 	res := &Answered{Dialog: d}
 	if opts.Deny {
 		res.Escaped = true
-		if _, err := o.recheck(p, d, "Esc"); err != nil {
+		if _, err := o.recheck(p, d, "Esc", opts); err != nil {
 			return nil, err
 		}
 		if err := o.Backend.SendKey(p, "escape"); err != nil {
@@ -126,19 +145,17 @@ func (o *Ops) Answer(p *term.Pane, opts AnswerOpts) (*Answered, error) {
 		return res, err
 	}
 	n := opts.N
-	res.Chosen = d.Option(n)
-	if res.Chosen == nil {
-		return nil, term.UsageErr("the dialog on %s has choices 1-%d, not %d", p.Address(), len(d.Options), n)
+	chosen, err := answerGuard(p, d, n, opts.Persist, "")
+	if err != nil {
+		return nil, err
 	}
-	if res.Chosen.Persist && !opts.Persist {
-		return nil, term.Errf(term.CodeGuard, "choice %d widens permission beyond this request (%q); pass --persist to choose it", n, res.Chosen.Text)
-	}
+	res.Chosen = chosen
 	if n != d.Selected {
 		key, steps := "down", n-d.Selected
 		if steps < 0 {
 			key, steps = "up", -steps
 		}
-		if _, err := o.recheck(p, d, "the arrow keys"); err != nil { // an arrow key on an input line recalls history
+		if _, err := o.recheck(p, d, "the arrow keys", opts); err != nil { // an arrow key on an input line recalls history
 			return nil, err
 		}
 		for i := 0; i < steps; i++ {
@@ -146,11 +163,11 @@ func (o *Ops) Answer(p *term.Pane, opts AnswerOpts) (*Answered, error) {
 				return nil, err
 			}
 		}
-		if err := o.awaitSelected(p, d, n); err != nil {
+		if err := o.awaitSelected(p, d, n, opts); err != nil {
 			return nil, err
 		}
 	}
-	now, err := o.recheck(p, d, "Enter")
+	now, err := o.recheck(p, d, "Enter", opts)
 	if err != nil {
 		return nil, err
 	}
@@ -181,8 +198,9 @@ func (o *Ops) recordAnswer(p *term.Pane, opts AnswerOpts, res *Answered, err err
 }
 
 // recheck reads the dialog once more right before a key and returns it; a different dialog, or none, stops
-// the answer before that key.
-func (o *Ops) recheck(p *term.Pane, d *Dialog, key string) (*Dialog, error) {
+// the answer before that key. For approvals (!opts.Deny), it also re-validates safety flags and Persist,
+// because a redraw or hash collision can keep the same fingerprint while changing them.
+func (o *Ops) recheck(p *term.Pane, d *Dialog, key string, opts AnswerOpts) (*Dialog, error) {
 	now, err := o.ReadDialog(p)
 	if err != nil {
 		return nil, err
@@ -190,12 +208,17 @@ func (o *Ops) recheck(p *term.Pane, d *Dialog, key string) (*Dialog, error) {
 	if now == nil || now.Fingerprint != d.Fingerprint {
 		return nil, term.BackendErr("the dialog on %s changed before %s; %s was not pressed. Read it again before answering", p.Address(), key, key)
 	}
+	if !opts.Deny {
+		if _, err := answerGuard(p, now, opts.N, opts.Persist, key); err != nil {
+			return nil, err
+		}
+	}
 	return now, nil
 }
 
 // awaitSelected waits until the dialog shows choice n selected. Claude Code redraws the selection
 // a moment after the keys; one early look saw the old selection on a real session.
-func (o *Ops) awaitSelected(p *term.Pane, d *Dialog, n int) error {
+func (o *Ops) awaitSelected(p *term.Pane, d *Dialog, n int, opts AnswerOpts) error {
 	for waited := 0.0; ; waited += poll {
 		o.Clock.Sleep(poll)
 		now, err := o.ReadDialog(p)
@@ -204,6 +227,9 @@ func (o *Ops) awaitSelected(p *term.Pane, d *Dialog, n int) error {
 		}
 		if now == nil || now.Fingerprint != d.Fingerprint {
 			return term.BackendErr("the dialog on %s changed while choosing; Enter was not pressed. Read the screen: the arrow keys may have reached its input line", p.Address())
+		}
+		if _, err := answerGuard(p, now, n, opts.Persist, "Enter"); err != nil {
+			return err
 		}
 		if now.Selected == n {
 			return nil

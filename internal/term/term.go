@@ -357,6 +357,9 @@ func ShellQuote(s string) string {
 // Resolve picks one pane. The first rule with matches wins.
 func Resolve(panes []*Pane, target string) (*Pane, error) {
 	t := strings.ToLower(strings.TrimSpace(target))
+	if t == "" {
+		return nil, TargetErr("empty target. Run: ls")
+	}
 	has4 := len([]rune(t)) >= 4
 	base := func(p *Pane) string {
 		if p.Folder == "" {

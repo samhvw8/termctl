@@ -138,7 +138,22 @@ func (s *Server) handleChannelOutboxStream(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleChannelOutboxAck(w http.ResponseWriter, r *http.Request, _ string) {
 	id := r.PathValue("id")
-	it, err := s.cp.Channels().AckOutbound(id)
+	var req struct {
+		ClaimSeq uint64 `json:"claim_seq"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeTermError(w, err)
+		return
+	}
+	var (
+		it  *harness.OutboxItem
+		err error
+	)
+	if req.ClaimSeq > 0 {
+		it, err = s.cp.Channels().AckOutboundFenced(id, req.ClaimSeq)
+	} else {
+		it, err = s.cp.Channels().AckOutbound(id)
+	}
 	if err != nil {
 		writeTermError(w, err)
 		return
@@ -152,6 +167,7 @@ func (s *Server) handleChannelOutboxAck(w http.ResponseWriter, r *http.Request, 
 func (s *Server) handleChannelOutboxNack(w http.ResponseWriter, r *http.Request, _ string) {
 	id := r.PathValue("id")
 	var req struct {
+		ClaimSeq   uint64  `json:"claim_seq"`
 		Error      string  `json:"error"`
 		RetryAfter float64 `json:"retry_after"`
 	}
@@ -159,7 +175,15 @@ func (s *Server) handleChannelOutboxNack(w http.ResponseWriter, r *http.Request,
 		writeTermError(w, err)
 		return
 	}
-	it, err := s.cp.Channels().NackOutbound(id, req.Error, req.RetryAfter)
+	var (
+		it  *harness.OutboxItem
+		err error
+	)
+	if req.ClaimSeq > 0 {
+		it, err = s.cp.Channels().NackOutboundFenced(id, req.ClaimSeq, req.Error, req.RetryAfter)
+	} else {
+		it, err = s.cp.Channels().NackOutbound(id, req.Error, req.RetryAfter)
+	}
 	if err != nil {
 		writeTermError(w, err)
 		return

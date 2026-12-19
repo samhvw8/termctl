@@ -1,0 +1,21 @@
+{
+  "title": "Channel Outbox Protocol",
+  "state": "status",
+  "group": {
+    "by": "status.o1",
+    "map": {
+      "none": "Idle",
+      "pending": "In-Flight",
+      "sent": "Delivered",
+      "dead": "Dead-Letter"
+    },
+    "default": "Other"
+  },
+  "colors": {
+    "Idle": "#6b7280",
+    "In-Flight": "#f59e0b",
+    "Delivered": "#10b981",
+    "Dead-Letter": "#ef4444",
+    "Other": "#8b5cf6"
+  }
+}

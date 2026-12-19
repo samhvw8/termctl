@@ -552,7 +552,7 @@ func (t *Tasks) Reconcile() error {
 		}
 		for id, cause := range down { // under the lock, so two processes warn about one task once
 			j := d.Jobs[id]
-			if j == nil || !open(j.Status) {
+			if j == nil || !open(j.Status) || j.Closed {
 				continue
 			}
 			l := d.leaseOf(j)
@@ -719,9 +719,36 @@ type NewOpts struct {
 	Badge                                                        string      // --badge: a name for the pane's job (CleanBadge)
 }
 
-func holdsTask(d *Data, paneID string) bool {
+func ownerRunningCount(d *Data, owner string, ownerRef map[string]string) int {
+	n := 0
+	for _, x := range d.Jobs {
+		xl := d.leaseOf(x)
+		if x.Status == "running" && !x.Closed && xl.Owner == owner && sameServer(xl.OwnerRef, ownerRef) {
+			n++
+		}
+	}
+	return n
+}
+
+func checkReopenCaps(d *Data, l *Lease, owner string, ownerRef map[string]string, ownerLabel string, limit int) error {
+	if running := ownerRunningCount(d, owner, ownerRef); running >= limit {
+		return term.Errf(term.CodeGuard, "%s already runs %d tasks (limit %d); use --max to raise it", ownerLabel, running, limit)
+	}
+	maxTree := l.TreeMax
+	if maxTree == 0 {
+		maxTree = defaultTreeMax
+	}
+	root := rootOf(l)
+	if n := runningInTree(d, root); n >= maxTree {
+		return term.Errf(term.CodeGuard, "tree %s already runs %d tasks (limit %d)", treeName(d, root), n, maxTree)
+	}
+	return nil
+}
+
+func holdsTask(d *Data, paneID string, ref map[string]string) bool {
 	for _, j := range d.Jobs {
-		if open(j.Status) && d.leaseOf(j).Pane == paneID {
+		jl := d.leaseOf(j)
+		if open(j.Status) && !j.Closed && jl.Pane == paneID && sameServer(jl.Ref, ref) {
 			return true
 		}
 	}
@@ -762,17 +789,10 @@ func (t *Tasks) reserveWith(owner *term.Pane, o NewOpts, pane *term.Pane, rp res
 	var id string
 	inTree := 0
 	err = t.Reg.Update(func(d *Data) error {
-		running := 0
-		for _, x := range d.Jobs {
-			xl := d.leaseOf(x)
-			if x.Status == "running" && xl.Owner == owner.ID {
-				running++
-			}
-		}
-		if running >= limit {
+		if running := ownerRunningCount(d, owner.ID, t.callerRef()); running >= limit {
 			return term.Errf(term.CodeGuard, "%s already runs %d tasks (limit %d); use --max to raise it", owner.Address(), running, limit)
 		}
-		if pane != nil && holdsTask(d, pane.ID) {
+		if pane != nil && holdsTask(d, pane.ID, ref) {
 			return term.Errf(term.CodeGuard, "%s already holds a running task", pane.Address())
 		}
 		if pane != nil {
@@ -917,7 +937,7 @@ func (t *Tasks) New(o NewOpts) (*Task, error) {
 		if err != nil {
 			return nil, err
 		}
-		if holdsTask(d, pane.ID) {
+		if holdsTask(d, pane.ID, t.Backend.ServerRef()) {
 			return nil, term.Errf(term.CodeGuard, "%s already holds a running task", pane.Address())
 		}
 		if al := activeLeaseForPane(d, pane.ID, t.Backend.ServerRef()); al != nil && al.Scope != "" {
@@ -1306,7 +1326,9 @@ func (t *Tasks) ClosePane(target string, force bool) (*term.Pane, error) {
 	t.journal().Record(e)
 	return p, t.Reg.Update(func(d *Data) error {
 		now := t.clock().Now()
-		delete(d.Created, p.ID)
+		if cp := d.Created[p.ID]; cp != nil && sameServer(cp.Ref, ref) {
+			delete(d.Created, p.ID)
+		}
 		for _, l := range d.Leases { // the pane is gone: its supervision ends
 			if l.Pane == p.ID && sameServer(l.Ref, ref) {
 				if l.Scope != "" {
@@ -1403,7 +1425,7 @@ func (t *Tasks) Show(id string) (*Task, error) {
 
 // Send messages a task's pane. New work on a finished task reopens it: the worker must report again.
 func (t *Tasks) Send(id, text string, force bool) error {
-	_, j, l, err := t.getJob(id)
+	d, j, l, err := t.getJob(id)
 	if err != nil {
 		return err
 	}
@@ -1412,6 +1434,19 @@ func (t *Tasks) Send(id, text string, force bool) error {
 	}
 	if j.Status == "lost" || j.Status == "exited" {
 		return term.UsageErr("task %s is %s: there is no harness to receive this", j.ID, j.Status)
+	}
+	if l.State != "active" {
+		return term.UsageErr("task %s is no longer active on pane %s", j.ID, l.Pane)
+	}
+	limit := 0
+	if j.Status != "running" {
+		limit, err = envInt("TERMCTL_MAX_TASKS", defaultMaxTasks)
+		if err != nil {
+			return err
+		}
+		if err := checkReopenCaps(d, l, l.Owner, l.OwnerRef, l.Owner, limit); err != nil {
+			return err
+		}
 	}
 	b, p, err := t.paneByID(l.Pane, l.Ref)
 	if err != nil {
@@ -1432,11 +1467,24 @@ func (t *Tasks) Send(id, text string, force bool) error {
 	}
 	if uerr := t.Reg.Update(func(d *Data) error {
 		c := d.Jobs[j.ID]
+		if c == nil || c.Closed {
+			return term.UsageErr("task %s is closed", j.ID)
+		}
+		cl := d.leaseOf(c)
+		if cl == nil || cl.State != "active" {
+			return term.UsageErr("task %s is no longer active on pane %s", j.ID, l.Pane)
+		}
+		if c.Status == "running" {
+			return nil
+		}
+		if err := checkReopenCaps(d, cl, cl.Owner, cl.OwnerRef, cl.Owner, limit); err != nil {
+			return err
+		}
 		c.Status, c.Ended, c.Notify, c.Seen = "running", 0, "none", false
 		c.Round++
 		// A mark on the lease now is its pane's, taken while the task did not run; the task's own mark
 		// starts empty, as it did when the two were kept apart.
-		d.leaseOf(c).Dialog = nil
+		cl.Dialog = nil
 		return nil
 	}); uerr != nil {
 		return uerr
