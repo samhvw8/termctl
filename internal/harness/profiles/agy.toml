@@ -22,6 +22,9 @@ kind = "ruled_box"
 mark = ">"
 widest = true
 placeholder = '\(shift\+tab to cycle\)$'
+# agy 1.6.1 draws its background-task and Swarm tray under a third full-width rule, and marks the
+# selected row with ">": "> • [22:53:29] cmd ... running" or "> • Swarm(name) ...". Skip that pair.
+exclude_body = '^•\s+(?:\[\d{2}:\d{2}:\d{2}\]\s|Swarm\()'
 
 [trust]
 yes_line = '^\s*(>\s*)?(\d+\.\s*)?Yes, I trust this folder\s*$'

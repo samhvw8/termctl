@@ -840,3 +840,57 @@ func TestReadCodexHooksTrust(t *testing.T) {
 		}
 	}
 }
+
+// Real agy v1.6.1 screens, 80 columns wide: a background-task tray, or a Swarm strip and a task, sits
+// under a third full-width rule below the input box, and agy marks its selected first row with ">".
+var (
+	agy161Rule   = strings.Repeat("─", 80)
+	agy161Status = "✦ Gemini Neon · Med | ◎ Auto | ✻ idle | # Mobile Benchmark PR-3 Execution"
+	agy161Tasks  = []string{
+		"> • [22:53:29] PATH=\"/opt/homebrew/share/android-commandlinetools/...\" running",
+		"  • [22:53:19] talotrace-navigation-engine/.venv/bin/python ...        running",
+		"  • [00:00:23] ANDROID_HOME=/opt/homebrew/share/android-sdk ...        running",
+	}
+	agy161Swarm = []string{
+		"> • Swarm(Mobile Benchmark Plan 3-Hydrogen Council) rev-driver-arch: ... alt+s board  alt+x dismiss",
+		"  • [22:18:15] bash /Users/samhv/.cache/agent-ops/261215-affiliate-open/... running",
+	}
+)
+
+func agy161Screen(draft string, tray []string, status string) []string {
+	s := []string{"● Explored 2 files", "", agy161Rule, draft, agy161Rule}
+	if tray != nil {
+		s = append(append(s, tray...), agy161Rule)
+	}
+	return append(s, status)
+}
+
+func TestAgy161TrayIsNotADraft(t *testing.T) {
+	t.Parallel()
+	p := Profiles["agy"]
+	for name, sc := range map[string][]string{
+		"tasks": agy161Screen("> ", agy161Tasks, agy161Status),
+		"swarm": agy161Screen("> ", agy161Swarm, "✦ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Claude Session Setup And Agents Deploym..."),
+	} {
+		eq(t, draftOf(t, "agy", sc), "")
+		if top, ok := p.InputTop(sc); !ok || top != 2 {
+			t.Fatalf("%s: InputTop = %d %v, want the input box rule at 2", name, top, ok)
+		}
+		if bot, ok := p.InputBottom(sc); !ok || bot != 4 {
+			t.Fatalf("%s: InputBottom = %d %v, want the input box rule at 4", name, bot, ok)
+		}
+		if !p.IsFooterIdle(sc) {
+			t.Fatalf("%s: IsFooterIdle = false on an idle footer below the tray", name)
+		}
+		if got := p.StableView(sc); len(got) != 2 {
+			t.Fatalf("%s: stable view is what is above the input box: %q", name, got)
+		}
+	}
+	// A real draft above the tray is still a draft, so a send refuses with exit 4.
+	eq(t, draftOf(t, "agy", agy161Screen("> hello world", agy161Tasks, agy161Status)), "hello world")
+	// Ordinary drafts with no tray.
+	eq(t, draftOf(t, "agy", agy161Screen("> - check item", nil, agy161Status)), "- check item")
+	eq(t, draftOf(t, "agy", agy161Screen("> • user bullet note", nil, agy161Status)), "• user bullet note")
+	// A draft that looks like a tray row, with no other box on screen, is still read as a draft.
+	eq(t, draftOf(t, "agy", agy161Screen("> • [12:00:00] note", nil, agy161Status)), "• [12:00:00] note")
+}

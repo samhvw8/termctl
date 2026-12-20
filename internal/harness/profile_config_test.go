@@ -132,6 +132,11 @@ func TestLoadExternalProfilesValidationErrors(t *testing.T) {
 			body: "[trust]\nyes_line = \"y\"\nno_line = \"n\"\norder = \"sideways\"\nmarker = \">\"\nfooter = \"Enter\"\n",
 			want: "trust.order",
 		},
+		"invalid input exclude_body": {
+			file: "bad.toml",
+			body: "[input]\nkind = \"ruled_box\"\nmark = \">\"\nexclude_body = \"[unclosed\"\n",
+			want: "input.exclude_body",
+		},
 		"unknown input kind": {
 			file: "bad.toml",
 			body: "[input]\nkind = \"magic\"\n",
@@ -155,6 +160,30 @@ func TestLoadExternalProfilesValidationErrors(t *testing.T) {
 				t.Fatalf("got err=%v, want substring %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestExternalProfileExcludeBody(t *testing.T) {
+	t.Cleanup(ResetProfiles)
+	dir := t.TempDir()
+	body := "[input]\nkind = \"ruled_box\"\nmark = \">\"\nwidest = true\nexclude_body = '^tray:'\n"
+	if err := os.WriteFile(filepath.Join(dir, "boxy.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReloadProfiles(dir); err != nil {
+		t.Fatal(err)
+	}
+	p := Profiles["boxy"]
+	if p == nil || p.ReadInput == nil {
+		t.Fatalf("boxy not loaded: %+v", p)
+	}
+	rule := strings.Repeat("─", 40)
+	screen := []string{rule, "> draft", rule, "> tray: job 1", rule, "status"}
+	if got := p.ReadInput(screen); got == nil || *got != "draft" {
+		t.Fatalf("ReadInput = %v, want the box above the excluded tray", deref(got))
+	}
+	if bot, ok := p.InputBottom(screen); !ok || bot != 2 {
+		t.Fatalf("InputBottom = %d %v, want 2", bot, ok)
 	}
 }
 

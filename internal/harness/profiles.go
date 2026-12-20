@@ -15,7 +15,11 @@ func str(s string) *string { return &s }
 
 // ruledBox finds the last pair of rules whose body starts with mark. widest keeps only the widest
 // rules on screen: agy draws past messages under shorter rules that also start with its mark.
-func ruledBox(lines []string, mark string, widest bool) (int, int, bool) {
+// excludeBody, when set, skips a pair whose first body line (without mark) matches it: agy 1.6.1 draws
+// its background-task tray under a third full-width rule, and selects its first row with the mark.
+// When no other pair is found, the skipped pair is still returned, so a draft that looks like a tray
+// row is never read as an empty box.
+func ruledBox(lines []string, mark string, widest bool, excludeBody *regexp.Regexp) (int, int, bool) {
 	var rules []int
 	width := 0
 	for i, ln := range lines {
@@ -31,13 +35,22 @@ func ruledBox(lines []string, mark string, widest bool) (int, int, bool) {
 			rules = append(rules, i)
 		}
 	}
+	skipTop, skipBottom, skipped := 0, 0, false
 	for k := len(rules) - 1; k > 0; k-- {
 		top, bottom := rules[k-1], rules[k]
-		if bottom > top+1 && strings.HasPrefix(strings.TrimLeft(lines[top+1], " \t"), mark) {
-			return top, bottom, true
+		first := strings.TrimLeft(lines[top+1], " \t")
+		if bottom <= top+1 || !strings.HasPrefix(first, mark) {
+			continue
 		}
+		if excludeBody != nil && excludeBody.MatchString(strings.TrimSpace(strings.TrimPrefix(first, mark))) {
+			if !skipped {
+				skipTop, skipBottom, skipped = top, bottom, true
+			}
+			continue
+		}
+		return top, bottom, true
 	}
-	return 0, 0, false
+	return skipTop, skipBottom, skipped
 }
 
 // boxText joins the body of an input box, without its mark, one screen line per line.
@@ -50,8 +63,8 @@ func boxText(lines []string, top, bottom int, mark string) string {
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
-func ruledBoxEndsBlank(lines []string, mark string, widest bool) bool {
-	top, bottom, ok := ruledBox(lines, mark, widest)
+func ruledBoxEndsBlank(lines []string, mark string, widest bool, excludeBody *regexp.Regexp) bool {
+	top, bottom, ok := ruledBox(lines, mark, widest, excludeBody)
 	if !ok || bottom-top < 3 {
 		return false
 	}
@@ -60,7 +73,7 @@ func ruledBoxEndsBlank(lines []string, mark string, widest bool) bool {
 
 // claudeInputEndsBlank: the box holds text, and its last line is empty (the cursor on a new line).
 func claudeInputEndsBlank(lines []string) bool {
-	return ruledBoxEndsBlank(lines, "❯", false)
+	return ruledBoxEndsBlank(lines, "❯", false, nil)
 }
 
 func genericInput(lines []string) *string {

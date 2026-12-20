@@ -52,6 +52,7 @@ type InputSpec struct {
 	EndsBlank    bool   `toml:"ends_blank" json:"ends_blank,omitempty"`
 	Pattern      string `toml:"pattern" json:"pattern,omitempty"`
 	Placeholder  string `toml:"placeholder" json:"placeholder,omitempty"`
+	ExcludeBody  string `toml:"exclude_body" json:"exclude_body,omitempty"`
 	DropBottom   int    `toml:"drop_bottom" json:"drop_bottom,omitempty"`
 	BottomPrefix string `toml:"bottom_prefix" json:"bottom_prefix,omitempty"`
 	LeftMark     string `toml:"left_mark" json:"left_mark,omitempty"`
@@ -356,6 +357,9 @@ func mergeInputSpec(dst **InputSpec, raw *InputSpec, md toml.MetaData) {
 	if md.IsDefined("input", "placeholder") {
 		in.Placeholder = raw.Placeholder
 	}
+	if md.IsDefined("input", "exclude_body") {
+		in.ExcludeBody = raw.ExcludeBody
+	}
 	if md.IsDefined("input", "drop_bottom") {
 		in.DropBottom = raw.DropBottom
 	}
@@ -587,9 +591,13 @@ func compileInputSection(source string, inp *InputSpec, prof *Profile) error {
 		if inp.Mark == "" {
 			return term.UsageErr("%s: input.mark is required for input.kind \"ruled_box\"", source)
 		}
+		excludeRe, err := compileRegex(source, "input.exclude_body", inp.ExcludeBody, false)
+		if err != nil {
+			return err
+		}
 		mark, widest := inp.Mark, inp.Widest
 		prof.ReadInput = func(lines []string) *string {
-			top, bot, ok := ruledBox(lines, mark, widest)
+			top, bot, ok := ruledBox(lines, mark, widest, excludeRe)
 			if !ok {
 				return nil
 			}
@@ -600,22 +608,22 @@ func compileInputSection(source string, inp *InputSpec, prof *Profile) error {
 			return &text
 		}
 		prof.StableView = func(lines []string) []string {
-			if top, _, ok := ruledBox(lines, mark, widest); ok {
+			if top, _, ok := ruledBox(lines, mark, widest, excludeRe); ok {
 				return lines[:top]
 			}
 			return lines
 		}
 		prof.InputTop = func(lines []string) (int, bool) {
-			top, _, ok := ruledBox(lines, mark, widest)
+			top, _, ok := ruledBox(lines, mark, widest, excludeRe)
 			return top, ok
 		}
 		prof.InputBottom = func(lines []string) (int, bool) {
-			_, bot, ok := ruledBox(lines, mark, widest)
+			_, bot, ok := ruledBox(lines, mark, widest, excludeRe)
 			return bot, ok
 		}
 		if inp.EndsBlank {
 			prof.InputEndsBlank = func(lines []string) bool {
-				return ruledBoxEndsBlank(lines, mark, widest)
+				return ruledBoxEndsBlank(lines, mark, widest, excludeRe)
 			}
 		}
 	case "prompt_line":
