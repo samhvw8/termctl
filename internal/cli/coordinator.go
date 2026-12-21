@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
+	"github.com/samhvw8/termctl/hooks"
 	"github.com/samhvw8/termctl/internal/harness"
 	"github.com/samhvw8/termctl/internal/term"
 )
@@ -182,12 +185,15 @@ func (a *App) coordinatorCmd(rest []string, o *Options) error {
 }
 
 func (a *App) hookCmd(rest []string) error {
+	if len(rest) > 0 && rest[0] == "config" {
+		return a.hookConfigCmd(rest[1:])
+	}
 	p, err := parseArgs(rest, nil, []string{"--format"}, 1)
 	if err != nil {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return term.UsageErr("usage: hook (session-start | prompt | post-compact) [--format claude|agy]")
+		return term.UsageErr("usage: hook (session-start | prompt | post-compact | config) [options]")
 	}
 	var raw []byte
 	if fi, err := os.Stdin.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) == 0 {
@@ -210,5 +216,97 @@ func (a *App) hookCmd(rest []string) error {
 		return err
 	}
 	a.lastHookDetail = "silent"
+	return nil
+}
+
+func quoteHookBinary(bin string) string {
+	if strings.ContainsAny(bin, " \t\n'\"\\$`()[]{}*?;&|<>!") {
+		return strconv.Quote(bin)
+	}
+	return bin
+}
+
+func renderHookConfigJSON(binOverride string) ([]byte, error) {
+	raw := hooks.TermctlHooksJSON
+	if strings.TrimSpace(binOverride) == "" {
+		return raw, nil
+	}
+	bin := quoteHookBinary(harness.ExpandHome(strings.TrimSpace(binOverride)))
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, term.BackendErr("parse embedded hooks.json: %v", err)
+	}
+	if events, ok := doc["hooks"].(map[string]any); ok {
+		for _, ev := range events {
+			groups, ok := ev.([]any)
+			if !ok {
+				continue
+			}
+			for _, g := range groups {
+				gmap, ok := g.(map[string]any)
+				if !ok {
+					continue
+				}
+				list, ok := gmap["hooks"].([]any)
+				if !ok {
+					continue
+				}
+				for _, item := range list {
+					hmap, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					if cmd, ok := hmap["command"].(string); ok && strings.HasPrefix(cmd, "harness-ops ") {
+						hmap["command"] = bin + strings.TrimPrefix(cmd, "harness-ops")
+					}
+				}
+			}
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return nil, term.BackendErr("encode hooks.json: %v", err)
+	}
+	return buf.Bytes(), nil
+}
+
+func (a *App) hookConfigCmd(rest []string) error {
+	p, err := parseArgs(rest, []string{"--force"}, []string{"--bin", "--write"}, -1)
+	if err != nil {
+		return err
+	}
+	if len(p.pos) != 0 {
+		return term.UsageErr("usage: hook config [--bin PATH] [--write PATH] [--force]")
+	}
+	data, err := renderHookConfigJSON(p.vals["--bin"])
+	if err != nil {
+		return err
+	}
+	writePath := strings.TrimSpace(p.vals["--write"])
+	if writePath == "" {
+		_, err = a.Out.Write(data)
+		return err
+	}
+	dst := harness.ExpandHome(writePath)
+	if existing, err := os.ReadFile(dst); err == nil {
+		wantCanon, werr := canonicalJSONBytes(data)
+		gotCanon, gerr := canonicalJSONBytes(existing)
+		if werr == nil && gerr == nil && bytes.Equal(wantCanon, gotCanon) {
+			fmt.Fprintf(a.Out, "hook config: already up to date (%s)\n", dst)
+			return nil
+		}
+		if !p.bools["--force"] {
+			return term.Errf(term.CodeGuard, "hook config %s already exists and differs; pass --force to overwrite", dst)
+		}
+	} else if !os.IsNotExist(err) {
+		return term.BackendErr("read hook config %s: %v", dst, err)
+	}
+	if err := writeAtomicFile(dst, data, 0o644); err != nil {
+		return term.BackendErr("write hook config %s: %v", dst, err)
+	}
+	fmt.Fprintf(a.Out, "wrote hook config to %s\n", dst)
 	return nil
 }

@@ -13,10 +13,14 @@ import (
 	"github.com/samhvw8/termctl/internal/web"
 )
 
-const herdrModUsage = `usage: harness-ops herdr-mod <install|status> [--only inbox|pane] [--dir PATH]
+const herdrModUsage = `usage: harness-ops herdr-mod <install|layout|status> [options]
 
-  install [--only inbox|pane] [--dir PATH]   install termctl-inbox and termctl-pane mods into ~/.config/herdr-app/mods
-  status [--dir PATH]                        show mod install state and local SSE server status`
+  install [--only inbox|pane] [--dir PATH] [--layout] [--layout-name NAME] [--from main] [--layouts-dir PATH] [--width 360] [--force] [--switch]
+                                              install termctl-inbox and termctl-pane mods (and optionally generate a personal Herdr layout)
+  layout [--name termctl] [--from main] [--layouts-dir PATH] [--width 360] [--force] [--dry-run] [--switch]
+                                              derive a personal Herdr layout from main.json with termctl-pane headers and termctl-inbox docked right
+  status [--dir PATH] [--layouts-dir PATH] [--layout-name termctl] [--from main]
+                                              show mod install state, layout drift status, and local SSE server status`
 
 func defaultHerdrModsRoot() string {
 	base := os.Getenv("HERDR_APP_HOME")
@@ -83,7 +87,7 @@ func (a *App) herdrModCmd(rest []string, o *Options) error {
 		fmt.Fprintln(a.Out, herdrModUsage)
 		return nil
 	case "install":
-		p, err := parseArgs(rest, nil, []string{"--dir", "--only"}, -1)
+		p, err := parseArgs(rest, []string{"--layout", "--force", "--switch"}, []string{"--dir", "--only", "--layout-name", "--from", "--layouts-dir", "--width"}, -1)
 		if err != nil {
 			return err
 		}
@@ -102,29 +106,67 @@ func (a *App) herdrModCmd(rest []string, o *Options) error {
 					return err
 				}
 				fmt.Fprintf(a.Out, "installed %s mod to %s\n", mods[0].name, dir)
-				return nil
+			} else {
+				for _, m := range mods {
+					dst := filepath.Join(dir, m.name)
+					if err := installModDir(dst, m); err != nil {
+						return err
+					}
+					fmt.Fprintf(a.Out, "installed %s mod to %s\n", m.name, dst)
+				}
 			}
+		} else {
+			root := defaultHerdrModsRoot()
 			for _, m := range mods {
-				dst := filepath.Join(dir, m.name)
+				dst := filepath.Join(root, m.name)
 				if err := installModDir(dst, m); err != nil {
 					return err
 				}
 				fmt.Fprintf(a.Out, "installed %s mod to %s\n", m.name, dst)
 			}
-			return nil
 		}
-		root := defaultHerdrModsRoot()
-		for _, m := range mods {
-			dst := filepath.Join(root, m.name)
-			if err := installModDir(dst, m); err != nil {
+		if p.bools["--layout"] {
+			width, err := p.int("--width", defaultHerdrInboxWidth)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(a.Out, "installed %s mod to %s\n", m.name, dst)
+			if err := installHerdrLayout(a.Out, herdrLayoutOpts{
+				Name:       p.vals["--layout-name"],
+				From:       p.vals["--from"],
+				LayoutsDir: p.vals["--layouts-dir"],
+				Width:      width,
+				Force:      p.bools["--force"],
+				Switch:     p.bools["--switch"],
+			}); err != nil {
+				return err
+			}
 		}
 		return nil
 
+	case "layout":
+		p, err := parseArgs(rest, []string{"--force", "--dry-run", "--switch"}, []string{"--name", "--from", "--layouts-dir", "--width"}, -1)
+		if err != nil {
+			return err
+		}
+		if err := applyOptions(p, o); err != nil {
+			return err
+		}
+		width, err := p.int("--width", defaultHerdrInboxWidth)
+		if err != nil {
+			return err
+		}
+		return installHerdrLayout(a.Out, herdrLayoutOpts{
+			Name:       p.vals["--name"],
+			From:       p.vals["--from"],
+			LayoutsDir: p.vals["--layouts-dir"],
+			Width:      width,
+			Force:      p.bools["--force"],
+			DryRun:     p.bools["--dry-run"],
+			Switch:     p.bools["--switch"],
+		})
+
 	case "status":
-		p, err := parseArgs(rest, nil, []string{"--dir"}, -1)
+		p, err := parseArgs(rest, nil, []string{"--dir", "--layouts-dir", "--layout-name", "--from"}, -1)
 		if err != nil {
 			return err
 		}
@@ -151,6 +193,7 @@ func (a *App) herdrModCmd(rest []string, o *Options) error {
 				fmt.Fprintf(a.Out, "%s: not installed (%s)\n", m.name, dir)
 			}
 		}
+		fmt.Fprintln(a.Out, describeHerdrLayoutStatus(p.vals["--layouts-dir"], p.vals["--layout-name"], p.vals["--from"]))
 		if info, err := web.ReadServeInfo(harness.DefaultRoot()); err == nil && web.CheckHealth(info, 400*time.Millisecond) {
 			fmt.Fprintf(a.Out, "sse server: running %s (pid %d)\n", info.URL, info.PID)
 		} else {

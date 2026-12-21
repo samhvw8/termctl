@@ -115,8 +115,8 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               --tree: one line per scope/task under it: status, latest report/progress, open dialog
   coordinator (on | off | status) [options]   toggle meta-coordinator mode on this pane (--lead | --no-lead, --name N, --parent PANE,
                                               --note, --context, --project) so hooks remind it to route/delegate (alias: meta-coordinator)
-  hook (session-start | prompt | post-compact) [--format claude|agy]
-                                              zero-IPC dynamic 5-tier reminder hook (lead router, sub-coord, area lead, worker restore, silent)
+  hook (session-start | prompt | post-compact | config) [options]
+                                              zero-IPC dynamic 5-tier reminder hook (config prints or writes hooks.json)
   note WHAT (TEXT... | --file F | stdin)      file a text (a job brief, a plan) in your project's journal folder; prints its path
   board <post|ls|show|claim|renew|release>    Software Factory Usenet claim board (oracle-first specs + path TTL leases)
   ask --title T --summary S [options]         send a structured decision/approval/artifact card to the human Decision Inbox
@@ -126,7 +126,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   ui [--tab inbox|board|fleet] [--project D]  interactive TUI dashboard (alias: tui; works in any terminal and Herdr Mobile)
   serve [ensure|status|stop] [--listen ADDR] [--token T]
                                               local HTTP/SSE server & mobile-first AFK web inbox (ensure auto-starts singleton)
-  herdr-mod <install|status>                  install or check the native Herdr desktop app mod (termctl-inbox)
+  herdr-mod <install|layout|status> [options] install mods, generate personal layout from main.json, or check drift status
   telemetry [--days N] [--limit N] [--json] [--reset]   summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
   profile ls [--json]                         list harness profiles (embedded built-ins + ~/.config/termctl/harnesses/*.toml)
