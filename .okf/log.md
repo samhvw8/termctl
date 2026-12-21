@@ -1,6 +1,8 @@
 # Update Log
 
 ## 2026-12-21
+* 16:18 **Update**: Release v0.27.1: fix agy v1.6.1 task-tray exclude_body to match U+25CF ● (and alternate status glyphs) with verbatim 23CBCFCF capture test
+* 15:12 **Fix**: Fix agy v1.6.1 task-tray exclude_body regex to match U+25CF ● (and alternate status glyphs) with verbatim 23CBCFCF capture test.
 * 14:27 **Update**: Release v0.27.0: dynamic Herdr personal layout generator (herdr-mod layout / install --layout --switch, drift status), embedded hook config command (harness-ops hook config), and README/OKF updates
 * 14:20 **Update**: Add dynamic Herdr layout generator (herdr-mod layout / install --layout [--switch], read-only main.json drift status) and embedded hook config printer (harness-ops hook config)
 * 13:29 **Update**: Freeze and release v0.26.0: meta-coordinator 5-tier dynamic hook, multi-coordinator Lead Router hierarchy, singleton loopback SSE daemon, responsive Herdr cockpit mods, local telemetry, and agy 1.6.1 task-tray fix
