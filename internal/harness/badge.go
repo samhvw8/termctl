@@ -16,7 +16,7 @@ const badgeMax = 24
 
 // reservedBadge matches role words that only the registry may put on a pane: a badge that says LEAD on a
 // leaf would tell a person it may start tasks.
-var reservedBadge = regexp.MustCompile(`(?i)\b(lead|leads|reviewer|superagent|worker)\b`)
+var reservedBadge = regexp.MustCompile(`(?i)\b(lead|leads|reviewer|superagent|coordinator|meta[- ]coordinator|worker)\b`)
 
 // CleanBadge checks a badge and returns it in the form the pane shows: control characters and the " · "
 // separator (the corner badge is cut at it) removed, spaces collapsed. reserved allows the role words, for
@@ -35,7 +35,7 @@ func CleanBadge(text string, reserved bool) (string, error) {
 	case utf8.RuneCountInString(text) > badgeMax:
 		return "", term.UsageErr("badge %q is longer than %d characters", text, badgeMax)
 	case !reserved && reservedBadge.MatchString(text):
-		return "", term.UsageErr("badge %q uses a role word (LEAD, REVIEWER, SUPERAGENT, WORKER): the pane shows its real role after the badge by itself", text)
+		return "", term.UsageErr("badge %q uses a role word (LEAD, REVIEWER, COORDINATOR, META-COORDINATOR, WORKER): the pane shows its real role after the badge by itself", text)
 	}
 	return text, nil
 }
@@ -117,7 +117,7 @@ func (t *Tasks) Badge(target, text string, clear bool) (*BadgeResult, error) {
 	var l *Lease
 	if target == "self" {
 		l = activeLeaseForPane(d, me.ID, t.callerRef())
-		if l == nil { // a pane no lease holds (the user's lead, a superagent): only its mark/title changes
+		if l == nil { // a pane no lease holds (the user's lead, a meta-coordinator): only its mark/title changes
 			var decor term.PaneDecor
 			if !clear {
 				title, err := CleanBadge(text, true)

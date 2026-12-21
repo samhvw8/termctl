@@ -43,7 +43,7 @@ func TestBadgeRefusesRoleWords(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	x := r.mustNew(t, nil, NewOpts{})
-	for _, bad := range []string{"LEAD", "qa lead", "Reviewer", "SUPERAGENT x", "worker", strings.Repeat("x", badgeMax+1), " · "} {
+	for _, bad := range []string{"LEAD", "qa lead", "Reviewer", "SUPERAGENT x", "COORDINATOR", "META-COORDINATOR", "meta coordinator", "worker", strings.Repeat("x", badgeMax+1), " · "} {
 		_, err := r.tasks.Badge(x.ID, bad, false)
 		wantCode(t, err, 2)
 	}
@@ -116,6 +116,13 @@ func TestBadgeSelfOnAPaneNoLeaseHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if res.Title != "SUPERAGENT" || r.owner.Title != "SUPERAGENT" {
+		t.Fatalf("%+v, owner title %q", res, r.owner.Title)
+	}
+	res, err = r.tasks.Badge("self", "META-COORDINATOR", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Title != "META-COORDINATOR" || r.owner.Title != "META-COORDINATOR" {
 		t.Fatalf("%+v, owner title %q", res, r.owner.Title)
 	}
 }

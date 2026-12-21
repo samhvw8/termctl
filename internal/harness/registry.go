@@ -217,17 +217,33 @@ type Notice struct {
 	Unknown  Unknown           `json:"-"`
 }
 
+// Coordinator marks a pane as an active meta-coordinator so hooks remind it to delegate
+// and restore its context after compaction or restart.
+type Coordinator struct {
+	Pane    string            `json:"pane"`
+	Ref     map[string]string `json:"ref,omitempty"`
+	Name    string            `json:"name,omitempty"`
+	Lead    bool              `json:"lead,omitempty"`
+	Parent  string            `json:"parent,omitempty"`
+	Project string            `json:"project,omitempty"`
+	Note    string            `json:"note,omitempty"`
+	Context string            `json:"context,omitempty"`
+	Started float64           `json:"started"`
+	Unknown Unknown           `json:"-"`
+}
+
 // Data is the whole registry file, version 3. The version 2 keys ("tasks", "panes", "pending") are gone:
 // an older binary reading this file sees no task, no pane record and no pending result, and keeps these
 // keys as fields it does not know. migrate merges what such a binary writes back in.
 type Data struct {
-	Version int                     `json:"version"`
-	Created map[string]*CreatedPane `json:"created"`
-	Leases  map[string]*Lease       `json:"leases"`
-	Jobs    map[string]*Job         `json:"jobs"`
-	Scopes  map[string]*Scope       `json:"scopes"`
-	Notices []*Notice               `json:"notices"`
-	Unknown Unknown                 `json:"-"`
+	Version      int                     `json:"version"`
+	Created      map[string]*CreatedPane `json:"created"`
+	Leases       map[string]*Lease       `json:"leases"`
+	Jobs         map[string]*Job         `json:"jobs"`
+	Scopes       map[string]*Scope       `json:"scopes"`
+	Coordinators map[string]*Coordinator `json:"coordinators,omitempty"`
+	Notices      []*Notice               `json:"notices"`
+	Unknown      Unknown                 `json:"-"`
 }
 
 // Unknown holds the fields of a registry record that this binary does not know, as they were read. They
@@ -334,6 +350,17 @@ func (x Scope) MarshalJSON() ([]byte, error) {
 	return encodeKeeping(plain(x), x.Unknown)
 }
 
+func (x *Coordinator) UnmarshalJSON(b []byte) (err error) {
+	type plain Coordinator
+	x.Unknown, err = decodeKeeping(b, (*plain)(x))
+	return err
+}
+
+func (x Coordinator) MarshalJSON() ([]byte, error) {
+	type plain Coordinator
+	return encodeKeeping(plain(x), x.Unknown)
+}
+
 func (x *Notice) UnmarshalJSON(b []byte) (err error) {
 	type plain Notice
 	x.Unknown, err = decodeKeeping(b, (*plain)(x))
@@ -417,7 +444,7 @@ const registryVersion = 3
 
 func emptyData() *Data {
 	return &Data{Version: registryVersion, Created: map[string]*CreatedPane{}, Leases: map[string]*Lease{}, Jobs: map[string]*Job{},
-		Scopes: map[string]*Scope{}, Notices: []*Notice{}}
+		Scopes: map[string]*Scope{}, Coordinators: map[string]*Coordinator{}, Notices: []*Notice{}}
 }
 
 // Registry is one JSON file, atomic writes, and one exclusive lock around each update.
@@ -482,6 +509,9 @@ func (r *Registry) decode(raw []byte, readErr error) (*Data, error) {
 	}
 	if d.Scopes == nil {
 		d.Scopes = map[string]*Scope{}
+	}
+	if d.Coordinators == nil {
+		d.Coordinators = map[string]*Coordinator{}
 	}
 	if d.Notices == nil {
 		d.Notices = []*Notice{}
@@ -675,6 +705,7 @@ func isStateFile(name string) bool {
 		name == "inbox.json" || name == "inbox.lock" || strings.HasPrefix(name, ".inbox-") ||
 		name == "channels.json" || name == "channels.lock" || name == "channels-blobs" || name == "plugins" || strings.HasPrefix(name, ".channels-") ||
 		name == journalFile || name == journalLock || name == projectsDir ||
+		name == telemetryFile || name == telemetryPrevFile || name == telemetryLockFile ||
 		(strings.HasPrefix(name, backupPrefix) && strings.HasSuffix(name, ".json"))
 }
 

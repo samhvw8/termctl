@@ -247,6 +247,7 @@ func TestPaneDecorFormatAndDispatch(t *testing.T) {
 		{PaneDecor{Role: "WORKER", ID: "t1", Title: "port"}, "WORKER · t1 · port"},
 		{PaneDecor{Role: "DEFER", ID: "t2"}, "DEFER · t2"},
 		{PaneDecor{Job: "SUPERAGENT"}, "SUPERAGENT"},
+		{PaneDecor{Job: "META-COORDINATOR"}, "META-COORDINATOR"},
 		{PaneDecor{Text: "plain name"}, "plain name"},
 		{PaneDecor{}, ""},
 	}
@@ -272,5 +273,50 @@ func TestPaneDecorFormatAndDispatch(t *testing.T) {
 	}
 	if tit.called != 1 || tit.title != "QA LEAD · t1 · port" {
 		t.Fatalf("titler called=%d title=%q", tit.called, tit.title)
+	}
+}
+
+func TestEnvPaneID(t *testing.T) {
+	mk := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"empty", map[string]string{}, ""},
+		{"tmux", map[string]string{"TMUX": "/tmp/tmux-1/default,4321,0", "TMUX_PANE": "%7"}, "tmux:%7"},
+		{"tmux missing pane falls through to hc", map[string]string{"TMUX": "/tmp/s,1,0", "HC_TERMINAL_ID": "t3"}, "hc:t3"},
+		{"tmux wins over hc, rex, iterm2", map[string]string{"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%2", "HC_TERMINAL_ID": "t3", "REX_SESSION": "r", "REX_BLOCK": "block:b1", "ITERM_SESSION_ID": "w0t0p0:ABC"}, "tmux:%2"},
+		{"hc wins over rex and iterm2", map[string]string{"HC_TERMINAL_ID": "t9", "REX_SESSION": "r", "REX_BLOCK": "block:b1", "ITERM_SESSION_ID": "w0t0p0:ABC"}, "hc:t9"},
+		{"rex strips prefix", map[string]string{"REX_SESSION": "session:1", "REX_BLOCK": "block:01a1-uuid"}, "rex:01a1-uuid"},
+		{"rex bare uuid", map[string]string{"REX_SESSION": "session:1", "REX_BLOCK": "01a1-uuid"}, "rex:01a1-uuid"},
+		{"rex missing block falls through to iterm2", map[string]string{"REX_SESSION": "session:1", "ITERM_SESSION_ID": "w0t0p0:DEAD-BEEF"}, "iterm2:DEAD-BEEF"},
+		{"iterm2 strips colon prefix", map[string]string{"ITERM_SESSION_ID": "w0t1p0:ABCD-1234"}, "iterm2:ABCD-1234"},
+		{"iterm2 bare id", map[string]string{"ITERM_SESSION_ID": "ABCD-1234"}, "iterm2:ABCD-1234"},
+		{"iterm2 trailing colon only", map[string]string{"ITERM_SESSION_ID": "w0t1p0:"}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := EnvPaneID(mk(c.env)); got != c.want {
+				t.Errorf("EnvPaneID() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestEnvServerRef(t *testing.T) {
+	mk := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+	if got := EnvServerRef(mk(map[string]string{"TMUX": "/tmp/tmux-1/default,4321,0"})); got["pid"] != "4321" || len(got) != 1 {
+		t.Fatalf("tmux EnvServerRef = %v, want pid=4321", got)
+	}
+	if got := EnvServerRef(mk(map[string]string{"TMUX": "/tmp/only-socket"})); len(got) != 0 {
+		t.Fatalf("malformed tmux EnvServerRef = %v, want empty", got)
+	}
+	if got := EnvServerRef(mk(map[string]string{"HC_TERMINAL_ID": "t1"})); len(got) != 0 {
+		t.Fatalf("hc EnvServerRef = %v, want empty", got)
 	}
 }

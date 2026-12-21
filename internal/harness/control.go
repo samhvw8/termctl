@@ -3,6 +3,7 @@ package harness
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -164,6 +165,16 @@ func (c *ControlPlane) DeliverInboundChannel(in InboundEvent) (*ChannelThread, b
 				scopeTarget = d.DefaultTarget
 			} else {
 				paneTarget = d.DefaultTarget
+			}
+		}
+	}
+	if scopeTarget == "" && paneTarget == "" {
+		if d, rerr := c.Registry().Read(); rerr == nil {
+			for _, co := range d.Coordinators {
+				if co != nil && co.Lead && co.Pane != "" {
+					paneTarget = co.Pane
+					break
+				}
 			}
 		}
 	}
@@ -377,40 +388,372 @@ func (c *ControlPlane) collectBackend(b term.Backend) ([]FleetPaneInfo, []string
 	return out, nil
 }
 
-// ControlSnapshot holds the unified Inbox, Board, and Fleet state.
-type ControlSnapshot struct {
-	Inbox     []UnifiedInboxItem `json:"inbox"`
-	Board     []*BoardItem       `json:"board"`
-	Fleet     []FleetPaneInfo    `json:"fleet"`
-	Warnings  []string           `json:"warnings,omitempty"`
-	UpdatedAt time.Time          `json:"updated_at"`
+// ScopeSummary describes one active attached scope for control-plane tree views.
+type ScopeSummary struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	About        string  `json:"about,omitempty"`
+	Note         string  `json:"note,omitempty"`
+	Project      string  `json:"project,omitempty"`
+	Owner        string  `json:"owner,omitempty"`
+	Pane         string  `json:"pane,omitempty"`
+	Harness      string  `json:"harness,omitempty"`
+	State        string  `json:"state"`
+	SubDepth     int     `json:"sub_depth,omitempty"`
+	Badge        string  `json:"badge,omitempty"`
+	LastProgress string  `json:"last_progress,omitempty"`
+	IdleSince    float64 `json:"idle_since,omitempty"`
+	HasDialog    bool    `json:"has_dialog,omitempty"`
 }
 
-// Snapshot gathers Inbox, Board, and all-backend Fleet state.
+// TaskSummary describes one open (non-closed) task for control-plane tree views.
+type TaskSummary struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	Owner     string `json:"owner,omitempty"`
+	Pane      string `json:"pane,omitempty"`
+	Parent    string `json:"parent,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+	Harness   string `json:"harness,omitempty"`
+	SubDepth  int    `json:"sub_depth,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+	HasDialog bool   `json:"has_dialog,omitempty"`
+}
+
+// ChannelHealth summarizes outbound chat-bridge queue health.
+type ChannelHealth struct {
+	Threads       int    `json:"threads"`
+	PendingOutbox int    `json:"pending_outbox"`
+	FailedOutbox  int    `json:"failed_outbox"`
+	LastError     string `json:"last_error,omitempty"`
+}
+
+// DialogInspectResult holds the parsed live dialog and raw tail lines for a pane.
+type DialogInspectResult struct {
+	Target  string   `json:"target"`
+	Pane    string   `json:"pane"`
+	Harness string   `json:"harness"`
+	Dialog  *Dialog  `json:"dialog,omitempty"`
+	Lines   []string `json:"lines,omitempty"`
+}
+
+// SnapshotOpts controls which slices SnapshotWithOpts gathers.
+type SnapshotOpts struct {
+	Project          string
+	IncludeAllInbox  bool
+	IncludeDoneBoard bool
+	IncludeFleet     bool
+}
+
+// ControlSnapshot holds the unified Inbox, Board, coordinator/scope/task tree, channel health, and optional Fleet state.
+type ControlSnapshot struct {
+	Inbox         []UnifiedInboxItem `json:"inbox"`
+	Board         []*BoardItem       `json:"board"`
+	Fleet         []FleetPaneInfo    `json:"fleet"`
+	Coordinators  []*Coordinator     `json:"coordinators"`
+	Scopes        []ScopeSummary     `json:"scopes"`
+	Tasks         []TaskSummary      `json:"tasks"`
+	Channels      ChannelHealth      `json:"channels"`
+	FleetIncluded bool               `json:"fleet_included"`
+	Warnings      []string           `json:"warnings,omitempty"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+// Snapshot gathers Inbox, Board, coordinator/scope/task tree, channel health, and all-backend Fleet state.
 func (c *ControlPlane) Snapshot(project string, includeAllInbox, includeDoneBoard bool) (ControlSnapshot, error) {
-	inbox, err := c.Inbox().UnifiedInbox(c.Registry(), includeAllInbox, project)
+	return c.SnapshotWithOpts(SnapshotOpts{
+		Project:          project,
+		IncludeAllInbox:  includeAllInbox,
+		IncludeDoneBoard: includeDoneBoard,
+		IncludeFleet:     true,
+	})
+}
+
+// SnapshotWithOpts gathers ControlSnapshot while skipping backend Fleet polling when IncludeFleet is false.
+func (c *ControlPlane) SnapshotWithOpts(opts SnapshotOpts) (ControlSnapshot, error) {
+	reg := c.Registry()
+	d, err := reg.Read()
 	if err != nil {
 		return ControlSnapshot{}, err
 	}
-	boardAll, err := c.Board().List(project, "")
+	inbox, err := c.Inbox().UnifiedInbox(reg, opts.IncludeAllInbox, opts.Project)
+	if err != nil {
+		return ControlSnapshot{}, err
+	}
+	boardAll, err := c.Board().List(opts.Project, "")
 	if err != nil {
 		return ControlSnapshot{}, err
 	}
 	var board []*BoardItem
 	for _, it := range boardAll {
-		if !includeDoneBoard && it.Status == "done" {
+		if !opts.IncludeDoneBoard && it.Status == "done" {
 			continue
 		}
 		board = append(board, it)
 	}
-	fleet, warns := c.ListAllPanes()
+	coords, scopes, tasks := summarizeRegistry(d)
+	chHealth := summarizeChannelHealth(c.Channels())
+
+	var fleet []FleetPaneInfo
+	var warns []string
+	if opts.IncludeFleet {
+		fleet, warns = c.ListAllPanes()
+	}
+	if coords == nil {
+		coords = []*Coordinator{}
+	}
+	if scopes == nil {
+		scopes = []ScopeSummary{}
+	}
+	if tasks == nil {
+		tasks = []TaskSummary{}
+	}
 	return ControlSnapshot{
-		Inbox:     inbox,
-		Board:     board,
-		Fleet:     fleet,
-		Warnings:  warns,
-		UpdatedAt: time.Now(),
+		Inbox:         inbox,
+		Board:         board,
+		Fleet:         fleet,
+		Coordinators:  coords,
+		Scopes:        scopes,
+		Tasks:         tasks,
+		Channels:      chHealth,
+		FleetIncluded: opts.IncludeFleet,
+		Warnings:      warns,
+		UpdatedAt:     time.Now(),
 	}, nil
+}
+
+func summarizeRegistry(d *Data) ([]*Coordinator, []ScopeSummary, []TaskSummary) {
+	if d == nil {
+		return []*Coordinator{}, []ScopeSummary{}, []TaskSummary{}
+	}
+	coords := make([]*Coordinator, 0, len(d.Coordinators))
+	for _, co := range d.Coordinators {
+		if co != nil {
+			coords = append(coords, co)
+		}
+	}
+	sortCoordinators(coords)
+
+	scopes := make([]ScopeSummary, 0, len(d.Scopes))
+	for _, s := range d.Scopes {
+		if s == nil || s.Dropped {
+			continue
+		}
+		ss := ScopeSummary{
+			ID:      s.ID,
+			Name:    s.Name,
+			About:   s.About,
+			Note:    parseNoteFromAbout(s.About),
+			Project: s.Project,
+			Badge:   s.Badge,
+			State:   "dropped",
+		}
+		if l := d.Leases[s.Lease]; l != nil {
+			ss.Owner = l.Owner
+			ss.Pane = l.Pane
+			ss.Harness = l.Harness
+			ss.State = l.State
+			ss.SubDepth = l.SubDepth
+			ss.IdleSince = l.IdleSince
+			ss.HasDialog = l.Dialog != nil
+			if l.Progress != nil {
+				ss.LastProgress = l.Progress.Text
+			}
+		}
+		scopes = append(scopes, ss)
+	}
+	sort.Slice(scopes, func(i, j int) bool { return scopes[i].Name < scopes[j].Name })
+
+	tasks := make([]TaskSummary, 0, len(d.Jobs))
+	for _, j := range d.Jobs {
+		if j == nil || j.Closed {
+			continue
+		}
+		ts := TaskSummary{
+			ID:      j.ID,
+			Title:   j.Title,
+			Status:  j.Status,
+			Summary: j.Summary,
+		}
+		if l := d.Leases[j.Lease]; l != nil {
+			ts.Owner = l.Owner
+			ts.Pane = l.Pane
+			ts.Scope = l.Scope
+			ts.Harness = l.Harness
+			ts.SubDepth = l.SubDepth
+			ts.HasDialog = l.Dialog != nil
+			if l.Parent != "" {
+				if pl := d.Leases[l.Parent]; pl != nil {
+					ts.Parent = pl.Job
+				}
+			}
+		}
+		tasks = append(tasks, ts)
+	}
+	sort.Slice(tasks, func(i, j int) bool { return tasks[i].ID < tasks[j].ID })
+	return coords, scopes, tasks
+}
+
+func summarizeChannelHealth(store *ChannelStore) ChannelHealth {
+	var h ChannelHealth
+	if store == nil {
+		return h
+	}
+	d, err := store.Read()
+	if err != nil || d == nil {
+		return h
+	}
+	h.Threads = len(d.Threads)
+	var newestErrAt float64
+	for _, item := range d.Outbox {
+		if item == nil {
+			continue
+		}
+		switch item.Status {
+		case "pending", "claimed":
+			h.PendingOutbox++
+			if item.Attempts > 0 && item.LastError != "" {
+				h.FailedOutbox++
+				if item.UpdatedAt >= newestErrAt {
+					newestErrAt = item.UpdatedAt
+					h.LastError = item.LastError
+				}
+			}
+		case "failed", "dead":
+			h.FailedOutbox++
+			if item.LastError != "" && item.UpdatedAt >= newestErrAt {
+				newestErrAt = item.UpdatedAt
+				h.LastError = item.LastError
+			}
+		}
+	}
+	return h
+}
+
+// InspectDialog resolves a task, scope, lease, or pane target, captures the screen tail, and parses any open dialog.
+func (c *ControlPlane) InspectDialog(target string) (*DialogInspectResult, error) {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return nil, term.UsageErr("dialog target is required")
+	}
+	paneID := target
+	backend := ""
+	var ref map[string]string
+	if d, err := c.Registry().Read(); err == nil && d != nil {
+		if j := d.Jobs[target]; j != nil {
+			if l := d.Leases[j.Lease]; l != nil && l.Pane != "" {
+				paneID = l.Pane
+				ref = copyMap(l.Ref)
+			}
+		} else if l := d.Leases[target]; l != nil && l.Pane != "" {
+			paneID = l.Pane
+			ref = copyMap(l.Ref)
+		} else if sc := d.Scopes[target]; sc != nil {
+			if l := d.Leases[sc.Lease]; l != nil && l.Pane != "" {
+				paneID = l.Pane
+				ref = copyMap(l.Ref)
+			}
+		} else {
+			for _, sc := range d.Scopes {
+				if sc != nil && sc.Name == target {
+					if l := d.Leases[sc.Lease]; l != nil && l.Pane != "" {
+						paneID = l.Pane
+						ref = copyMap(l.Ref)
+					}
+					break
+				}
+			}
+		}
+	}
+	if ref != nil {
+		backend = ref["backend"]
+	}
+	b, p, err := c.resolvePane(paneID, backend, ref)
+	if err != nil {
+		return nil, err
+	}
+	lines, err := b.Capture(p, 40)
+	if err != nil {
+		return nil, err
+	}
+	prof := ForProcess(p.Process)
+	dlg := readPaneDialog(b, p, prof, lines)
+	tail := lines
+	if len(tail) > 24 {
+		tail = tail[len(tail)-24:]
+	}
+	return &DialogInspectResult{
+		Target:  target,
+		Pane:    p.ID,
+		Harness: HarnessName(p),
+		Dialog:  dlg,
+		Lines:   tail,
+	}, nil
+}
+
+// SetCoordinatorOpts configures SetCoordinatorWithOpts.
+type SetCoordinatorOpts struct {
+	Pane    string
+	Active  bool
+	Name    string
+	Lead    *bool
+	Parent  *string
+	Note    string
+	Context string
+	Project string
+}
+
+// SetCoordinator toggles meta-coordinator state for a pane directly in registry.json.
+func (c *ControlPlane) SetCoordinator(paneID string, active bool, note, context, project string) (*Coordinator, bool, error) {
+	return c.SetCoordinatorWithOpts(SetCoordinatorOpts{
+		Pane:    paneID,
+		Active:  active,
+		Note:    note,
+		Context: context,
+		Project: project,
+	})
+}
+
+// SetCoordinatorWithOpts toggles or updates meta-coordinator fields (including name, lead, parent)
+// directly in registry.json using the same invariants as CoordinatorOn/CoordinatorOff.
+func (c *ControlPlane) SetCoordinatorWithOpts(opts SetCoordinatorOpts) (*Coordinator, bool, error) {
+	paneID := strings.TrimSpace(opts.Pane)
+	if paneID == "" {
+		return nil, false, term.UsageErr("pane id is required")
+	}
+	reg := c.Registry()
+	now := c.Clock.Now()
+	var saved *Coordinator
+	wasActive := false
+	err := reg.Update(func(d *Data) error {
+		if !opts.Active {
+			if prev := d.Coordinators[paneID]; prev != nil {
+				wasActive = true
+				delete(d.Coordinators, paneID)
+				clearCoordinatorParent(d.Coordinators, paneID)
+			}
+			return nil
+		}
+		coord, existed, err := applyCoordinatorUpdate(d, paneID, nil, CoordinatorOpts{
+			Name:    opts.Name,
+			Lead:    opts.Lead,
+			Parent:  opts.Parent,
+			Note:    opts.Note,
+			Context: opts.Context,
+			Project: opts.Project,
+		}, now)
+		if err != nil {
+			return err
+		}
+		wasActive = existed
+		saved = coord
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return saved, wasActive, nil
 }
 
 // DeliverAskReply pushes a wake-up message to the asking pane if it is not waiting synchronously.

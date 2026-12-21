@@ -437,6 +437,41 @@ func DetectEnv() string {
 	return Detect(os.Getenv, err == nil)
 }
 
+// EnvPaneID returns the canonical pane ID ("<backend>:<native>") from environment variables alone,
+// with zero terminal IPC. Priority matches Detect: tmux, hc, rex, iterm2.
+func EnvPaneID(getenv func(string) string) string {
+	switch {
+	case getenv("TMUX") != "" && getenv("TMUX_PANE") != "":
+		return "tmux:" + getenv("TMUX_PANE")
+	case getenv("HC_TERMINAL_ID") != "":
+		return "hc:" + getenv("HC_TERMINAL_ID")
+	case getenv("REX_SESSION") != "" && getenv("REX_BLOCK") != "":
+		if id := rexID(getenv("REX_BLOCK")); id != "" {
+			return "rex:" + id
+		}
+	case getenv("ITERM_SESSION_ID") != "":
+		s := getenv("ITERM_SESSION_ID")
+		if i := strings.Index(s, ":"); i >= 0 {
+			s = s[i+1:]
+		}
+		if s != "" {
+			return "iterm2:" + s
+		}
+	}
+	return ""
+}
+
+// EnvServerRef returns the subset of ServerRef available from environment variables alone,
+// with zero terminal IPC. Currently only tmux exposes its server PID in $TMUX.
+func EnvServerRef(getenv func(string) string) map[string]string {
+	if tm := getenv("TMUX"); tm != "" {
+		if parts := strings.Split(tm, ","); len(parts) >= 2 && parts[1] != "" {
+			return map[string]string{"pid": parts[1]}
+		}
+	}
+	return map[string]string{}
+}
+
 // Make builds a backend. iTerm2 returns one instance per process, sharing one connection.
 func Make(name, socket, socketPath string) (Backend, error) {
 	switch name {
