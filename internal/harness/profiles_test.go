@@ -845,15 +845,19 @@ func TestReadCodexHooksTrust(t *testing.T) {
 // under a third full-width rule below the input box, and agy marks its selected first row with ">".
 var (
 	agy161Rule   = strings.Repeat("─", 80)
-	agy161Status = "✦ Gemini Neon · Med | ◎ Auto | ✻ idle | # Mobile Benchmark PR-3 Execution"
+	agy161Status = "◆ Gemini Neon · Med | ◎ Auto | ✻ idle | # Mobile Benchmark PR-3 Execution"
 	agy161Tasks  = []string{
-		"> • [22:53:29] PATH=\"/opt/homebrew/share/android-commandlinetools/...\" running",
-		"  • [22:53:19] talotrace-navigation-engine/.venv/bin/python ...        running",
-		"  • [00:00:23] ANDROID_HOME=/opt/homebrew/share/android-sdk ...        running",
+		"> ● [22:53:29] PATH=\"/opt/homebrew/share/android-commandlinetools/...\" running",
+		"  ● [22:53:19] talotrace-navigation-engine/.venv/bin/python ...        running",
+		"  ● [00:00:23] ANDROID_HOME=/opt/homebrew/share/android-sdk ...        running",
 	}
 	agy161Swarm = []string{
-		"> • Swarm(Mobile Benchmark Plan 3-Hydrogen Council) rev-driver-arch: ... alt+s board  alt+x dismiss",
-		"  • [22:18:15] bash /Users/samhv/.cache/agent-ops/261215-affiliate-open/... running",
+		"> ● Swarm(Mobile Benchmark Plan 3-Hydrogen Council) rev-driver-arch: ... alt+s board  alt+x dismiss",
+		"  ● [22:18:15] bash /Users/samhv/.cache/agent-ops/261215-affiliate-open/... running",
+	}
+	agy161TasksBullet = []string{
+		"> • [22:53:29] PATH=\"/opt/homebrew/share/android-commandlinetools/...\" running",
+		"  • [22:53:19] talotrace-navigation-engine/.venv/bin/python ...        running",
 	}
 )
 
@@ -869,28 +873,86 @@ func TestAgy161TrayIsNotADraft(t *testing.T) {
 	t.Parallel()
 	p := Profiles["agy"]
 	for name, sc := range map[string][]string{
-		"tasks": agy161Screen("> ", agy161Tasks, agy161Status),
-		"swarm": agy161Screen("> ", agy161Swarm, "✦ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Claude Session Setup And Agents Deploym..."),
+		"tasks (U+25CF)": agy161Screen("> ", agy161Tasks, agy161Status),
+		"swarm (U+25CF)": agy161Screen("> ", agy161Swarm, "◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Claude Session Setup And Agents Deploym..."),
+		"tasks (U+2022)": agy161Screen("> ", agy161TasksBullet, agy161Status),
+		"pending glyph":  agy161Screen("> ", []string{"> ○ [01:23] queued task pending"}, agy161Status),
+		"done glyph":     agy161Screen("> ", []string{"> ✓ [1:02:03] completed task"}, agy161Status),
+		"failed glyph":   agy161Screen("> ", []string{"> ✗ [00:45] failed task"}, agy161Status),
 	} {
-		eq(t, draftOf(t, "agy", sc), "")
-		if top, ok := p.InputTop(sc); !ok || top != 2 {
-			t.Fatalf("%s: InputTop = %d %v, want the input box rule at 2", name, top, ok)
-		}
-		if bot, ok := p.InputBottom(sc); !ok || bot != 4 {
-			t.Fatalf("%s: InputBottom = %d %v, want the input box rule at 4", name, bot, ok)
-		}
-		if !p.IsFooterIdle(sc) {
-			t.Fatalf("%s: IsFooterIdle = false on an idle footer below the tray", name)
-		}
-		if got := p.StableView(sc); len(got) != 2 {
-			t.Fatalf("%s: stable view is what is above the input box: %q", name, got)
-		}
+		t.Run(name, func(t *testing.T) {
+			eq(t, draftOf(t, "agy", sc), "")
+			if top, ok := p.InputTop(sc); !ok || top != 2 {
+				t.Fatalf("%s: InputTop = %d %v, want the input box rule at 2", name, top, ok)
+			}
+			if bot, ok := p.InputBottom(sc); !ok || bot != 4 {
+				t.Fatalf("%s: InputBottom = %d %v, want the input box rule at 4", name, bot, ok)
+			}
+			if !p.IsFooterIdle(sc) {
+				t.Fatalf("%s: IsFooterIdle = false on an idle footer below the tray", name)
+			}
+			if p.IsBusy(sc) {
+				t.Fatalf("%s: IsBusy = true on an idle screen with tray", name)
+			}
+			if got := p.StableView(sc); len(got) != 2 {
+				t.Fatalf("%s: stable view is what is above the input box: %q", name, got)
+			}
+		})
 	}
-	// A real draft above the tray is still a draft, so a send refuses with exit 4.
+
+	// Verbatim capture from live pane 23CBCFCF (103-column rule, wrapped scrollback rules above output,
+	// empty ">" input box, U+25CF running background task row under third rule, idle footer).
+	rule103 := strings.Repeat("─", 103)
+	real23CBCFCF := []string{
+		rule103,
+		"───────",
+		"> ● [00:00:23] ANDROID_HOME=/opt/homebrew/share/android-commandlinetools /opt/homebrew/share/androi...",
+		"running",
+		rule103,
+		"───────",
+		"◆ Gemini Neon · Med | ◎ Auto | ✻ idle | # Mobile Benchmark P@ 0/32 sub | ⚒ 1 task | ⚒ sandbox | v 1.6.1",
+		"▣ growtrics",
+		"◔ ▰▰▰▰▰▰▰▰▰▱▱▱ 75% · 384k/1M · 664k left | ∿ ▁▂▃▃▅▆▆▆▇█ +2k | ⇲ 631k to compact · ~361 turns",
+		"◷ ▀▀▀▀▀▀▀▀▀▀▀▀ 7d 51% · ▰▰▰▱▱▱ resets in 2d21h at Thu 09:08 ⇣8%",
+		"      • bash scripts/verify.sh --doctor: exit 0 (7/7 required checks PASS).",
+		"  • Agent Note: ~/.local/state/agent-ops/agents/workspace-work-growtrics/mobile-benchmark.md",
+		"",
+		rule103,
+		">",
+		rule103,
+		"> ● [00:00:23] ANDROID_HOME=/opt/homebrew/share/android-commandlinetools /opt/homebrew/share... running",
+		rule103,
+		"◆ Gemini Neon · Med | ◎ Auto | ✻ idle | # Mobile Benchmark PR-3 Execution",
+		"                                                            @ 0/32 sub | ⚒ 1 task | ⚒ sandbox | v 1.6.1",
+		"▣ growtrics",
+		"◔ ▰▰▰▰▰▰▰▰▰▱▱▱ 75% · 384k/1M · 664k left | ∿ ▁▂▃▃▅▆▆▆▇█ +2k | ⇲ 631k to compact · ~361 turns",
+		"◷ ▀▀▀▀▀▀▀▀▀▀▀▀ 7d 51% · ▰▰▰▱▱▱ resets in 2d19h at Thu 09:08 ⇣8%",
+	}
+	eq(t, draftOf(t, "agy", real23CBCFCF), "")
+	if top, ok := p.InputTop(real23CBCFCF); !ok || top != 13 {
+		t.Fatalf("23CBCFCF: InputTop = %d %v, want 13", top, ok)
+	}
+	if bot, ok := p.InputBottom(real23CBCFCF); !ok || bot != 15 {
+		t.Fatalf("23CBCFCF: InputBottom = %d %v, want 15", bot, ok)
+	}
+	if !p.IsFooterIdle(real23CBCFCF) {
+		t.Fatalf("23CBCFCF: IsFooterIdle = false")
+	}
+	if p.IsBusy(real23CBCFCF) {
+		t.Fatalf("23CBCFCF: IsBusy = true")
+	}
+	if got := p.StableView(real23CBCFCF); len(got) != 13 {
+		t.Fatalf("23CBCFCF: StableView len = %d, want 13", len(got))
+	}
+
+	// Real drafts above the tray are still read as drafts, so a send refuses with exit 4.
 	eq(t, draftOf(t, "agy", agy161Screen("> hello world", agy161Tasks, agy161Status)), "hello world")
+	eq(t, draftOf(t, "agy", agy161Screen("> ● user bullet note", agy161Tasks, agy161Status)), "● user bullet note")
+	eq(t, draftOf(t, "agy", agy161Screen("> • user bullet note", agy161Tasks, agy161Status)), "• user bullet note")
 	// Ordinary drafts with no tray.
 	eq(t, draftOf(t, "agy", agy161Screen("> - check item", nil, agy161Status)), "- check item")
 	eq(t, draftOf(t, "agy", agy161Screen("> • user bullet note", nil, agy161Status)), "• user bullet note")
 	// A draft that looks like a tray row, with no other box on screen, is still read as a draft.
+	eq(t, draftOf(t, "agy", agy161Screen("> ● [12:00:00] note", nil, agy161Status)), "● [12:00:00] note")
 	eq(t, draftOf(t, "agy", agy161Screen("> • [12:00:00] note", nil, agy161Status)), "• [12:00:00] note")
 }
