@@ -1,7 +1,7 @@
 ---
 name: agent-ops
-description: "Find, message and manage other agent sessions (Claude Code, omp, agy, opencode, codex) in iTerm2, tmux or Herdr: read screens, send messages, start or close sessions, hand tracked tasks to workers, attach long-running scopes, run a software factory claim board and decision inbox, pair, run a live team or swarm, or toggle superagent mode for a session. Use when another live agent owns a repo, when delegating to a visible session or another model, when the user says 'ask the X agent', 'tell omp to', 'pair with omp', 'run a swarm', 'run factory mode', 'enter/exit superagent mode', and whenever a message ending with '— <pane id> via harness-ops' arrives (also the older [agent-ops from ...], [agent-msg from ...] or [task ...] forms, and inside Herdr's hc tag). Not for subagents you spawn yourself or panes over SSH."
-argument-hint: "[factory | superagent on [context] | superagent off | superagent status | pair | live-team | swarm] <request>"
+description: "Find, message and manage other agent sessions (Claude Code, omp, agy, opencode, codex) in iTerm2, tmux or Herdr: read screens, send messages, start or close sessions, hand tracked tasks to workers, attach long-running scopes, run a software factory claim board and decision inbox, pair, run a live team or swarm, or toggle meta-coordinator mode (formerly superagent) for a session. Use when another live agent owns a repo, when delegating to a visible session or another model, when the user says 'ask the X agent', 'tell omp to', 'pair with omp', 'run a swarm', 'run factory mode', 'enter/exit meta-coordinator mode', 'enter/exit superagent mode', and whenever a message ending with '— <pane id> via harness-ops' arrives (also the older [agent-ops from ...], [agent-msg from ...] or [task ...] forms, and inside Herdr's hc tag). Not for subagents you spawn yourself or panes over SSH."
+argument-hint: "[factory | meta-coordinator on [context] | meta-coordinator off | meta-coordinator status | pair | live-team | swarm] <request>"
 ---
 
 # agent-ops
@@ -26,7 +26,7 @@ harness-ops interrupt <target> [--key ctrl-c]         # stop its current turn (E
 harness-ops key [--force] <target> <key>...           # press keys on a pane you started or attached (by id, scope, or pane): shift-tab, alt-m, f5, ...
 harness-ops close [--force] <target>   # panes you made with spawn or task new; never your own
 harness-ops name <label>               # give your own pane a stable label
-harness-ops mark <self|id|scope|pane> <text> | --clear   # mark a pane's job (QA, UAT; alias: badge); rendered per backend (title/corner badge on iTerm2, termctl_* labels on Herdr); you, its owner or a lead above it; no role words (LEAD, WORKER...), 24 chars max
+harness-ops mark <self|id|scope|pane> <text> | --clear   # mark a pane's job (QA, UAT; alias: badge); rendered per backend (title/corner badge on iTerm2, termctl_* labels on Herdr); you, its owner or a lead above it; no role words (LEAD, WORKER, COORDINATOR...), 24 chars max
 harness-ops move <target> --to new|self|tab-of:<pane>|<tab id>   # regroup a running pane; same PID, label and task
 harness-ops pull <target>              # into your tab (move --to self)
 harness-ops swap <a> <b>               # trade the places of two panes
@@ -55,6 +55,8 @@ harness-ops task close [--force] <id>  # refused until the task is accepted
 harness-ops note <what> ["<text>" | --file F]   # text, --file F (before or after <what>) or stdin: file a brief or plan in your project's journal folder; prints its path
 harness-ops log [--project .] [--task <id>] [--scope <name|id>] [--pane <target>] [--since 2h] [-n 50]   # the journal: every message, spawn, answer, scope and task event
 harness-ops resume <id|scope> | resume . [--tree]   # after a restart (a restarted Claude Code takes its role up again here) or compaction: a task's or scope's state, reports and timeline, or your project's open scopes/tasks, notes and last entries
+harness-ops coordinator (on [--note F] [--context T] [--project D] | off | status [--all]) [--json]   # toggle meta-coordinator reminder state on this pane
+harness-ops hook (session-start | prompt | post-compact) [--format claude|agy]   # zero-IPC reminder hook for meta-coordinator and area-lead panes
 harness-ops board post --title T --oracle CMD [--paths P] [--risk low|medium|high] [--spec S | --spec-file F]
 harness-ops board ls [--project DIR] [--status S] [--json]
 harness-ops board show <id> [--json]
@@ -69,6 +71,7 @@ harness-ops inbox dismiss <id> [--no-notify]
 harness-ops ui [--tab inbox|board|fleet] [--project DIR]   # interactive TUI dashboard (alias: tui; works in any terminal and Herdr Mobile)
 harness-ops serve [--listen 127.0.0.1:7509] [--token T] [--trust-proxy-header H]   # AFK mobile-first web inbox
 harness-ops herdr-mod (install | status)                   # install or inspect the native Herdr desktop mod (termctl-inbox)
+harness-ops telemetry [--days N] [--limit N] [--json] [--reset]   # summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
 ```
 
 `<harness>` is any built-in or external TOML profile (`harness-ops profile ls`: calibrated `claude`, `omp`, `agy`, plus `opencode`, `codex`, `gemini`, `aider`, `pi`, `cursor-agent`, `copilot`, `kiro-cli`, `droid`, `amp`, `goose`, `crush`, `kilo`, `cline`, `qwen`, `kimi`, `vibe`, `generic`, or custom `<name>.toml` under `~/.config/termctl/harnesses`). To pick a
@@ -119,7 +122,7 @@ Procedures are in files next to this one, each under its original heading. Read 
 | `pair.md` (## Pair with a peer) | Starting or joining a pair |
 | `live-team.md` (## Live team) | A debate, council, brainstorm or review with 2 to 6 sessions |
 | `swarm.md` (## Swarm) | A director, a manager and workers |
-| `superagent.md` (## Toggle) | Toggling superagent mode on or off, or its status |
+| `meta-coordinator.md` (## Toggle) | Toggling meta-coordinator mode (formerly superagent) on or off, or its status |
 | `factory.md` (## Core primitives) | Running Software Factory mode: Usenet claim board, oracle-first specs, tiered gates, and AFK inbox |
 | `roles.md` (## Roles) | Picking a member's role and diversity setting |
 | `memory.md` (## Reuse before you start) | Before you start, reuse or rebind a lead, and when you are a long-term agent with a note |

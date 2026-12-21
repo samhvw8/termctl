@@ -5,9 +5,9 @@ turns a project into an **outcome-driven production line**: failing specs enter 
 board, isolated workers pull and prove fixes against executable oracles, tiered gates filter out
 bad diffs before merge, and only high-risk or ambiguous calls escalate to the human Decision Inbox.
 
-This complements `superagent.md`. Superagent routes across mixed workstreams (build, research,
-writing, ops) through area leads; **factory mode** replaces manual per-turn task pushing with a
-pull queue, path leases, and automated verification gates.
+This complements `meta-coordinator.md`. Meta-coordinator mode routes across mixed workstreams
+(build, research, writing, ops) through area leads; **factory mode** replaces manual per-turn task
+pushing with a pull queue, path leases, and automated verification gates.
 
 ## Core primitives
 

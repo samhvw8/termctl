@@ -10,6 +10,11 @@ you steer. Use it when a job splits into independent directions and you want man
 brainstorm, a design-space sweep, alternative plans. When members must hear and answer each other, use
 a live team instead.
 
+> **In `agy`:** for short-lived, non-reused work (councils, reviews, audits, or quick isolated
+> implementations), prefer `agy`'s built-in `swarm` tool (`swarm(action="add", workspace="share", ...)`,
+> load `swarm_pane`) instead of launching `harness-ops` panes. Keep `harness-ops` for long-term leads,
+> warm reused builders, and cross-harness teams (`meta-coordinator.md`, ## `agy` leads).
+
 | Layer | Role (## Roles, `roles.md`) | Job |
 |---|---|---|
 | Director | `director`: you, the lead session | Writes the cards, steers, spot-checks, writes the synthesis |

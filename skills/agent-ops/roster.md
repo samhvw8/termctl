@@ -20,8 +20,8 @@ test runs behind it: `roster-evidence.md` (read it only for a roster check).
 | `deep` | `claude` or `agy` | Two defaults, equal: `claude --model fable --effort low` (`--effort medium` for the hardest calls) and `agy --model gemini-4-carbon-low` (or `-medium`). | — |
 | `open-panel` | `omp` | One member per model: `omp --model opencode-go/kimi-k3`, `omp --model opencode-go/glm-5.3`, `omp --model opencode-go/qwen4-max` | — |
 
-The superagent receptionist is the session that runs superagent mode, in any harness, and is never
-launched (`superagent.md`).
+The meta-coordinator (formerly superagent receptionist) is the session that runs meta-coordinator
+mode, in any harness, and is never launched (`meta-coordinator.md`).
 
 ## agy members
 
