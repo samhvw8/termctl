@@ -77,7 +77,8 @@ harness-ops ask --title "Ship v0.25.0?" --summary "All 35 E2E checks passed." \
 
 harness-ops ui                                # raw TTY dashboard (desktop split + 50-col mobile)
 harness-ops serve --listen 127.0.0.1:7509 --token SECRET   # AFK Web Inbox behind your reverse proxy
-harness-ops herdr-mod install                 # native Herdr Desktop side panel
+harness-ops herdr-mod install --layout --switch   # native Herdr Desktop panel + personal layout
+harness-ops hook config                            # print embedded hook config for Claude Code / hordo
 ```
 
 ### 4. Talk to your supervisor from Telegram, MS Teams, or Bun plugins
@@ -114,6 +115,36 @@ harness-ops msg chan:tg-4a91c2 "Staging deploy is live."
 | `termctl-chan-telegram` | Zero-dep Go binary. `getUpdates` long polling or webhook secret, topic threads (`message_thread_id`), `@mention` group filter, 4000-rune chunking, `429 retry_after` backoff. |
 | `termctl-chan-teams` | Zero-dep Go binary. `/hooks/teams` supports Outgoing Webhooks (HMAC-SHA256) + Workflows replies, or Azure Bot Framework (RS256 JWKS JWT, OAuth2, `serviceUrl` domain check). |
 | `plugins/sdk-ts/` | Zero-dep Bun/TypeScript SDK (`defineChannelPlugin` over stdio NDJSON, or `connectHTTPChannel` over HTTP+SSE) with [chan-template-ts](plugins/chan-template-ts/index.ts) for Slack, Lark, or Discord. |
+
+### 5. Meta-Coordinator routing, Herdr cockpit, and zero-IPC hooks
+
+Set up the Herdr Desktop cockpit and dynamic role hooks in three commands without cloning this repo:
+
+```sh
+mise use -g github:samhvw8/termctl@latest
+harness-ops herdr-mod install --layout --switch
+harness-ops hook config   # print embedded hooks.json for Claude Code or hordo
+```
+
+`herdr-mod layout` reads your own `~/.config/herdr-app/layouts/main.json` read-only and writes a personal `layouts/termctl.json` with `termctl-pane` headers and `termctl-inbox` docked on the right (`360px`). It refuses to overwrite Herdr's shipped layouts (`main`, `terminals`, `win98`) and backs up edited files to `.bak-<unix>` when run with `--force`. `herdr-mod status` checks drift against `main.json` without touching it.
+
+Run one global router and any number of workspace sub-coordinators:
+
+```sh
+harness-ops coordinator on --lead --name router
+harness-ops coordinator on --name api --parent hc:t1t
+harness-ops coordinator status --all
+```
+
+The `harness-ops hook` command reads only your pane ID from the environment and `~/.local/state/termctl/registry.json` (zero IPC). It injects a different reminder per panel:
+
+- **Lead router** (`lead: true`): live routing directory of active sub-coordinators and area leads across projects.
+- **Sub-coordinator** (`lead: false`): child coordinators, owned leads, and `Reports to:` when `parent` is set.
+- **Area lead** (`sub_depth >= 1`): coordination rules and `report --notify` back to its owner.
+- **Managed worker** (`sub_depth == 0` with active owner): restore reminder on session start or compaction only, silent on normal prompts.
+- **Normal pane**: silent (exit 0, zero tokens).
+
+Inspect local command and hook friction anytime with `harness-ops telemetry` (writes sanitized metadata only to `~/.cache/termctl/telemetry.jsonl`, zero message text or secrets, disable with `TERMCTL_TELEMETRY=0`).
 
 ---
 
@@ -191,8 +222,11 @@ harness-ops inbox <ls|show|reply|dismiss|answer|deny|send>   # list and resolve 
 harness-ops channel <ls|outbox|bind|route|enqueue|replay|drop>   # manage chat bridge threads (chan:<id>), routes, and outbox queue
 harness-ops bridge [--config PATH]                   # run stdio NDJSON / Bun plugins and standalone pane flusher
 harness-ops ui [--tab inbox|board|fleet] [--project D]       # interactive TUI dashboard (alias: tui; adapts to 50-col mobile)
-harness-ops serve [--listen 127.0.0.1:7509] [--token T]      # mobile-first AFK web inbox (SSE, artifact preview, PNG screens, webhooks)
-harness-ops herdr-mod <install|status>               # install or check the native Herdr desktop GPUI mod (termctl-inbox)
+harness-ops coordinator (on|off|status) [--lead|--no-lead] [--name N] [--parent PANE]   # toggle Lead Router or sub-coordinator mode
+harness-ops hook (session-start|prompt|post-compact|config) [options]   # zero-IPC 5-tier reminder hook (config prints or writes hooks.json)
+harness-ops serve [ensure|status|stop] [--listen 127.0.0.1:7509] [--token T]   # mobile-first AFK web inbox & singleton SSE daemon
+harness-ops herdr-mod <install|layout|status> [options]  # install mods, generate personal layout from main.json, or check drift
+harness-ops telemetry [--days N] [--limit N] [--json] [--reset]   # summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
 ```
 
 </details>

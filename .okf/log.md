@@ -1,6 +1,8 @@
 # Update Log
 
 ## 2026-12-21
+* 14:27 **Update**: Release v0.27.0: dynamic Herdr personal layout generator (herdr-mod layout / install --layout --switch, drift status), embedded hook config command (harness-ops hook config), and README/OKF updates
+* 14:20 **Update**: Add dynamic Herdr layout generator (herdr-mod layout / install --layout [--switch], read-only main.json drift status) and embedded hook config printer (harness-ops hook config)
 * 13:29 **Update**: Freeze and release v0.26.0: meta-coordinator 5-tier dynamic hook, multi-coordinator Lead Router hierarchy, singleton loopback SSE daemon, responsive Herdr cockpit mods, local telemetry, and agy 1.6.1 task-tray fix
 * 11:05 **Update**: Added 5-tier dynamic pane-ID reminder hooks and multi-coordinator hierarchy (`name`, singleton `lead` router, cycle-checked `parent`, `DeliverInboundChannel` Lead Router fallback), extended `coordinator on` (`--lead`/`--no-lead`, `--name`, `--parent`) and `POST /api/coordinators/toggle`, and upgraded `termctl-inbox`/`termctl-pane` with Lead Router vs Sub-Coordinator styling, recursive `ROUTING TREE`, and `→ Lead` jump pills. Runs: nothing new.
 

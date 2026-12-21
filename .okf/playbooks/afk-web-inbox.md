@@ -14,17 +14,21 @@ sources:
     title: AFK Web Inbox server and auth flags
 ---
 
-# 1. Herdr Desktop App Mod
+# 1. Herdr Desktop App Mod & Hook Config
 
-Install or refresh both native GPUI mods (`termctl-inbox` side panel and `termctl-pane` header) under `~/.config/herdr-app/mods/`:
+Install both native GPUI mods (`termctl-inbox` side panel and `termctl-pane` header) under `~/.config/herdr-app/mods/`, derive a personal `layouts/termctl.json` from your current `layouts/main.json` (read-only), and switch Herdr to it:
 
 ```sh
-harness-ops herdr-mod install
+harness-ops herdr-mod install --layout --switch
+harness-ops herdr-mod status
 herdr-app check ~/.config/herdr-app/mods/termctl-inbox
 herdr-app check ~/.config/herdr-app/mods/termctl-pane
+harness-ops hook config   # print embedded hooks.json for Claude Code / hordo
 ```
 
-`termctl-inbox` automatically checks `<stateRoot>/serve.json` and starts a singleton loopback SSE server (`harness-ops serve ensure --json`) when needed. Installing writes only the `termctl-inbox` and `termctl-pane` subfolders and leaves custom layouts untouched.[^herdr-mod]
+- `herdr-mod layout [--name termctl] [--from main] [--width 360] [--dry-run] [--force] [--switch]` updates only the personal layout file and refuses shipped names (`main`, `terminals`, `win98`). Pass `--force` to back up and refresh after Herdr updates `main.json`.
+- `herdr-mod status` reports read-only drift (`up to date`, `out of date — main.json updated`, or `installed (custom)`).
+- `termctl-inbox` automatically checks `<stateRoot>/serve.json` and starts a singleton loopback SSE server (`harness-ops serve ensure --json`) when needed.[^herdr-mod]
 
 # 2. Herdr Mobile via kept `hc` pane
 
