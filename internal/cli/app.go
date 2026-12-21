@@ -24,7 +24,9 @@ type App struct {
 	// Factory reopens the backend of a recorded pane; nil uses the real backends (tests set it).
 	Factory func(paneID string, ref map[string]string) (term.Backend, error)
 	// StartWatcher starts a detached dialog watcher writing to log; nil starts none (tests).
-	StartWatcher func(o *Options, log string) error
+	StartWatcher   func(o *Options, log string) error
+	lastHookFormat string
+	lastHookDetail string
 }
 
 // NewApp wires the real terminal.

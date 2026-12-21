@@ -77,7 +77,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   name LABEL                                  label the current pane
   mark (TARGET | self) (TEXT... | --clear)    mark a pane's job on its tab title / backend decorator: your own pane, a task
                                               or scope you lead, or one below it (never your lead's). The real role follows it
-                                              (UAT LEAD · t1); LEAD, REVIEWER, SUPERAGENT and WORKER are refused on a
+                                              (UAT LEAD · t1); LEAD, REVIEWER, COORDINATOR, META-COORDINATOR and WORKER are refused on a
                                               supervised pane. At most 24 characters. --mark on spawn, attach, task new
   whoami
   answer TARGET N --expect FP [--persist]     choose N in the dialog FP on a pane you started/attached or a task's worker;
@@ -113,6 +113,10 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   resume (TASK-ID | SCOPE | DIR) [--tree]     what a new session needs: a task's or scope's state, report and timeline;
                                               or a project's open tasks, scopes, notes and last entries (DIR: . for yours);
                                               --tree: one line per scope/task under it: status, latest report/progress, open dialog
+  coordinator (on | off | status) [options]   toggle meta-coordinator mode on this pane (--lead | --no-lead, --name N, --parent PANE,
+                                              --note, --context, --project) so hooks remind it to route/delegate (alias: meta-coordinator)
+  hook (session-start | prompt | post-compact) [--format claude|agy]
+                                              zero-IPC dynamic 5-tier reminder hook (lead router, sub-coord, area lead, worker restore, silent)
   note WHAT (TEXT... | --file F | stdin)      file a text (a job brief, a plan) in your project's journal folder; prints its path
   board <post|ls|show|claim|renew|release>    Software Factory Usenet claim board (oracle-first specs + path TTL leases)
   ask --title T --summary S [options]         send a structured decision/approval/artifact card to the human Decision Inbox
@@ -120,8 +124,10 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   channel <ls|outbox|bind|route|enqueue|replay|drop>   manage chat bridge threads (chan:<id>), routes, and outbox queue
   bridge [--config FILE]                      run stdio chat plugins (Telegram, Teams, Bun/TS) + standalone pane flusher
   ui [--tab inbox|board|fleet] [--project D]  interactive TUI dashboard (alias: tui; works in any terminal and Herdr Mobile)
-  serve [--listen ADDR] [--token T]           mobile-first AFK web inbox (SSE updates, terminal PNG/text view, auth guards)
+  serve [ensure|status|stop] [--listen ADDR] [--token T]
+                                              local HTTP/SSE server & mobile-first AFK web inbox (ensure auto-starts singleton)
   herdr-mod <install|status>                  install or check the native Herdr desktop app mod (termctl-inbox)
+  telemetry [--days N] [--limit N] [--json] [--reset]   summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
   profile ls [--json]                         list harness profiles (embedded built-ins + ~/.config/termctl/harnesses/*.toml)
   profile show NAME [--json]                  show one harness profile's resolved settings
@@ -434,10 +440,27 @@ func (a *App) printTaskRow(t *harness.Task, indent string) {
 
 // Harness runs the harness-ops command line and returns the exit code.
 func (a *App) Harness(argv []string) int {
+	a.lastHookFormat = ""
+	a.lastHookDetail = ""
+	start := time.Now()
 	code := 0
 	if err := a.harness(argv); err != nil {
 		code = a.fail("harness-ops", err)
 	}
+	dur := time.Since(start)
+	surface := "cli"
+	if len(argv) > 0 {
+		for _, tok := range argv {
+			if strings.HasPrefix(tok, "-") {
+				continue
+			}
+			if tok == "hook" {
+				surface = "hook"
+			}
+			break
+		}
+	}
+	a.recordCLITelemetry("harness-ops", argv, code, dur, surface, a.lastHookFormat, a.lastHookDetail)
 	a.deliverPending()
 	return code
 }
@@ -479,6 +502,8 @@ func (a *App) harness(argv []string) error {
 	case "-h", "--help", "help":
 		fmt.Fprint(a.Out, harnessUsage)
 		return nil
+	case "hook":
+		return a.hookCmd(rest)
 	}
 	if err := a.loadProfiles(); err != nil {
 		return err
@@ -500,6 +525,14 @@ func (a *App) harness(argv []string) error {
 		return a.reportCmd(rest, tail, dashed, o)
 	case "scope":
 		return a.scopeCmd(rest, o)
+	case "coordinator", "meta-coordinator":
+		return a.coordinatorCmd(rest, o)
+	case "telemetry":
+		if len(rest) == 1 && (rest[0] == "-h" || rest[0] == "--help") {
+			fmt.Fprint(a.Out, telemetryUsage)
+			return nil
+		}
+		return a.telemetryCmd(rest, o)
 	case "state":
 		if len(rest) != 1 || rest[0] != "clean" {
 			return term.UsageErr("usage: state clean  (removes the directory in TERMCTL_STATE_DIR; never the live one)")

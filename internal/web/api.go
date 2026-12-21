@@ -63,11 +63,20 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, _ string) {
 	q := r.URL.Query()
 	includeAll := q.Get("all") == "1" || q.Get("all") == "true"
+	includeFleet := true
+	if f := strings.ToLower(strings.TrimSpace(q.Get("fleet"))); f == "0" || f == "false" {
+		includeFleet = false
+	}
 	project := q.Get("project")
 	if project == "" {
 		project = s.cfg.Project
 	}
-	snap, err := s.cp.Snapshot(project, includeAll, includeAll)
+	snap, err := s.cp.SnapshotWithOpts(harness.SnapshotOpts{
+		Project:          project,
+		IncludeAllInbox:  includeAll,
+		IncludeDoneBoard: includeAll,
+		IncludeFleet:     includeFleet,
+	})
 	if err != nil {
 		writeTermError(w, err)
 		return
@@ -75,15 +84,105 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, _ string
 	writeJSON(w, http.StatusOK, snap)
 }
 
-func (s *Server) stateStamp() string {
+func (s *Server) stateStamps() map[string]string {
 	files := []string{"inbox.json", "board.json", "registry.json", "channels.json"}
-	var b strings.Builder
+	out := make(map[string]string, len(files))
 	for _, f := range files {
 		if st, err := os.Stat(filepath.Join(s.cp.Root, f)); err == nil {
-			fmt.Fprintf(&b, "%s:%d:%d;", f, st.ModTime().UnixNano(), st.Size())
+			out[f] = fmt.Sprintf("%d:%d", st.ModTime().UnixNano(), st.Size())
 		}
 	}
-	return b.String()
+	return out
+}
+
+func changedFiles(prev, cur map[string]string) []string {
+	var changed []string
+	for _, f := range []string{"inbox.json", "board.json", "registry.json", "channels.json"} {
+		if prev[f] != cur[f] {
+			changed = append(changed, f)
+		}
+	}
+	return changed
+}
+
+func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request, _ string) {
+	var body struct {
+		Event      string `json:"event"`
+		Cmd        string `json:"cmd"`
+		OK         bool   `json:"ok"`
+		DurationMS int64  `json:"duration_ms"`
+		Detail     string `json:"detail"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	ev := strings.TrimSpace(body.Event)
+	var surface string
+	switch {
+	case strings.HasPrefix(ev, "herdr."):
+		surface = "herdr"
+	case strings.HasPrefix(ev, "web."):
+		surface = "web"
+	default:
+		writeError(w, http.StatusBadRequest, "event must start with herdr. or web.")
+		return
+	}
+	dur := body.DurationMS
+	if dur < 0 {
+		dur = 0
+	} else if dur > 86400000 {
+		dur = 86400000
+	}
+	errKind := ""
+	if !body.OK {
+		errKind = "client_error"
+	}
+	harness.NewTelemetryStore(s.cp.Root, s.cp.Clock).Record(harness.TelemetryEvent{
+		Surface:    surface,
+		Event:      ev,
+		Cmd:        body.Cmd,
+		OK:         body.OK,
+		DurationMS: dur,
+		ErrKind:    errKind,
+		Detail:     body.Detail,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleTelemetrySummary(w http.ResponseWriter, r *http.Request, _ string) {
+	days := 7
+	if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > 365 {
+			writeError(w, http.StatusBadRequest, "invalid days (want 0..365)")
+			return
+		}
+		days = n
+	}
+	limit := 12
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 50 {
+			writeError(w, http.StatusBadRequest, "invalid limit (want 1..50)")
+			return
+		}
+		limit = n
+	}
+	var sinceUnix int64
+	if days > 0 {
+		now := time.Now().Unix()
+		if s.cp.Clock != nil {
+			now = int64(s.cp.Clock.Now())
+		}
+		sinceUnix = now - int64(days)*86400
+	}
+	sum, err := harness.NewTelemetryStore(s.cp.Root, s.cp.Clock).Summarize(sinceUnix, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sum)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, _ string) {
@@ -92,14 +191,26 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, _ string) 
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
+	start := time.Now()
+	pushes := 0
+	defer func() {
+		harness.NewTelemetryStore(s.cp.Root, s.cp.Clock).Record(harness.TelemetryEvent{
+			Surface:    surfaceFromReq(r),
+			Event:      "sse.session",
+			Cmd:        "GET /api/events",
+			OK:         true,
+			DurationMS: time.Since(start).Milliseconds(),
+			Detail:     fmt.Sprintf("pushes:%d", pushes),
+		})
+	}()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	_, _ = fmt.Fprint(w, "event: ready\ndata: {}\n\n")
+	_, _ = fmt.Fprintf(w, "event: ready\ndata: {\"ts\":%d}\n\n", time.Now().Unix())
 	fl.Flush()
 
-	last := s.stateStamp()
-	poll := time.NewTicker(400 * time.Millisecond)
+	last := s.stateStamps()
+	poll := time.NewTicker(250 * time.Millisecond)
 	keep := time.NewTicker(15 * time.Second)
 	defer poll.Stop()
 	defer keep.Stop()
@@ -109,10 +220,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, _ string) 
 		case <-r.Context().Done():
 			return
 		case <-poll.C:
-			cur := s.stateStamp()
-			if cur != last {
+			cur := s.stateStamps()
+			if ch := changedFiles(last, cur); len(ch) > 0 {
 				last = cur
-				_, _ = fmt.Fprintf(w, "event: change\ndata: {\"ts\":%d}\n\n", time.Now().Unix())
+				pushes++
+				b, _ := json.Marshal(map[string]any{"ts": time.Now().Unix(), "changed": ch})
+				_, _ = fmt.Fprintf(w, "event: change\ndata: %s\n\n", b)
 				fl.Flush()
 			}
 		case <-keep.C:
@@ -386,6 +499,126 @@ func (s *Server) handleDialogDeny(w http.ResponseWriter, r *http.Request, _ stri
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) handleDialogInspect(w http.ResponseWriter, r *http.Request, _ string) {
+	target := r.PathValue("target")
+	res, err := s.cp.InspectDialog(target)
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCoordinatorToggle(w http.ResponseWriter, r *http.Request, _ string) {
+	var req struct {
+		Pane    string  `json:"pane"`
+		Active  bool    `json:"active"`
+		Name    string  `json:"name"`
+		Lead    *bool   `json:"lead"`
+		Parent  *string `json:"parent"`
+		Note    string  `json:"note"`
+		Context string  `json:"context"`
+		Project string  `json:"project"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeTermError(w, err)
+		return
+	}
+	c, wasActive, err := s.cp.SetCoordinatorWithOpts(harness.SetCoordinatorOpts{
+		Pane:    req.Pane,
+		Active:  req.Active,
+		Name:    req.Name,
+		Lead:    req.Lead,
+		Parent:  req.Parent,
+		Note:    req.Note,
+		Context: req.Context,
+		Project: req.Project,
+	})
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":      req.Active,
+		"was_active":  wasActive,
+		"coordinator": c,
+	})
+}
+
+func (s *Server) handleNoteRead(w http.ResponseWriter, r *http.Request, _ string) {
+	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if rawPath == "" {
+		writeError(w, http.StatusBadRequest, "path query parameter is required")
+		return
+	}
+	expanded := harness.ExpandHome(rawPath)
+	if !filepath.IsAbs(expanded) {
+		writeError(w, http.StatusForbidden, "note path must be absolute")
+		return
+	}
+	evalPath, err := filepath.EvalSymlinks(expanded)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeError(w, http.StatusNotFound, "note not found")
+			return
+		}
+		writeError(w, http.StatusForbidden, "invalid note path")
+		return
+	}
+	allowedRoots := []string{
+		resolveEvalDir(harness.ExpandHome("~/.local/state/agent-ops")),
+		resolveEvalDir(harness.ExpandHome("~/.cache/agent-ops")),
+	}
+	if s.cp.Root != "" {
+		if sr := resolveEvalDir(s.cp.Root); sr != "" {
+			allowedRoots = append(allowedRoots, sr)
+		}
+	}
+	matchedRel := ""
+	allowed := false
+	for _, root := range allowedRoots {
+		if root == "" {
+			continue
+		}
+		if rel, ok := isWithinRoot(evalPath, root); ok {
+			allowed = true
+			matchedRel = rel
+			break
+		}
+	}
+	if !allowed || isSensitiveRelPath(matchedRel) {
+		writeError(w, http.StatusForbidden, "note path outside allowed agent-ops roots")
+		return
+	}
+	st, err := os.Stat(evalPath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "note not found")
+		return
+	}
+	if !st.Mode().IsRegular() {
+		writeError(w, http.StatusBadRequest, "note path is not a regular file")
+		return
+	}
+	raw, err := os.ReadFile(evalPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if bytes.IndexByte(raw, 0) >= 0 {
+		writeError(w, http.StatusBadRequest, "note file is binary")
+		return
+	}
+	const maxNote = 64 * 1024
+	content := string(raw)
+	if len(raw) > maxNote {
+		content = string(raw[:maxNote]) + "\n\n... (truncated at 64 KB)"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":    rawPath,
+		"content": content,
+	})
+}
+
 func (s *Server) handleBoardPost(w http.ResponseWriter, r *http.Request, actor string) {
 	var req struct {
 		Title    string   `json:"title"`
@@ -426,6 +659,7 @@ func (s *Server) handleBoardRelease(w http.ResponseWriter, r *http.Request, _ st
 	var req struct {
 		Status  string `json:"status"`
 		Summary string `json:"summary"`
+		Force   *bool  `json:"force"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeTermError(w, err)
@@ -434,7 +668,15 @@ func (s *Server) handleBoardRelease(w http.ResponseWriter, r *http.Request, _ st
 	if req.Status == "" {
 		req.Status = "open"
 	}
-	it, err := s.cp.ReleaseBoard(id, req.Status, req.Summary)
+	force := true
+	if req.Force != nil {
+		force = *req.Force
+	}
+	it, err := s.cp.Board().Release(id, harness.BoardReleaseOpts{
+		Status:  req.Status,
+		Summary: req.Summary,
+		Force:   force,
+	})
 	if err != nil {
 		writeTermError(w, err)
 		return

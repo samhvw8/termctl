@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/samhvw8/termctl/internal/term"
 )
@@ -95,10 +96,13 @@ func (a *App) pick(b term.Backend, target string, refuseSelf bool) (*term.Pane, 
 
 // Termctl runs the termctl command line and returns the exit code.
 func (a *App) Termctl(argv []string) int {
+	start := time.Now()
+	code := 0
 	if err := a.termctl(argv); err != nil {
-		return a.fail("termctl", err)
+		code = a.fail("termctl", err)
 	}
-	return 0
+	a.recordCLITelemetry("termctl", argv, code, time.Since(start), "cli", "", "")
+	return code
 }
 
 func (a *App) termctl(argv []string) error {

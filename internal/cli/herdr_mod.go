@@ -5,23 +5,72 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	herdrmod "github.com/samhvw8/termctl/herdr-mod"
 	"github.com/samhvw8/termctl/internal/harness"
 	"github.com/samhvw8/termctl/internal/term"
+	"github.com/samhvw8/termctl/internal/web"
 )
 
-const herdrModUsage = `usage: harness-ops herdr-mod <install|status> [--dir PATH]
+const herdrModUsage = `usage: harness-ops herdr-mod <install|status> [--only inbox|pane] [--dir PATH]
 
-  install [--dir PATH]   install the termctl-inbox GPUI mod into ~/.config/herdr-app/mods/termctl-inbox
-  status [--dir PATH]    show whether the mod is installed`
+  install [--only inbox|pane] [--dir PATH]   install termctl-inbox and termctl-pane mods into ~/.config/herdr-app/mods
+  status [--dir PATH]                        show mod install state and local SSE server status`
 
-func defaultHerdrModDir() string {
+func defaultHerdrModsRoot() string {
 	base := os.Getenv("HERDR_APP_HOME")
 	if base == "" {
 		base = filepath.Join(harness.ExpandHome("~"), ".config", "herdr-app")
 	}
-	return filepath.Join(base, "mods", "termctl-inbox")
+	return filepath.Join(base, "mods")
+}
+
+type embeddedMod struct {
+	name     string
+	fsys     fs.FS
+	required []string
+}
+
+func herdrMods(only string) ([]embeddedMod, error) {
+	all := []embeddedMod{
+		{name: "termctl-inbox", fsys: herdrmod.TermctlInboxFS, required: []string{"main.js", "sse.js", "mod.json"}},
+		{name: "termctl-pane", fsys: herdrmod.TermctlPaneFS, required: []string{"main.js", "mod.json"}},
+	}
+	if only == "" {
+		return all, nil
+	}
+	switch only {
+	case "inbox", "termctl-inbox":
+		return all[:1], nil
+	case "pane", "termctl-pane":
+		return all[1:], nil
+	default:
+		return nil, term.UsageErr("invalid --only %q (want inbox or pane)", only)
+	}
+}
+
+func installModDir(dir string, mod embeddedMod) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return term.BackendErr("herdr-mod install: %v", err)
+	}
+	entries, err := fs.ReadDir(mod.fsys, mod.name)
+	if err != nil {
+		return term.BackendErr("herdr-mod install: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		raw, err := fs.ReadFile(mod.fsys, mod.name+"/"+e.Name())
+		if err != nil {
+			return term.BackendErr("herdr-mod install: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o644); err != nil {
+			return term.BackendErr("herdr-mod install: %v", err)
+		}
+	}
+	return nil
 }
 
 func (a *App) herdrModCmd(rest []string, o *Options) error {
@@ -34,38 +83,46 @@ func (a *App) herdrModCmd(rest []string, o *Options) error {
 		fmt.Fprintln(a.Out, herdrModUsage)
 		return nil
 	case "install":
-		p, err := parseArgs(rest, nil, []string{"--dir"}, -1)
+		p, err := parseArgs(rest, nil, []string{"--dir", "--only"}, -1)
 		if err != nil {
 			return err
 		}
 		if err := applyOptions(p, o); err != nil {
 			return err
 		}
-		dir := defaultHerdrModDir()
-		if v := p.vals["--dir"]; v != "" {
-			dir = harness.ExpandHome(v)
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return term.BackendErr("herdr-mod install: %v", err)
-		}
-		entries, err := fs.ReadDir(herdrmod.TermctlInboxFS, "termctl-inbox")
+		mods, err := herdrMods(p.vals["--only"])
 		if err != nil {
-			return term.BackendErr("herdr-mod install: %v", err)
+			return err
 		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
+		if v := p.vals["--dir"]; v != "" {
+			dir := harness.ExpandHome(v)
+			// Backward-compat: when --only targets one mod and --dir points straight at its folder, install there.
+			if len(mods) == 1 && filepath.Base(dir) == mods[0].name {
+				if err := installModDir(dir, mods[0]); err != nil {
+					return err
+				}
+				fmt.Fprintf(a.Out, "installed %s mod to %s\n", mods[0].name, dir)
+				return nil
 			}
-			raw, err := fs.ReadFile(herdrmod.TermctlInboxFS, "termctl-inbox/"+e.Name())
-			if err != nil {
-				return term.BackendErr("herdr-mod install: %v", err)
+			for _, m := range mods {
+				dst := filepath.Join(dir, m.name)
+				if err := installModDir(dst, m); err != nil {
+					return err
+				}
+				fmt.Fprintf(a.Out, "installed %s mod to %s\n", m.name, dst)
 			}
-			if err := os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o644); err != nil {
-				return term.BackendErr("herdr-mod install: %v", err)
-			}
+			return nil
 		}
-		fmt.Fprintf(a.Out, "installed termctl-inbox mod to %s\n", dir)
+		root := defaultHerdrModsRoot()
+		for _, m := range mods {
+			dst := filepath.Join(root, m.name)
+			if err := installModDir(dst, m); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.Out, "installed %s mod to %s\n", m.name, dst)
+		}
 		return nil
+
 	case "status":
 		p, err := parseArgs(rest, nil, []string{"--dir"}, -1)
 		if err != nil {
@@ -74,18 +131,33 @@ func (a *App) herdrModCmd(rest []string, o *Options) error {
 		if err := applyOptions(p, o); err != nil {
 			return err
 		}
-		dir := defaultHerdrModDir()
+		root := defaultHerdrModsRoot()
 		if v := p.vals["--dir"]; v != "" {
-			dir = harness.ExpandHome(v)
+			root = harness.ExpandHome(v)
 		}
-		_, mainErr := os.Stat(filepath.Join(dir, "main.js"))
-		_, modErr := os.Stat(filepath.Join(dir, "mod.json"))
-		if mainErr == nil && modErr == nil {
-			fmt.Fprintf(a.Out, "installed: %s\n", dir)
-			return nil
+		mods, _ := herdrMods("")
+		for _, m := range mods {
+			dir := filepath.Join(root, m.name)
+			ok := true
+			for _, f := range m.required {
+				if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				fmt.Fprintf(a.Out, "%s: installed (%s)\n", m.name, dir)
+			} else {
+				fmt.Fprintf(a.Out, "%s: not installed (%s)\n", m.name, dir)
+			}
 		}
-		fmt.Fprintf(a.Out, "not installed: %s\n", dir)
+		if info, err := web.ReadServeInfo(harness.DefaultRoot()); err == nil && web.CheckHealth(info, 400*time.Millisecond) {
+			fmt.Fprintf(a.Out, "sse server: running %s (pid %d)\n", info.URL, info.PID)
+		} else {
+			fmt.Fprintf(a.Out, "sse server: stopped\n")
+		}
 		return nil
+
 	default:
 		return term.UsageErr("unknown herdr-mod command %q\n%s", cmd, herdrModUsage)
 	}

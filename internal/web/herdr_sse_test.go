@@ -1,0 +1,364 @@
+package web
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/samhvw8/termctl/internal/harness"
+	"github.com/samhvw8/termctl/internal/termtest"
+)
+
+func TestRawHTTP10SSEAndNewControlEndpoints(t *testing.T) {
+	t.Parallel()
+	cp, b, p := testControlPlane(t)
+
+	// Seed scope, task, and channel outbox failure.
+	notePath := filepath.Join(cp.Root, "lead.md")
+	if err := os.MkdirAll(cp.Root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notePath, []byte("# backend lead\nAll clear.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cp.Registry().Update(func(d *harness.Data) error {
+		d.Leases["l-lead"] = &harness.Lease{
+			ID:       "l-lead",
+			Owner:    "fake:99",
+			Pane:     p.ID,
+			Scope:    "s-be",
+			State:    "active",
+			SubDepth: 1,
+			Harness:  "claude",
+			Progress: &harness.ProgressNote{Text: "tests green", At: 5000},
+			Started:  4900,
+		}
+		d.Scopes["s-be"] = &harness.Scope{
+			ID:      "s-be",
+			Name:    "backend",
+			About:   "note: " + notePath + "; worktype: build",
+			Project: "/repo/demo",
+			Lease:   "l-lead",
+			Created: 4900,
+		}
+		d.Jobs["t-1"] = &harness.Job{
+			ID:      "t-1",
+			Lease:   "l-lead",
+			Title:   "fix race",
+			Status:  "running",
+			Started: 4950,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cp.Channels().Update(func(d *harness.ChannelsData, now float64) error {
+		d.Outbox = append(d.Outbox, &harness.OutboxItem{
+			ID:           "o-1",
+			ChanID:       "chan:tg1",
+			Adapter:      "telegram",
+			ExternalChat: "123",
+			Text:         "hi",
+			Status:       "dead",
+			Attempts:     3,
+			MaxAttempts:  3,
+			LastError:    "timeout",
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Put a real Claude permission dialog on the fake pane.
+	b.State[p.ID].Dialog = &termtest.Dialog{
+		Body:     "ls -la",
+		Options:  []string{"Yes", "Yes, and don't ask again for ls commands", "No"},
+		Selected: 1,
+	}
+
+	srv, err := NewServer(Config{Listen: "127.0.0.1:0", Token: "tok-123"}, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	addr := strings.TrimPrefix(ts.URL, "http://")
+
+	// 1. Raw HTTP/1.0 SSE stream (exact pattern used by Herdr mod sse.js).
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+	_, err = fmt.Fprintf(conn, "GET /api/events HTTP/1.0\r\nHost: %s\r\nAccept: text/event-stream\r\nAuthorization: Bearer tok-123\r\n\r\n", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "200") {
+		t.Fatalf("SSE HTTP/1.0 status = %q err=%v", statusLine, err)
+	}
+	sawReady := false
+	for i := 0; i < 20; i++ {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("reading SSE headers/ready: %v", err)
+		}
+		if strings.HasPrefix(line, "event: ready") {
+			sawReady = true
+			break
+		}
+	}
+	if !sawReady {
+		t.Fatal("did not see event: ready on HTTP/1.0 SSE")
+	}
+
+	// Trigger a change in inbox.json and confirm changed[] mentions it.
+	if _, err := cp.Inbox().Ask(harness.AskOpts{Title: "Check SSE", Risk: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	sawChange := false
+	for i := 0; i < 20; i++ {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("waiting for SSE change: %v", err)
+		}
+		if strings.Contains(line, `"inbox.json"`) {
+			sawChange = true
+			break
+		}
+	}
+	if !sawChange {
+		t.Fatal("expected SSE change payload naming inbox.json")
+	}
+
+	// 2. Toggle coordinator on via API.
+	reqBody := bytes.NewBufferString(`{"pane":"` + p.ID + `","active":true,"note":"` + notePath + `","project":"/repo/demo"}`)
+	req, _ := http.NewRequest("POST", ts.URL+"/api/coordinators/toggle", reqBody)
+	req.Header.Set("Authorization", "Bearer tok-123")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("toggle coordinator: resp=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	// 3. Snapshot ?fleet=0 excludes fleet but includes coordinators/scopes/tasks/channels.
+	snapReq, _ := http.NewRequest("GET", ts.URL+"/api/snapshot?fleet=0", nil)
+	snapReq.Header.Set("Authorization", "Bearer tok-123")
+	snapResp, err := http.DefaultClient.Do(snapReq)
+	if err != nil || snapResp.StatusCode != 200 {
+		t.Fatalf("snapshot fleet=0: resp=%v err=%v", snapResp, err)
+	}
+	var snap harness.ControlSnapshot
+	if err := json.NewDecoder(snapResp.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	snapResp.Body.Close()
+	if snap.FleetIncluded || len(snap.Fleet) != 0 {
+		t.Fatalf("expected fleet excluded, got included=%v len=%d", snap.FleetIncluded, len(snap.Fleet))
+	}
+	if len(snap.Coordinators) != 1 || len(snap.Scopes) != 1 || len(snap.Tasks) != 1 {
+		t.Fatalf("expected 1 coord/scope/task, got %d/%d/%d", len(snap.Coordinators), len(snap.Scopes), len(snap.Tasks))
+	}
+	if snap.Scopes[0].Note != notePath || snap.Scopes[0].LastProgress != "tests green" {
+		t.Fatalf("unexpected scope summary: %+v", snap.Scopes[0])
+	}
+	if snap.Channels.FailedOutbox != 1 || snap.Channels.LastError != "timeout" {
+		t.Fatalf("unexpected channel health: %+v", snap.Channels)
+	}
+
+	// 4. Snapshot ?fleet=1 includes fleet.
+	snapReq2, _ := http.NewRequest("GET", ts.URL+"/api/snapshot?fleet=1", nil)
+	snapReq2.Header.Set("Authorization", "Bearer tok-123")
+	snapResp2, err := http.DefaultClient.Do(snapReq2)
+	if err != nil || snapResp2.StatusCode != 200 {
+		t.Fatalf("snapshot fleet=1: resp=%v err=%v", snapResp2, err)
+	}
+	var snap2 harness.ControlSnapshot
+	if err := json.NewDecoder(snapResp2.Body).Decode(&snap2); err != nil {
+		t.Fatal(err)
+	}
+	snapResp2.Body.Close()
+	if !snap2.FleetIncluded || len(snap2.Fleet) != 1 {
+		t.Fatalf("expected fleet included with 1 pane, got included=%v len=%d", snap2.FleetIncluded, len(snap2.Fleet))
+	}
+
+	// 5. Dialog inspect returns parsed choices and persist flags.
+	inspReq, _ := http.NewRequest("GET", ts.URL+"/api/dialogs/"+url.PathEscape(p.ID)+"/inspect", nil)
+	inspReq.Header.Set("Authorization", "Bearer tok-123")
+	inspResp, err := http.DefaultClient.Do(inspReq)
+	if err != nil || inspResp.StatusCode != 200 {
+		t.Fatalf("dialog inspect: resp=%v err=%v", inspResp, err)
+	}
+	var insp harness.DialogInspectResult
+	if err := json.NewDecoder(inspResp.Body).Decode(&insp); err != nil {
+		t.Fatal(err)
+	}
+	inspResp.Body.Close()
+	if insp.Dialog == nil || len(insp.Dialog.Options) < 2 || !insp.Dialog.Options[1].Persist {
+		t.Fatalf("unexpected inspected dialog: %+v", insp)
+	}
+
+	// 6. Note read allows allowed root and refuses /etc/passwd.
+	noteReq, _ := http.NewRequest("GET", ts.URL+"/api/notes/read?path="+url.QueryEscape(notePath), nil)
+	noteReq.Header.Set("Authorization", "Bearer tok-123")
+	noteResp, err := http.DefaultClient.Do(noteReq)
+	if err != nil || noteResp.StatusCode != 200 {
+		t.Fatalf("note read allowed: resp=%v err=%v", noteResp, err)
+	}
+	var noteBody map[string]string
+	if err := json.NewDecoder(noteResp.Body).Decode(&noteBody); err != nil {
+		t.Fatal(err)
+	}
+	noteResp.Body.Close()
+	if !strings.Contains(noteBody["content"], "All clear.") {
+		t.Fatalf("unexpected note body: %+v", noteBody)
+	}
+
+	badReq, _ := http.NewRequest("GET", ts.URL+"/api/notes/read?path="+url.QueryEscape("/etc/passwd"), nil)
+	badReq.Header.Set("Authorization", "Bearer tok-123")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil || badResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for /etc/passwd, got resp=%v err=%v", badResp, err)
+	}
+	badResp.Body.Close()
+}
+
+func TestCoordinatorToggleOffEmitsEmptySnapshotArray(t *testing.T) {
+	t.Parallel()
+	cp, _, p := testControlPlane(t)
+	srv, err := NewServer(Config{Listen: "127.0.0.1:0", Token: "tok-toggle"}, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	toggle := func(active bool) {
+		t.Helper()
+		payload := fmt.Sprintf(`{"pane":%q,"active":%v,"project":"/repo/demo"}`, p.ID, active)
+		req, _ := http.NewRequest("POST", ts.URL+"/api/coordinators/toggle", strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer tok-toggle")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("toggle(%v): resp=%v err=%v", active, resp, err)
+		}
+		resp.Body.Close()
+	}
+
+	getSnap := func() string {
+		t.Helper()
+		req, _ := http.NewRequest("GET", ts.URL+"/api/snapshot?fleet=0", nil)
+		req.Header.Set("Authorization", "Bearer tok-toggle")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("snapshot: resp=%v err=%v", resp, err)
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	toggle(true)
+	rawOn := getSnap()
+	var snapOn harness.ControlSnapshot
+	if err := json.Unmarshal([]byte(rawOn), &snapOn); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapOn.Coordinators) != 1 || snapOn.Coordinators[0].Pane != p.ID {
+		t.Fatalf("expected 1 coordinator after toggle ON, got %#v", snapOn.Coordinators)
+	}
+
+	toggle(false)
+	rawOff := getSnap()
+	if !strings.Contains(rawOff, `"coordinators":[]`) {
+		t.Fatalf("expected empty coordinators array in snapshot JSON after toggle OFF, got: %s", rawOff)
+	}
+}
+
+func TestCoordinatorMultiHierarchyAPI(t *testing.T) {
+	t.Parallel()
+	cp, _, p := testControlPlane(t)
+	srv, err := NewServer(Config{Listen: "127.0.0.1:0", Token: "tok-multi"}, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	postToggle := func(body string) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest("POST", ts.URL+"/api/coordinators/toggle", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok-multi")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("toggle %s: resp=%v err=%v", body, resp, err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	getCoords := func() []*harness.Coordinator {
+		t.Helper()
+		req, _ := http.NewRequest("GET", ts.URL+"/api/snapshot?fleet=0", nil)
+		req.Header.Set("Authorization", "Bearer tok-multi")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("snapshot: resp=%v err=%v", resp, err)
+		}
+		defer resp.Body.Close()
+		var snap harness.ControlSnapshot
+		if err := json.NewDecoder(resp.Body).Decode(&snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap.Coordinators
+	}
+
+	// Create Lead Router on p.ID and Sub-Coordinator on p2.
+	p2 := "fake:sub2"
+	postToggle(fmt.Sprintf(`{"pane":%q,"active":true,"name":"router","lead":true,"project":"/ws"}`, p.ID))
+	postToggle(fmt.Sprintf(`{"pane":%q,"active":true,"name":"growtrics","parent":%q,"project":"/ws/growtrics"}`, p2, p.ID))
+
+	coords := getCoords()
+	if len(coords) != 2 || !coords[0].Lead || coords[0].Pane != p.ID || coords[1].Parent != p.ID || coords[1].Name != "growtrics" {
+		t.Fatalf("unexpected hierarchy snapshot: %+v", coords)
+	}
+
+	// Detach parent explicitly with "parent": "".
+	postToggle(fmt.Sprintf(`{"pane":%q,"active":true,"parent":""}`, p2))
+	coords = getCoords()
+	if coords[1].Parent != "" {
+		t.Fatalf("expected parent detached, got: %+v", coords[1])
+	}
+
+	// Promote p2 to Lead -> clears Lead on p.ID and sorts p2 first.
+	postToggle(fmt.Sprintf(`{"pane":%q,"active":true,"lead":true}`, p2))
+	coords = getCoords()
+	if len(coords) != 2 || coords[0].Pane != p2 || !coords[0].Lead || coords[1].Lead {
+		t.Fatalf("expected single lead swap to %s, got: %+v", p2, coords)
+	}
+}

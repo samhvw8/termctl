@@ -184,28 +184,33 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
 	s.mux.HandleFunc("POST /api/logout", s.handleLogout)
 
-	s.mux.Handle("GET /api/snapshot", s.guard(s.handleSnapshot))
+	s.mux.Handle("GET /api/snapshot", s.guardRoute("GET /api/snapshot", s.handleSnapshot))
 	s.mux.Handle("GET /api/events", s.guard(s.handleEvents))
-	s.mux.Handle("GET /api/inbox/{id}", s.guard(s.handleInboxGet))
-	s.mux.Handle("POST /api/inbox/{id}/reply", s.guard(s.handleInboxReply))
-	s.mux.Handle("POST /api/inbox/{id}/dismiss", s.guard(s.handleInboxDismiss))
-	s.mux.Handle("POST /api/dialogs/{target}/answer", s.guard(s.handleDialogAnswer))
-	s.mux.Handle("POST /api/dialogs/{target}/deny", s.guard(s.handleDialogDeny))
-	s.mux.Handle("POST /api/board", s.guard(s.handleBoardPost))
-	s.mux.Handle("POST /api/board/{id}/release", s.guard(s.handleBoardRelease))
-	s.mux.Handle("GET /api/panes/{backend}/{id}/read", s.guard(s.handlePaneRead))
-	s.mux.Handle("GET /api/panes/{backend}/{id}/image", s.guard(s.handlePaneImage))
-	s.mux.Handle("POST /api/panes/{backend}/{id}/send", s.guard(s.handlePaneSend))
-	s.mux.Handle("POST /api/panes/{backend}/{id}/interrupt", s.guard(s.handlePaneInterrupt))
+	s.mux.Handle("POST /api/telemetry", s.guard(s.handleTelemetry))
+	s.mux.Handle("GET /api/telemetry/summary", s.guard(s.handleTelemetrySummary))
+	s.mux.Handle("GET /api/inbox/{id}", s.guardRoute("GET /api/inbox/{id}", s.handleInboxGet))
+	s.mux.Handle("POST /api/inbox/{id}/reply", s.guardRoute("POST /api/inbox/{id}/reply", s.handleInboxReply))
+	s.mux.Handle("POST /api/inbox/{id}/dismiss", s.guardRoute("POST /api/inbox/{id}/dismiss", s.handleInboxDismiss))
+	s.mux.Handle("POST /api/dialogs/{target}/answer", s.guardRoute("POST /api/dialogs/{target}/answer", s.handleDialogAnswer))
+	s.mux.Handle("POST /api/dialogs/{target}/deny", s.guardRoute("POST /api/dialogs/{target}/deny", s.handleDialogDeny))
+	s.mux.Handle("GET /api/dialogs/{target}/inspect", s.guardRoute("GET /api/dialogs/{target}/inspect", s.handleDialogInspect))
+	s.mux.Handle("POST /api/coordinators/toggle", s.guardRoute("POST /api/coordinators/toggle", s.handleCoordinatorToggle))
+	s.mux.Handle("GET /api/notes/read", s.guardRoute("GET /api/notes/read", s.handleNoteRead))
+	s.mux.Handle("POST /api/board", s.guardRoute("POST /api/board", s.handleBoardPost))
+	s.mux.Handle("POST /api/board/{id}/release", s.guardRoute("POST /api/board/{id}/release", s.handleBoardRelease))
+	s.mux.Handle("GET /api/panes/{backend}/{id}/read", s.guardRoute("GET /api/panes/{backend}/{id}/read", s.handlePaneRead))
+	s.mux.Handle("GET /api/panes/{backend}/{id}/image", s.guardRoute("GET /api/panes/{backend}/{id}/image", s.handlePaneImage))
+	s.mux.Handle("POST /api/panes/{backend}/{id}/send", s.guardRoute("POST /api/panes/{backend}/{id}/send", s.handlePaneSend))
+	s.mux.Handle("POST /api/panes/{backend}/{id}/interrupt", s.guardRoute("POST /api/panes/{backend}/{id}/interrupt", s.handlePaneInterrupt))
 
 	// Channel bridge Shape 2 HTTP+SSE endpoints (authenticated & origin-checked).
-	s.mux.Handle("GET /api/channels", s.guard(s.handleChannelsList))
-	s.mux.Handle("POST /api/channels/inbound", s.guard(s.handleChannelInbound))
-	s.mux.Handle("GET /api/channels/outbox", s.guard(s.handleChannelOutboxList))
-	s.mux.Handle("POST /api/channels/outbox/claim", s.guard(s.handleChannelOutboxClaim))
+	s.mux.Handle("GET /api/channels", s.guardRoute("GET /api/channels", s.handleChannelsList))
+	s.mux.Handle("POST /api/channels/inbound", s.guardRoute("POST /api/channels/inbound", s.handleChannelInbound))
+	s.mux.Handle("GET /api/channels/outbox", s.guardRoute("GET /api/channels/outbox", s.handleChannelOutboxList))
+	s.mux.Handle("POST /api/channels/outbox/claim", s.guardRoute("POST /api/channels/outbox/claim", s.handleChannelOutboxClaim))
 	s.mux.Handle("GET /api/channels/outbox/stream", s.guard(s.handleChannelOutboxStream))
-	s.mux.Handle("POST /api/channels/outbox/{id}/ack", s.guard(s.handleChannelOutboxAck))
-	s.mux.Handle("POST /api/channels/outbox/{id}/nack", s.guard(s.handleChannelOutboxNack))
+	s.mux.Handle("POST /api/channels/outbox/{id}/ack", s.guardRoute("POST /api/channels/outbox/{id}/ack", s.handleChannelOutboxAck))
+	s.mux.Handle("POST /api/channels/outbox/{id}/nack", s.guardRoute("POST /api/channels/outbox/{id}/nack", s.handleChannelOutboxNack))
 
 	// External chat webhook ingress (verified per-adapter via HMAC / JWT inside plugin).
 	s.mux.HandleFunc("POST /hooks/{adapter}", s.handleWebhook)
@@ -305,6 +310,56 @@ func (s *Server) guard(fn func(http.ResponseWriter, *http.Request, string)) http
 			return
 		}
 		fn(w, r, actor)
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func (sr *statusRecorder) Flush() {
+	if fl, ok := sr.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+func (sr *statusRecorder) Unwrap() http.ResponseWriter {
+	return sr.ResponseWriter
+}
+
+func surfaceFromReq(r *http.Request) string {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Termctl-Surface")), "herdr") {
+		return "herdr"
+	}
+	return "web"
+}
+
+func (s *Server) guardRoute(pattern string, fn func(http.ResponseWriter, *http.Request, string)) http.Handler {
+	return s.guard(func(w http.ResponseWriter, r *http.Request, actor string) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		fn(rec, r, actor)
+		errKind := ""
+		if rec.status >= 500 {
+			errKind = "http_5xx"
+		} else if rec.status >= 400 {
+			errKind = "http_4xx"
+		}
+		harness.NewTelemetryStore(s.cp.Root, s.cp.Clock).Record(harness.TelemetryEvent{
+			Surface:    surfaceFromReq(r),
+			Event:      "http.req",
+			Cmd:        pattern,
+			HTTPStatus: rec.status,
+			OK:         rec.status < 400,
+			DurationMS: time.Since(start).Milliseconds(),
+			ErrKind:    errKind,
+		})
 	})
 }
 
