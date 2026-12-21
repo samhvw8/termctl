@@ -106,7 +106,7 @@ Run whichever surface matches where you are:
   # Inside hc (survives lid close & shows in Herdr Mobile):
   hc run --bg --keep --name inbox harness-ops ui
   ```
-- **Herdr Desktop App:** install the native GPUI mod (`harness-ops herdr-mod install`) for live Inbox, Board, and multi-backend Fleet right beside your terminals.
+- **Herdr Desktop App:** install the native GPUI mods and personal layout (`harness-ops herdr-mod install --layout --switch`) for live Inbox, Board, and multi-backend Fleet right beside your terminals. Check drift anytime with `harness-ops herdr-mod status`.
 - **AFK on phone / browser (`ops.3cxo.work`):**
   ```bash
   harness-ops serve --listen 127.0.0.1:7509

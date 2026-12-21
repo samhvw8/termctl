@@ -55,8 +55,8 @@ harness-ops task close [--force] <id>  # refused until the task is accepted
 harness-ops note <what> ["<text>" | --file F]   # text, --file F (before or after <what>) or stdin: file a brief or plan in your project's journal folder; prints its path
 harness-ops log [--project .] [--task <id>] [--scope <name|id>] [--pane <target>] [--since 2h] [-n 50]   # the journal: every message, spawn, answer, scope and task event
 harness-ops resume <id|scope> | resume . [--tree]   # after a restart (a restarted Claude Code takes its role up again here) or compaction: a task's or scope's state, reports and timeline, or your project's open scopes/tasks, notes and last entries
-harness-ops coordinator (on [--note F] [--context T] [--project D] | off | status [--all]) [--json]   # toggle meta-coordinator reminder state on this pane
-harness-ops hook (session-start | prompt | post-compact) [--format claude|agy]   # zero-IPC reminder hook for meta-coordinator and area-lead panes
+harness-ops coordinator (on [--lead | --no-lead] [--name N] [--parent PANE] [--note F] [--context T] [--project D] | off | status [--all]) [--json]   # toggle Lead Router or sub-coordinator mode
+harness-ops hook (session-start | prompt | post-compact | config [--bin PATH] [--write PATH] [--force]) [--format claude|agy]   # zero-IPC 5-tier dynamic reminder hook (config prints or writes hooks.json)
 harness-ops board post --title T --oracle CMD [--paths P] [--risk low|medium|high] [--spec S | --spec-file F]
 harness-ops board ls [--project DIR] [--status S] [--json]
 harness-ops board show <id> [--json]
@@ -69,8 +69,8 @@ harness-ops inbox show <id> [--json]
 harness-ops inbox reply <id> (--pick N | --approve | --reject | --text "...") [--note "..."] [--no-notify]
 harness-ops inbox dismiss <id> [--no-notify]
 harness-ops ui [--tab inbox|board|fleet] [--project DIR]   # interactive TUI dashboard (alias: tui; works in any terminal and Herdr Mobile)
-harness-ops serve [--listen 127.0.0.1:7509] [--token T] [--trust-proxy-header H]   # AFK mobile-first web inbox
-harness-ops herdr-mod (install | status)                   # install or inspect the native Herdr desktop mod (termctl-inbox)
+harness-ops serve [ensure | status | stop] [--listen 127.0.0.1:7509] [--token T] [--trust-proxy-header H]   # AFK mobile-first web inbox & singleton SSE daemon
+harness-ops herdr-mod (install [--layout] [--switch] | layout [--name N] [--force] [--dry-run] [--switch] | status)   # install native Herdr cockpit mods, generate personal layout from main.json, or check drift
 harness-ops telemetry [--days N] [--limit N] [--json] [--reset]   # summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
 ```
 

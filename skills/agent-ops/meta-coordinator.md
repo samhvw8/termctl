@@ -130,6 +130,8 @@ static role prompts needed)*:
   `"type":"CHECKPOINT"` JSONL records against `<stateRoot>/hook-state/<session>.json`. When the count
   advances, it fires one full restore block; otherwise it emits the compact anchor *(or nothing for
   managed leaf workers)*.
+- **Installing the hook:** print or write the embedded template without cloning this repo via
+  `harness-ops hook config [--bin PATH] [--write PATH] [--force]`.
 
 ## Toggle
 
