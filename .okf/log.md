@@ -1,6 +1,16 @@
 # Update Log
 
+## 2026-12-21
+* 13:29 **Update**: Freeze and release v0.26.0: meta-coordinator 5-tier dynamic hook, multi-coordinator Lead Router hierarchy, singleton loopback SSE daemon, responsive Herdr cockpit mods, local telemetry, and agy 1.6.1 task-tray fix
+* 11:05 **Update**: Added 5-tier dynamic pane-ID reminder hooks and multi-coordinator hierarchy (`name`, singleton `lead` router, cycle-checked `parent`, `DeliverInboundChannel` Lead Router fallback), extended `coordinator on` (`--lead`/`--no-lead`, `--name`, `--parent`) and `POST /api/coordinators/toggle`, and upgraded `termctl-inbox`/`termctl-pane` with Lead Router vs Sub-Coordinator styling, recursive `ROUTING TREE`, and `→ Lead` jump pills. Runs: nothing new.
+
+## 2026-12-20
+* 23:55 **Update**: Upgraded `termctl-inbox` and `termctl-pane` into the responsive zero-void Meta-Coordinator Cockpit (Smart Sidebar `Command`/`Board`/`Pulse`, 1-click full-width Mission Control Tab via `props().mode === "mission"`, compact `<120px` rail, `close(_cx)` cleanup, enriched `termctl.state`, and `GET /api/telemetry/summary`), and spawned builder task `tb54078` (`claude --model opus`, branch `agent/agy-bg-task-draft`) to fix `agy v1.6.1` background-task/Swarm tray false-draft detection (exit `4`). Runs: nothing new.
+* 23:30 **Update**: Reverted the Dec 19–20 overnight 4-tier bundle (keeping Dec 19 meta-coordinator/skills/hooks, loopback SSE daemon, and base Herdr mods) and added lean local operational telemetry (`telemetry.jsonl` under `~/.cache/termctl`, 5 MB rotation, zero message text/secrets, `TERMCTL_TELEMETRY=0`) across CLI, hooks, HTTP/SSE (`POST /api/telemetry`), and `termctl-inbox`, plus `harness-ops telemetry [--days N] [--limit N] [--json] [--reset]`. Runs: nothing new.
+
 ## 2026-12-19
+* 09:47 **Update**: Added singleton loopback SSE daemon (serve ensure|status|stop + 0600 serve.json), extended ControlSnapshot/web API (coordinators, scopes, tasks, channels, ?fleet=0, /api/dialogs/{target}/inspect, /api/coordinators/toggle, /api/notes/read), upgraded termctl-inbox with net.connect SSE attach and live dialog/tree/board UX, and embedded upgraded termctl-pane with META-COORD and Inbox pills.
+* 08:54 **Update**: Renamed superagent to meta-coordinator (keeping legacy SUPERAGENT badge refusal and note fallback), added agy native swarm guidance for short-lived non-reused councils/reviews/quick work, and added zero-IPC coordinator state + Option A reminder hooks (hooks/termctl/hooks.json).
 * 07:51 **Update**: Add deep formal verification suite (4 TLA+ specs, 4 Lean 4.34.1 proof modules, everystate conform tests, mise run verify:formal) and fix 23 bugs across tasks, channel outbox, board/inbox, and submit/dialog
 
 ## 2026-12-18

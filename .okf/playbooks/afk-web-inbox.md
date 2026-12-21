@@ -16,14 +16,15 @@ sources:
 
 # 1. Herdr Desktop App Mod
 
-Install or refresh the native GPUI side panel (`~/.config/herdr-app/mods/termctl-inbox/`):
+Install or refresh both native GPUI mods (`termctl-inbox` side panel and `termctl-pane` header) under `~/.config/herdr-app/mods/`:
 
 ```sh
 harness-ops herdr-mod install
 herdr-app check ~/.config/herdr-app/mods/termctl-inbox
+herdr-app check ~/.config/herdr-app/mods/termctl-pane
 ```
 
-Installing writes only the `termctl-inbox` subfolder and leaves `termctl-pane` and custom layouts untouched.[^herdr-mod]
+`termctl-inbox` automatically checks `<stateRoot>/serve.json` and starts a singleton loopback SSE server (`harness-ops serve ensure --json`) when needed. Installing writes only the `termctl-inbox` and `termctl-pane` subfolders and leaves custom layouts untouched.[^herdr-mod]
 
 # 2. Herdr Mobile via kept `hc` pane
 
