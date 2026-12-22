@@ -102,6 +102,11 @@ func TestMain(m *testing.M) {
 	os.Setenv("TERMCTL_CONFIG", filepath.Join(state, "config"))
 	os.Setenv("TERMCTL_HARNESS_DIR", filepath.Join(state, "harnesses"))
 	os.Unsetenv("TERMCTL_SPAWN_BACKEND")
+	for _, kv := range os.Environ() {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "TERMCTL_HARNESS_") {
+			os.Unsetenv(k)
+		}
+	}
 	os.Setenv("TERMCTL_BATCH_WINDOW", "0s")
 	code := m.Run()
 	os.RemoveAll(state)
@@ -981,4 +986,129 @@ func TestBatchWindowAutoDynamicOnOffAndQuietGap(t *testing.T) {
 	if !strings.HasPrefix(lines[1], "BATCH (2 notices):") || !strings.Contains(lines[1], id2) || !strings.Contains(lines[1], "wave msg") {
 		t.Fatalf("expected collapsed wave batch, got %q", lines)
 	}
+}
+
+func TestAgyDirectSendAndRuntimeHarnessConfig(t *testing.T) {
+	r := newRig(t)
+	cfgPath := filepath.Join(r.tmp, "config")
+	r.extraEnv = []string{
+		"TERMCTL_CONFIG=" + cfgPath,
+		"TERMCTL_BATCH_WINDOW=",
+	}
+
+	// Open an agy lead pane with ruled box prompt and start a wakeable watcher via task new.
+	agyLog := filepath.Join(r.tmp, "agy-lead.log")
+	agyCmd := fmt.Sprintf("FAKE_AGY_BOX=1 exec %s %s", filepath.Join(binDir, "agy", "agy"), agyLog)
+	agyPane := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "agy-lead", "--", "sh", "-c", agyCmd)
+	r.tmux("set-option", "-p", "-t", agyPane, "@termctl_label", "agy-lead")
+	waitFor(t, "agy prompt", func() bool { return strings.Contains(r.tmux("capture-pane", "-p", "-t", agyPane), "for shortcuts") })
+	waitFor(t, "agy identified", func() bool {
+		_, out, _ := r.ops(r.sender, "which", "tmux:"+agyPane)
+		return strings.Contains(out, " agy ")
+	})
+
+	if code, _, stderr := r.ops(agyPane, "config", "set", "batch-window", "2s"); code != 0 {
+		t.Fatalf("config set batch-window: %d %s", code, stderr)
+	}
+	startWorker := func(title string) (string, string) {
+		t.Helper()
+		wlog := filepath.Join(r.tmp, title+".log")
+		code, out, stderr := r.ops(agyPane, "task", "new", "generic", "--title", title, "--brief", "hold", "--cwd", r.tmp, "--command", fakeCmd(wlog), "--timeout", "30")
+		if code != 0 {
+			t.Fatalf("task new %s from agy: %d %s %s", title, code, out, stderr)
+		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		id := lines[len(lines)-1]
+		code, showOut, stderr := r.ops(agyPane, "task", "show", id, "--json")
+		if code != 0 {
+			t.Fatalf("task show %s: %d %s", id, code, stderr)
+		}
+		var task map[string]any
+		if err := json.Unmarshal([]byte(showOut), &task); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, title+" brief", func() bool { return len(readLog(wlog)) > 0 })
+		return id, workerPane(task)
+	}
+	id1, p1 := startWorker("agy-w1")
+
+	// Wait until the watcher lock for agyPane is held (wakeable).
+	waitFor(t, "agy watcher running", func() bool {
+		matches, _ := filepath.Glob(filepath.Join(r.tmp, "state", "watch", "*.lock"))
+		for _, m := range matches {
+			data, _ := os.ReadFile(m)
+			if strings.Contains(string(data), "wake") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// 1. Default for agy: msg-queue=off -> plain send arrives directly without queueing!
+	if code, out, stderr := r.ops(r.sender, "send", "tmux:"+agyPane, "direct agy ping"); code != 0 || !strings.Contains(out, "sent to") {
+		t.Fatalf("default send to watched agy: code=%d out=%q err=%s", code, out, stderr)
+	}
+	waitFor(t, "direct ping received", func() bool {
+		return strings.Contains(strings.Join(readLog(agyLog), "\n"), "direct agy ping")
+	})
+
+	// 2. Runtime toggle on: harness.agy.msg-queue = on -> send queues immediately without restarting watcher!
+	if code, _, stderr := r.ops(r.sender, "config", "set", "harness.agy.msg-queue", "on"); code != 0 {
+		t.Fatalf("set msg-queue on: %d %s", code, stderr)
+	}
+	if code, out, stderr := r.ops(r.sender, "send", "tmux:"+agyPane, "queued agy ping"); code != 0 || !strings.Contains(out, "queued for") {
+		t.Fatalf("send after msg-queue=on: code=%d out=%q err=%s", code, out, stderr)
+	}
+
+	// 3. Launch interactive `harness-ops config edit agy` inside a private tmux pane and toggle msg-queue back off!
+	stateDir := filepath.Join(r.tmp, "state")
+	editCmd := fmt.Sprintf("TERMCTL_CONFIG=%s TERMCTL_STATE_DIR=%s %s config edit agy", cfgPath, stateDir, filepath.Join(binDir, "harness-ops"))
+	editPane := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "cfgedit", "--", "sh", "-c", editCmd)
+	waitFor(t, "config edit TUI rendered", func() bool {
+		scr := r.tmux("capture-pane", "-p", "-t", editPane)
+		return strings.Contains(scr, "msg-queue") && strings.Contains(scr, "deliver-when-busy") && strings.Contains(scr, "harness.agy")
+	})
+	// Space toggles msg-queue from on -> off, then q exits.
+	r.tmux("send-keys", "-t", editPane, "Space")
+	waitFor(t, "config updated by TUI", func() bool {
+		data, _ := os.ReadFile(cfgPath)
+		return strings.Contains(string(data), "harness.agy.msg-queue = off")
+	})
+	r.tmux("send-keys", "-t", editPane, "q")
+	if code, out, stderr := r.ops(r.sender, "config", "get", "harness.agy.msg-queue"); code != 0 || out != "off\n" {
+		t.Fatalf("after TUI toggle: code=%d out=%q err=%s", code, out, stderr)
+	}
+
+	// 4. Plain send goes straight through again!
+	if code, out, stderr := r.ops(r.sender, "send", "tmux:"+agyPane, "direct again ping"); code != 0 || !strings.Contains(out, "sent to") {
+		t.Fatalf("send after TUI toggle off: code=%d out=%q err=%s", code, out, stderr)
+	}
+
+	// 5. deliver-when-busy: by default agy receives task done even while showing "esc to cancel".
+	r.tmux("send-keys", "-t", agyPane, "/busy", "Enter")
+	waitFor(t, "agy busy footer", func() bool { return strings.Contains(r.tmux("capture-pane", "-p", "-t", agyPane), "esc to cancel") })
+	if code, _, stderr := r.ops(p1, "task", "done", id1, "--status", "ok", "--summary", "done while agy busy"); code != 0 {
+		t.Fatalf("done 1: %d %s", code, stderr)
+	}
+	waitFor(t, "w1 result delivered while agy busy", func() bool {
+		return strings.Contains(strings.Join(readLog(agyLog), "\n"), "done while agy busy")
+	})
+
+	// Runtime toggle off: harness.agy.deliver-when-busy = off holds w2 while agy is busy, then delivers on /idle.
+	id2, p2 := startWorker("agy-w2")
+	if code, _, stderr := r.ops(r.sender, "config", "set", "harness.agy.deliver-when-busy", "off"); code != 0 {
+		t.Fatalf("set deliver-when-busy off: %d %s", code, stderr)
+	}
+	if code, _, stderr := r.ops(p2, "task", "done", id2, "--status", "ok", "--summary", "held until agy idle"); code != 0 {
+		t.Fatalf("done 2: %d %s", code, stderr)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if strings.Contains(strings.Join(readLog(agyLog), "\n"), "held until agy idle") {
+		t.Fatalf("expected w2 result held while agy busy and deliver-when-busy=off, log=%q", readLog(agyLog))
+	}
+	r.tmux("send-keys", "-t", agyPane, "/idle", "Enter")
+	waitFor(t, "agy idle footer", func() bool { return strings.Contains(r.tmux("capture-pane", "-p", "-t", agyPane), "for shortcuts") })
+	waitFor(t, "w2 result delivered after agy idle", func() bool {
+		return strings.Contains(strings.Join(readLog(agyLog), "\n"), "held until agy idle")
+	})
 }

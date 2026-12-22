@@ -347,6 +347,15 @@ func (a *App) controlPlaneWithLive(o *Options, allowLive bool) *harness.ControlP
 	}
 	cp.AllowLiveBackends = allowLive
 	cp.Factory = a.Factory
+	cp.BatchWindowFunc = func() float64 {
+		if v, err := batchWindowConfig(); err == nil {
+			return v
+		}
+		return harness.DefaultBatchWindow
+	}
+	cp.BatchWindowForFunc = batchWindowForHarnessName
+	cp.DeliverWhenBusyFunc = deliverWhenBusyForHarnessName
+	cp.BatchEnabledFunc = anyBatchWindowEnabled
 	if cp.ValidateIsolation() == nil {
 		if b, err := a.OpenBackend(o, ""); err == nil && b != nil {
 			if sender, serr := a.OpenSender(o, b); serr == nil {

@@ -39,8 +39,8 @@ Drive terminal panes through backends (iterm2, tmux, rex, hc, ghostty).
                                   lens, focus-left, focus-wrap
   name LABEL                      label the current pane
   whoami                          print the current pane
-  config [get KEY | set KEY VALUE | unset KEY]   settings in ~/.config/termctl/config, shared with harness-ops
-                                  (spawn-backend: the backend spawn uses when no --backend is given)
+  config [--json] [--all | keys | get KEY | set KEY VALUE | unset KEY | harness [NAME] ... | edit [NAME]]
+                                  settings in ~/.config/termctl/config, shared with harness-ops
 
 Exit codes: 0 ok, 1 backend error, 2 refused target or usage.
 `

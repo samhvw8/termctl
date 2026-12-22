@@ -169,6 +169,13 @@ func (a *App) printProfileShow(prof *harness.Profile) {
 	if prof.SessionEnv != "" || prof.ResumeFlag != "" {
 		fmt.Fprintf(a.Out, "session:          env=%s resume=%s\n", prof.SessionEnv, prof.ResumeFlag)
 	}
+	bw := "inherit"
+	if spec != nil && strings.TrimSpace(spec.BatchWindow) != "" {
+		bw = strings.TrimSpace(spec.BatchWindow)
+	}
+	fmt.Fprintf(a.Out, "msg_queue:        %t\n", prof.MsgQueue)
+	fmt.Fprintf(a.Out, "deliver_when_busy:%t\n", prof.DeliverWhenBusy)
+	fmt.Fprintf(a.Out, "batch_window:     %s\n", bw)
 	if spec != nil && spec.Input != nil {
 		fmt.Fprintf(a.Out, "input.kind:       %s\n", spec.Input.Kind)
 	}

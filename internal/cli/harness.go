@@ -34,8 +34,8 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               bottom lines, and a top line says what was cut
   msg [--force] [--clear-first] [--again] [--no-queue | --queue] [--defer [--wait-ack [S]]] [--timeout S] TARGET TEXT...   tagged message (alias: send).
                                               The same text to the same pane within 10 min is refused (exit 6) unless --again.
-                                              By default, queues into a watched target's batch when batch-window is enabled;
-                                              pass --no-queue to send immediately, or config set batch-window 0s to disable.
+                                              By default, queues into a watched target's batch when batch-window and harness.<name>.msg-queue
+                                              are enabled (off by default for agy, which queues natively); pass --no-queue to send immediately.
                                               --defer: prints a message ID; the receiver acks once (harness-ops ack ID) and
                                               never replies; --wait-ack waits up to S s (default 30) for the ack (exit 5 if none)
   ack ID [NOTE...]                            the receiver's one ack of a deferred task (from its own pane) or deferred message
@@ -132,13 +132,11 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   profile ls [--json]                         list harness profiles (embedded built-ins + ~/.config/termctl/harnesses/*.toml)
   profile show NAME [--json]                  show one harness profile's resolved settings
   profile test NAME (--pane P | --file F) [--json]   run a profile's parsers against a live pane or screen capture file
-  config [get KEY | set KEY VALUE | unset KEY]   settings in ~/.config/termctl/config (TERMCTL_CONFIG moves it), shared with
-                                              termctl. spawn-backend: where spawn, task new and task review open a new pane
-                                              when no --backend is given (TERMCTL_SPAWN_BACKEND wins over the file); ls --mine
-                                              also lists it. batch-window: adaptive batching for a watched parent pane
-                                              (default auto: rate-based on/off + quiet-gap debounce; 0s/off or fixed duration;
-                                              TERMCTL_BATCH_WINDOW overrides). notify-cmd / web-url: optional AFK ping hook
-                                              and web inbox URL for harness-ops ask.
+  config [--json] [--all | keys | get KEY | set KEY VALUE | unset KEY | harness [NAME] ... | edit [NAME]]
+                                              settings in ~/.config/termctl/config (TERMCTL_CONFIG moves it), shared with termctl.
+                                              Supports global keys (spawn-backend, batch-window, notify-cmd, web-url) and per-harness
+                                              keys harness.<name>.(msg-queue|deliver-when-busy|batch-window); agy defaults to
+                                              msg-queue=off, deliver-when-busy=on. config edit [NAME] opens the interactive TUI.
 
 --where auto (the default for spawn and task new): a new agent splits the largest pane in your tab, whatever
 its folder, up to 12 panes, and evens out the sizes; then a tab of an agent you started; then a new tab beside yours.
@@ -236,6 +234,9 @@ func (a *App) tasksFor(o *Options, b term.Backend, sender *term.Pane) *harness.T
 			}
 			return bw
 		},
+		BatchWindowForFunc:  batchWindowForHarnessName,
+		DeliverWhenBusyFunc: deliverWhenBusyForHarnessName,
+		BatchEnabledFunc:    anyBatchWindowEnabled,
 	}
 	if err := tasks.SeeSession(harness.SessionOf(sender)); err != nil {
 		fmt.Fprintf(a.Err, "harness-ops: warning: could not record this session: %v\n", err)
@@ -480,7 +481,18 @@ func (a *App) deliverPending() {
 	if err != nil {
 		bw = harness.DefaultBatchWindow
 	}
-	t := &harness.Tasks{Reg: reg, Clock: a.Clock, BatchWindow: bw}
+	t := &harness.Tasks{
+		Reg: reg, Clock: a.Clock, BatchWindow: bw,
+		BatchWindowFunc: func() float64 {
+			if v, err := batchWindowConfig(); err == nil {
+				return v
+			}
+			return bw
+		},
+		BatchWindowForFunc:  batchWindowForHarnessName,
+		DeliverWhenBusyFunc: deliverWhenBusyForHarnessName,
+		BatchEnabledFunc:    anyBatchWindowEnabled,
+	}
 	if _, err := t.FlushOrWakePending(); err != nil {
 		fmt.Fprintf(a.Err, "harness-ops: warning: could not deliver pending task results: %v\n", err)
 	}
@@ -637,13 +649,18 @@ func (a *App) harness(argv []string) error {
 			ops.Scope = scopeID
 		}
 		targetRef := ops.Backend.ServerRef()
+		prof := harness.ForProcess(pane.Process)
 		useQueue := p.bools["--queue"]
 		if !useQueue && !p.bools["--no-queue"] && !p.bools["--force"] && !p.bools["--clear-first"] && !p.bools["--defer"] && !waitAck && attachSuf == "" {
-			bw, berr := batchWindowConfig()
+			mq, merr := harnessMsgQueueConfig(prof)
+			if merr != nil {
+				return merr
+			}
+			bw, berr := harnessBatchWindowConfig(prof)
 			if berr != nil {
 				return berr
 			}
-			if bw != 0 && tasks.WatchingWakeable(pane.ID, targetRef) {
+			if mq && bw != 0 && tasks.WatchingWakeable(pane.ID, targetRef) {
 				useQueue = true
 			}
 		}

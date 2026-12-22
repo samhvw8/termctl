@@ -267,3 +267,165 @@ func TestMsgQueueFlagsAndDirectFlush(t *testing.T) {
 		t.Fatalf("--no-queue should type immediately: %v", got)
 	}
 }
+
+func TestPerHarnessConfigCLIAndAgyDefaults(t *testing.T) {
+	path := withConfig(t, "")
+	t.Setenv("TERMCTL_BATCH_WINDOW", "")
+	e := newEnv(t)
+
+	// config --help prints usage and exits 0.
+	if code, out, stderr := e.run("config", "--help"); code != 0 || !strings.Contains(out, "config edit") {
+		t.Fatalf("config --help: %d out=%q err=%q", code, out, stderr)
+	}
+
+	// Default config output shows global keys with [values: ...] AND agy's non-generic defaults.
+	code, out, stderr := e.run("config")
+	if code != 0 {
+		t.Fatalf("config: %d %s", code, stderr)
+	}
+	for _, want := range []string{
+		"[values: auto | off | 0s..60s]",
+		"harness.agy.msg-queue = off",
+		"harness.agy.deliver-when-busy = on",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("config missing %q:\n%s", want, out)
+		}
+	}
+
+	// config --all includes other harnesses too.
+	if code, out, stderr := e.run("config", "--all"); code != 0 || !strings.Contains(out, "harness.claude.msg-queue = on") {
+		t.Fatalf("config --all: %d err=%s out=%s", code, stderr, out)
+	}
+	// config --json parses and includes harness_keys.
+	if code, out, stderr := e.run("config", "--json"); code != 0 || !strings.Contains(out, `"harness_keys"`) || !strings.Contains(out, `"agy"`) {
+		t.Fatalf("config --json: %d err=%s out=%s", code, stderr, out)
+	}
+	// config keys lists global + per-harness templates + harnesses.
+	if code, out, stderr := e.run("config", "keys"); code != 0 || !strings.Contains(out, "harness.<name>.msg-queue") || !strings.Contains(out, "TERMCTL_HARNESS_<NAME>_DELIVER_WHEN_BUSY") {
+		t.Fatalf("config keys: %d err=%s out=%s", code, stderr, out)
+	}
+	if code, out, stderr := e.run("config", "keys", "--json"); code != 0 || !strings.Contains(out, `"harnesses"`) {
+		t.Fatalf("config keys --json: %d err=%s out=%s", code, stderr, out)
+	}
+
+	// config harness table & single-harness view.
+	if code, out, stderr := e.run("config", "harness"); code != 0 || !strings.Contains(out, "HARNESS") || !strings.Contains(out, "off (profile)") {
+		t.Fatalf("config harness: %d err=%s out=%s", code, stderr, out)
+	}
+	if code, out, stderr := e.run("config", "harness", "agy"); code != 0 || !strings.Contains(out, "harness.agy.deliver-when-busy = on") {
+		t.Fatalf("config harness agy: %d err=%s out=%s", code, stderr, out)
+	}
+	if code, out, stderr := e.run("config", "harness", "agy", "get", "msg-queue"); code != 0 || out != "off\n" {
+		t.Fatalf("config harness agy get msg-queue: %d out=%q err=%s", code, out, stderr)
+	}
+
+	// set via harness subcommand normalizes true/false -> on/off.
+	if code, out, stderr := e.run("config", "harness", "agy", "set", "msg-queue", "true"); code != 0 || !strings.Contains(out, "harness.agy.msg-queue = on") {
+		t.Fatalf("set true normalize: %d out=%q err=%s", code, out, stderr)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), "harness.agy.msg-queue = on\n") {
+		t.Fatalf("file contents: %q", string(data))
+	}
+	if code, out, _ := e.run("config", "get", "harness.agy.msg-queue"); code != 0 || out != "on\n" {
+		t.Fatalf("get after set: %d out=%q", code, out)
+	}
+
+	// Env override wins and warns on set.
+	t.Setenv("TERMCTL_HARNESS_AGY_MSG_QUEUE", "false")
+	if code, out, _ := e.run("config", "get", "harness.agy.msg-queue"); code != 0 || out != "off\n" {
+		t.Fatalf("env override: %d out=%q", code, out)
+	}
+	if code, _, stderr := e.run("config", "set", "harness.agy.msg-queue", "on"); code != 0 || !strings.Contains(stderr, "TERMCTL_HARNESS_AGY_MSG_QUEUE") {
+		t.Fatalf("expected env override warning: %d err=%q", code, stderr)
+	}
+	t.Setenv("TERMCTL_HARNESS_AGY_MSG_QUEUE", "")
+
+	// unset reverts to profile default.
+	if code, _, stderr := e.run("config", "harness", "agy", "unset", "msg-queue"); code != 0 {
+		t.Fatalf("unset: %d err=%s", code, stderr)
+	}
+	if code, out, _ := e.run("config", "get", "harness.agy.msg-queue"); code != 0 || out != "off\n" {
+		t.Fatalf("after unset should revert to profile default off: %d out=%q", code, out)
+	}
+
+	// Invalid harness / key / value return exit 2.
+	for _, bad := range [][]string{
+		{"config", "set", "harness.nosuch.msg-queue", "on"},
+		{"config", "set", "harness.agy.nosuch", "on"},
+		{"config", "set", "harness.agy.msg-queue", "maybe"},
+		{"config", "set", "harness.agy.batch-window", "999s"},
+		{"config", "edit", "nosuch"},
+	} {
+		if code, _, _ := e.run(bad...); code != 2 {
+			t.Errorf("%v: got exit %d, want 2", bad, code)
+		}
+	}
+
+	// Malformed config line names the line number.
+	withConfig(t, "harness.agy.msg-queue = maybe\n")
+	if code, _, stderr := e.run("config", "get", "harness.agy.msg-queue"); code != 2 || !strings.Contains(stderr, "line 1") {
+		t.Fatalf("malformed file: %d %q", code, stderr)
+	}
+
+	// config edit in non-TTY test environment exits 2 with a helpful hint.
+	withConfig(t, "")
+	if code, _, stderr := e.run("config", "edit", "agy"); code != 2 || !strings.Contains(stderr, "tty") {
+		t.Fatalf("non-tty config edit: %d %q", code, stderr)
+	}
+}
+
+func TestAgyMsgSkipsAutoQueueAndRuntimeToggle(t *testing.T) {
+	withConfig(t, "")
+	t.Setenv("TERMCTL_BATCH_WINDOW", "3s")
+	t.Setenv("TERMCTL_HARNESS_AGY_MSG_QUEUE", "")
+	e := newEnv(t)
+	e.app.Factory = func(string, map[string]string) (term.Backend, error) { return e.b, nil }
+	e.b.Panes[0].Process = "agy"
+
+	// Hold a wakeable watcher for target.
+	lockDir := filepath.Join(os.Getenv("TERMCTL_STATE_DIR"), "watch")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockFile, err := os.OpenFile(filepath.Join(lockDir, "fake_1.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lockFile.Close()
+		t.Fatal(err)
+	}
+	_, _ = fmt.Fprintf(lockFile, "%d wake\n", os.Getpid())
+	defer lockFile.Close()
+
+	// By default for agy, plain send bypasses queue and types immediately.
+	if code, out, stderr := e.run("send", "target", "direct", "to", "agy"); code != 0 || !strings.Contains(out, "sent to") {
+		t.Fatalf("agy default send: %d out=%q err=%q", code, out, stderr)
+	}
+	if got := e.b.Texts(e.b.Panes[0].ID); len(got) != 1 || !strings.Contains(got[0], "direct to agy") {
+		t.Fatalf("expected immediate send to agy, got %v", got)
+	}
+
+	// Explicit --queue still queues even for agy.
+	if code, out, stderr := e.run("send", "--queue", "target", "explicit", "queue"); code != 0 || !strings.Contains(out, "queued for") {
+		t.Fatalf("agy explicit --queue: %d out=%q err=%q", code, out, stderr)
+	}
+
+	// Runtime toggle enables auto-queue for agy without restart.
+	if code, _, stderr := e.run("config", "set", "harness.agy.msg-queue", "on"); code != 0 {
+		t.Fatalf("enable agy msg-queue: %d %s", code, stderr)
+	}
+	if code, out, stderr := e.run("send", "target", "queued", "after", "toggle"); code != 0 || !strings.Contains(out, "queued for") {
+		t.Fatalf("agy send after msg-queue=on: %d out=%q err=%q", code, out, stderr)
+	}
+
+	// Runtime toggle disables auto-queue for claude too.
+	e.b.Panes[0].Process = "claude"
+	if code, _, stderr := e.run("config", "set", "harness.claude.msg-queue", "off"); code != 0 {
+		t.Fatalf("disable claude msg-queue: %d %s", code, stderr)
+	}
+	if code, out, stderr := e.run("send", "target", "direct", "to", "claude"); code != 0 || !strings.Contains(out, "sent to") {
+		t.Fatalf("claude send after msg-queue=off: %d out=%q err=%q", code, out, stderr)
+	}
+}

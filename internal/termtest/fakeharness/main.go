@@ -70,18 +70,36 @@ func main() {
 	fmt.Println("fake harness ready")
 	in := bufio.NewReaderSize(os.Stdin, 1<<16)
 	status := "idle"
+	agyBox := os.Getenv("FAKE_AGY_BOX") == "1"
+	agyRule := strings.Repeat("─", 40)
+	agyBusy := false
 	for {
-		fmt.Print(prompt)
+		if agyBox {
+			footer := "? for shortcuts"
+			if agyBusy {
+				footer = "esc to cancel"
+			}
+			fmt.Printf("\n%s\n%s\n%s\n%s\x1b[2A\r%s", agyRule, prompt, agyRule, footer, prompt)
+		} else {
+			fmt.Print(prompt)
+		}
 		report(status)
 		status = "idle"
 		line, err := in.ReadString('\n')
 		if err != nil {
 			return
 		}
+		if agyBox {
+			fmt.Print("\n\n\n")
+		}
 		line = line[:len(line)-1]
 		fmt.Fprintln(f, line)
 		f.Sync()
 		switch line {
+		case "/busy":
+			agyBusy = true
+		case "/idle":
+			agyBusy = false
 		case "/clear":
 			report("working")
 			fmt.Println("clearing...")
