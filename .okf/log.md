@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-22
+* 15:27 **Update**: Release v0.27.2: suppress false stall notices during agy SwarmWait via child_busy_patterns, HasActiveChildren, and Signal.ChildWorking; skip Agent( tray rows in agy exclude_body
+
 ## 2026-12-21
 * 16:18 **Update**: Release v0.27.1: fix agy v1.6.1 task-tray exclude_body to match U+25CF ● (and alternate status glyphs) with verbatim 23CBCFCF capture test
 * 15:12 **Fix**: Fix agy v1.6.1 task-tray exclude_body regex to match U+25CF ● (and alternate status glyphs) with verbatim 23CBCFCF capture test.
