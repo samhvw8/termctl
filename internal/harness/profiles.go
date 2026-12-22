@@ -127,6 +127,7 @@ type Profile struct {
 	InputBottom       func([]string) (int, bool)
 	BusyPatterns      []*regexp.Regexp
 	IdlePatterns      []*regexp.Regexp
+	ChildBusyPatterns []*regexp.Regexp
 	InterruptKeys     []string
 	InterruptVerified bool                   // the keys were seen to stop a real turn
 	ReadOnlyFlags     string                 // verified flags for a mode that cannot change files; "" when none is verified
@@ -186,6 +187,29 @@ func (p *Profile) IsFooterIdle(lines []string) bool {
 	}
 	text := strings.Join(chrome, "\n")
 	for _, re := range p.IdlePatterns {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasActiveChildren reports whether the harness's footer chrome strictly below the input box shows
+// active child agents or subagents. Returns false if no child busy patterns are configured, the input
+// box bottom rule cannot be located, or the input line cannot be read.
+func (p *Profile) HasActiveChildren(lines []string) bool {
+	if len(p.ChildBusyPatterns) == 0 || p.InputBottom == nil || p.ReadInput == nil {
+		return false
+	}
+	bot, ok := p.InputBottom(lines)
+	if !ok || bot+1 >= len(lines) {
+		return false
+	}
+	if p.ReadInput(lines) == nil {
+		return false
+	}
+	text := strings.Join(lines[bot+1:], "\n")
+	for _, re := range p.ChildBusyPatterns {
 		if re.MatchString(text) {
 			return true
 		}

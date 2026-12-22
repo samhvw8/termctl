@@ -855,6 +855,10 @@ var (
 		"> ● Swarm(Mobile Benchmark Plan 3-Hydrogen Council) rev-driver-arch: ... alt+s board  alt+x dismiss",
 		"  ● [22:18:15] bash /Users/samhv/.cache/agent-ops/261215-affiliate-open/... running",
 	}
+	agy161Agent = []string{
+		"> ● Agent(worker: Swarm Worker implementing L3b) ... alt+s board  alt+x dismiss",
+		"  ● Swarm(board-name) waiting",
+	}
 	agy161TasksBullet = []string{
 		"> • [22:53:29] PATH=\"/opt/homebrew/share/android-commandlinetools/...\" running",
 		"  • [22:53:19] talotrace-navigation-engine/.venv/bin/python ...        running",
@@ -875,6 +879,7 @@ func TestAgy161TrayIsNotADraft(t *testing.T) {
 	for name, sc := range map[string][]string{
 		"tasks (U+25CF)": agy161Screen("> ", agy161Tasks, agy161Status),
 		"swarm (U+25CF)": agy161Screen("> ", agy161Swarm, "◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Claude Session Setup And Agents Deploym..."),
+		"agent (U+25CF)": agy161Screen("> ", agy161Agent, "◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Swarm | @ 3/10 sub | v 1.6.1"),
 		"tasks (U+2022)": agy161Screen("> ", agy161TasksBullet, agy161Status),
 		"pending glyph":  agy161Screen("> ", []string{"> ○ [01:23] queued task pending"}, agy161Status),
 		"done glyph":     agy161Screen("> ", []string{"> ✓ [1:02:03] completed task"}, agy161Status),
@@ -943,6 +948,19 @@ func TestAgy161TrayIsNotADraft(t *testing.T) {
 	}
 	if got := p.StableView(real23CBCFCF); len(got) != 13 {
 		t.Fatalf("23CBCFCF: StableView len = %d, want 13", len(got))
+	}
+	if p.HasActiveChildren(real23CBCFCF) {
+		t.Fatalf("23CBCFCF: HasActiveChildren = true, want false for @ 0/32 sub")
+	}
+
+	// agy 1.6.1 SwarmWait screen with selected Agent tray row and active subagent count.
+	swarmWait := agy161Screen("> ", agy161Agent, "◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Swarm | @ 3/10 sub | v 1.6.1")
+	if !p.HasActiveChildren(swarmWait) {
+		t.Fatalf("swarmWait: HasActiveChildren = false, want true")
+	}
+	swarmWaitNoSub := agy161Screen("> ", agy161Agent, "◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Swarm | v 1.6.1")
+	if !p.HasActiveChildren(swarmWaitNoSub) {
+		t.Fatalf("swarmWaitNoSub: HasActiveChildren = false, want true for selected > ● Agent( tray row")
 	}
 
 	// Real drafts above the tray are still read as drafts, so a send refuses with exit 4.

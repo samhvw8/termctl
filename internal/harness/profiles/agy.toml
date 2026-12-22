@@ -16,15 +16,19 @@ idle_patterns = [
   '(?m)(?:^|\|\s*)[✻✳]\s+idle(?:\s|$|\|)',
   '(?m)^\s*\? for shortcuts(?:\s|$)',
 ]
+child_busy_patterns = [
+  '(?m)^\s*(?:>\s*)?●\s+Agent\(',
+  '(?m)@\s+[1-9]\d*/\d+\s+sub(?:\s|$|\|)',
+]
 
 [input]
 kind = "ruled_box"
 mark = ">"
 widest = true
 placeholder = '\(shift\+tab to cycle\)$'
-# agy 1.6.1 draws its background-task and Swarm tray under a third full-width rule, and marks the
-# selected row with ">": "> ● [00:00:23] cmd ... running" (U+25CF) or "> ● Swarm(name) ...". Skip that pair.
-exclude_body = '^[●•○◉✓✔✗✘✖\x{2801}-\x{28ff}]\s+(?:\[\d+:\d{2}(?::\d{2})?\]\s|Swarm\()'
+# agy 1.6.1 draws its background-task, Swarm, and Agent tray under a third full-width rule, and marks the
+# selected row with ">": "> ● [00:00:23] cmd ... running" (U+25CF), "> ● Swarm(name) ...", or "> ● Agent(...)". Skip that pair.
+exclude_body = '^[●•○◉✓✔✗✘✖\x{2801}-\x{28ff}]\s+(?:\[\d+:\d{2}(?::\d{2})?\]\s|(?:Swarm|Agent)\()'
 
 [trust]
 yes_line = '^\s*(>\s*)?(\d+\.\s*)?Yes, I trust this folder\s*$'

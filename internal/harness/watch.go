@@ -34,6 +34,10 @@ type Signal struct {
 	// Working: the program is working or blocked, by its own status where the terminal keeps one, else by
 	// a busy pattern on its screen. A dialog is blocked whatever the status says.
 	Working bool
+	// ChildWorking: the harness's footer chrome strictly below the input box shows active child agents or
+	// subagents (e.g. agy native swarm workers parked during SwarmWait). Suppresses stall notices without
+	// blocking immediate message or notice delivery.
+	ChildWorking bool
 	// Idle: a calibrated harness, not working, no dialog, its input line read and empty. Only an idle look
 	// counts toward a stall; any other look ends the idle stretch.
 	Idle bool
@@ -287,11 +291,12 @@ func (t *Tasks) read(ws []worker, status map[string]term.ProgramStatus) []Signal
 		if st, ok := status[w.p.ID]; ok && st.State != "" {
 			statusWorking, state = st.State == "working" || st.Blocked(), st.State
 		}
-		var footer, above, fresh, footerIdle bool
+		var footer, above, fresh, footerIdle, childWorking bool
 		if screens[i] != nil {
 			footer, above = w.prof.busyParts(screens[i])
 			footerIdle = !footer && w.prof.IsFooterIdle(screens[i])
 			fresh = t.viewFresh(w.p.ID, w.prof, screens[i], ats[i])
+			childWorking = w.prof.HasActiveChildren(screens[i])
 		}
 		if state == "working" && footerIdle {
 			statusWorking = false
@@ -303,22 +308,23 @@ func (t *Tasks) read(ws []worker, status map[string]term.ProgramStatus) []Signal
 		switch {
 		case screens[i] == nil:
 		case dialogs[i] != nil:
-			sig := Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "dialog", Dialog: dialogs[i], At: ats[i]}
+			sig := Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "dialog", Dialog: dialogs[i], At: ats[i],
+				ChildWorking: childWorking}
 			if st := status[w.p.ID]; st.Blocked() {
 				sig.Status = st.Msg
 			}
 			out = append(out, sig)
 		case w.prof.ReadInput(screens[i]) != nil:
 			idle := w.prof.Calibrated && !working && *w.prof.ReadInput(screens[i]) == ""
-			sig := Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "clear", At: ats[i], Working: working, Idle: idle,
-				Evidence: evidence, Disagree: disagree}
+			sig := Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "clear", At: ats[i], Working: working,
+				ChildWorking: childWorking, Idle: idle, Evidence: evidence, Disagree: disagree}
 			if idle {
 				sig.Tail = lastLines(w.prof.StableView(screens[i]), 6)
 			}
 			out = append(out, sig)
 		default: // no dialog and no input line: a turn in progress, or a screen this reader does not know
 			out = append(out, Signal{Task: w.task, Lease: w.lease.ID, Pane: w.p.ID, Kind: "busy", At: ats[i], Working: working,
-				Evidence: evidence, Disagree: disagree})
+				ChildWorking: childWorking, Evidence: evidence, Disagree: disagree})
 		}
 	}
 	return out
@@ -580,7 +586,7 @@ func trackLeaseIdle(d *Data, l *Lease, s Signal, now float64) bool {
 	// worker built). Its idle stretch starts again once no sub-task works. A sub-task that is stalled itself
 	// does not cover for it: then the lead's notice names it.
 	working, stalled := childWork(d, l.ID)
-	if working {
+	if working || s.ChildWorking {
 		if l.IdleSince != 0 || l.Stall != nil {
 			l.IdleSince, l.Stall = 0, nil
 			return true

@@ -220,6 +220,123 @@ func TestAgyFooterIdleSuppressesStaleAboveDisagree(t *testing.T) {
 	}
 }
 
+func TestAgySwarmWaitChildWorkingSuppressesStall(t *testing.T) {
+	t.Parallel()
+	prof := Profiles["agy"]
+	rule := strings.Repeat("─", 40)
+
+	t.Run("active agent and nonzero sub count", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.other.Process = "agy"
+		footer := []string{
+			"  ● Agent(worker: Swarm Worker implementing L3b)",
+			rule,
+			"◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Swarm | @ 3/10 sub | v 1.6.1",
+		}
+		ab := &agyFooterBackend{Fake: r.b, footers: map[string][]string{r.other.ID: footer}}
+		r.tasks.Backend = ab
+		r.tasks.Factory = func(string, map[string]string) (term.Backend, error) { return ab, nil }
+		if _, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "lead-agy", HasStall: true, Stall: 600}); err != nil {
+			t.Fatal(err)
+		}
+		r.b.Statuses = map[string]term.ProgramStatus{r.other.ID: {State: "done"}}
+
+		screen, err := ab.Capture(r.other, 80)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !prof.HasActiveChildren(screen) {
+			t.Fatal("HasActiveChildren = false, want true for active ● Agent( and @ 3/10 sub")
+		}
+		if !prof.IsFooterIdle(screen) {
+			t.Fatal("IsFooterIdle = false, want true so messages still deliver immediately")
+		}
+
+		d := r.data()
+		l := paneLease(d, r.other.ID)
+		sigs := screenSource{r.tasks}.Signals([]*Lease{l})
+		if len(sigs) != 1 || !sigs[0].Idle || sigs[0].Working || !sigs[0].ChildWorking {
+			t.Fatalf("unexpected signal for SwarmWait lead: %+v", sigs)
+		}
+		l.IdleSince = 100
+		l.Stall = &StallMark{At: 200}
+		if changed := trackLeaseIdle(d, l, sigs[0], 10000); !changed || l.IdleSince != 0 || l.Stall != nil {
+			t.Fatalf("expected active children to reset idle stretch: changed=%v idleSince=%v stall=%v", changed, l.IdleSince, l.Stall)
+		}
+		if changed := trackLeaseIdle(d, l, sigs[0], 20000); changed || l.Stall != nil {
+			t.Fatalf("expected no stall mark while ChildWorking: changed=%v stall=%v", changed, l.Stall)
+		}
+	})
+
+	t.Run("swarm tray with zero sub count stalls", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.other.Process = "agy"
+		footer := []string{
+			"  ● Swarm(board-name) waiting",
+			rule,
+			"◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Swarm | @ 0/6 sub | v 1.6.1",
+		}
+		ab := &agyFooterBackend{Fake: r.b, footers: map[string][]string{r.other.ID: footer}}
+		r.tasks.Backend = ab
+		r.tasks.Factory = func(string, map[string]string) (term.Backend, error) { return ab, nil }
+		if _, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "lead-agy-idle", HasStall: true, Stall: 600}); err != nil {
+			t.Fatal(err)
+		}
+		r.b.Statuses = map[string]term.ProgramStatus{r.other.ID: {State: "done"}}
+
+		screen, err := ab.Capture(r.other, 80)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prof.HasActiveChildren(screen) {
+			t.Fatal("HasActiveChildren = true, want false for ● Swarm(...) and @ 0/6 sub")
+		}
+		d := r.data()
+		l := paneLease(d, r.other.ID)
+		sigs := screenSource{r.tasks}.Signals([]*Lease{l})
+		if len(sigs) != 1 || !sigs[0].Idle || sigs[0].ChildWorking {
+			t.Fatalf("unexpected signal for idle swarm lead: %+v", sigs)
+		}
+		threshold := effectiveStallAfter(d, l)
+		if threshold <= 0 {
+			t.Fatalf("expected positive stall threshold, got %v", threshold)
+		}
+		base := sigs[0].At
+		if base == 0 {
+			base = 100
+		}
+		trackLeaseIdle(d, l, sigs[0], base)
+		if !trackLeaseIdle(d, l, sigs[0], base+threshold+1) || l.Stall == nil {
+			t.Fatalf("expected stall mark past threshold=%v when no active children: stall=%v", threshold, l.Stall)
+		}
+	})
+
+	t.Run("quoted child pattern above input box cannot spoof", func(t *testing.T) {
+		t.Parallel()
+		screen := []string{
+			"Quoted output:",
+			"  ● Agent(worker: fake) @ 3/10 sub",
+			rule,
+			"> ",
+			rule,
+			"◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | @ 0/6 sub | v 1.6.1",
+		}
+		if prof.HasActiveChildren(screen) {
+			t.Fatal("HasActiveChildren must ignore child patterns above the input box")
+		}
+		dialog := []string{
+			"Requesting permission",
+			"↑/↓ Navigate",
+			"  ● Agent(worker: hidden-input) @ 3/10 sub",
+		}
+		if prof.HasActiveChildren(dialog) {
+			t.Fatal("HasActiveChildren must be false when the input box is hidden")
+		}
+	})
+}
+
 func TestStallLoggedExactlyOnce(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)

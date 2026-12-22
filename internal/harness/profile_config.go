@@ -34,6 +34,7 @@ type ProfileSpec struct {
 	StableSeconds     float64     `toml:"stable_seconds" json:"stable_seconds"`
 	BusyPatterns      []string    `toml:"busy_patterns" json:"busy_patterns,omitempty"`
 	IdlePatterns      []string    `toml:"idle_patterns" json:"idle_patterns,omitempty"`
+	ChildBusyPatterns []string    `toml:"child_busy_patterns" json:"child_busy_patterns,omitempty"`
 	InterruptKeys     []string    `toml:"interrupt_keys" json:"interrupt_keys,omitempty"`
 	InterruptVerified bool        `toml:"interrupt_verified" json:"interrupt_verified"`
 	ReadOnlyFlags     string      `toml:"read_only_flags" json:"read_only_flags,omitempty"`
@@ -124,6 +125,9 @@ func (s *ProfileSpec) clone() *ProfileSpec {
 	}
 	if s.IdlePatterns != nil {
 		c.IdlePatterns = append([]string{}, s.IdlePatterns...)
+	}
+	if s.ChildBusyPatterns != nil {
+		c.ChildBusyPatterns = append([]string{}, s.ChildBusyPatterns...)
 	}
 	if s.InterruptKeys != nil {
 		c.InterruptKeys = append([]string{}, s.InterruptKeys...)
@@ -307,6 +311,9 @@ func mergeProfileSpec(name, source string, data []byte, base *ProfileSpec) (*Pro
 	if md.IsDefined("idle_patterns") {
 		spec.IdlePatterns = append([]string{}, raw.IdlePatterns...)
 	}
+	if md.IsDefined("child_busy_patterns") {
+		spec.ChildBusyPatterns = append([]string{}, raw.ChildBusyPatterns...)
+	}
 	if md.IsDefined("interrupt_keys") {
 		spec.InterruptKeys = append([]string{}, raw.InterruptKeys...)
 	}
@@ -482,6 +489,13 @@ func compileProfileSpec(spec *ProfileSpec) (*Profile, error) {
 			return nil, err
 		}
 		prof.IdlePatterns = append(prof.IdlePatterns, re)
+	}
+	for i, p := range spec.ChildBusyPatterns {
+		re, err := compileRegex(spec.Source, fmt.Sprintf("child_busy_patterns[%d]", i), p, true)
+		if err != nil {
+			return nil, err
+		}
+		prof.ChildBusyPatterns = append(prof.ChildBusyPatterns, re)
 	}
 	if err := compileInputSection(spec.Source, spec.Input, prof); err != nil {
 		return nil, err
