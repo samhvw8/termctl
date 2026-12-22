@@ -316,7 +316,9 @@ One message = one complete request. The receiver has none of your context.
   slash command only works alone on the line.
 - A busy agent queues the message and handles it after its turn; `send` then prints `queued for`.
 - DIALOG notices from the watcher reach you at once, busy or not, each once. Task
-  results, progress and stall notices wait until you are idle, at most 10 minutes. Never poll `read` or
+  results, progress and stall notices wait until you are idle, at most 10 minutes (except on harnesses
+  with `deliver-when-busy = on`, such as `agy` by default, which receive them while working while still
+  blocking on drafts and native `blocked` status; change at runtime via `harness-ops config`). Never poll `read` or
   `ls --mine` in a loop to find dialogs or results: the notices come to you. Inside a turn, block on
   `task wait --any` instead (it returns results and dialogs).
   Do not resend. Do not interrupt to make it read sooner: an interrupt puts a queued message back on

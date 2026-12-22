@@ -1,6 +1,8 @@
 # Update Log
 
 ## 2026-12-22
+* 16:57 **Update**: Released v0.28.0 with agy direct-send defaults (msg_queue=false, deliver_when_busy=true), runtime per-harness config (harness.<name>.msg-queue|deliver-when-busy|batch-window), and interactive config edit TUI.
+* 16:48 **Update**: Disabled harness-ops msg auto-queue and idle-wait gating for agy by default (msg_queue=false, deliver_when_busy=true), added per-harness runtime config keys (harness.<name>.msg-queue|deliver-when-busy|batch-window), config keys/harness subcommands, and interactive config edit TUI.
 * 15:27 **Update**: Release v0.27.2: suppress false stall notices during agy SwarmWait via child_busy_patterns, HasActiveChildren, and Signal.ChildWorking; skip Agent( tray rows in agy exclude_body
 
 ## 2026-12-21

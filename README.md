@@ -197,7 +197,7 @@ harness-ops move|pull|swap|arrange|expand ...   # as termctl; a moved pane keeps
 harness-ops read [-n 40] [--squeeze] [--image [--gray] [--px N]] <target>   # the screen as text, or the path of a PNG
 harness-ops mark (<target> | self) (TEXT... | --clear)   # mark a pane's job (alias: badge); --mark on spawn/attach/task new
 harness-ops which|name|whoami                # as agent-ops; send = msg
-harness-ops config [get KEY | set KEY VALUE | unset KEY]   # settings (spawn-backend, batch-window); termctl config is the same
+harness-ops config [--json] [--all | keys | get KEY | set KEY VALUE | unset KEY | harness [NAME] ... | edit [NAME]]   # global & per-harness settings (agy defaults: msg-queue=off, deliver-when-busy=on); interactive TUI via edit; termctl config is the same
 harness-ops profile ls [--json]                              # list embedded + external TOML harness profiles
 harness-ops profile show <name> [--json]                     # show resolved profile configuration
 harness-ops profile test <name> (--pane P | --file F) [--json]   # test input, busy, dialog and trust parsers on a screen
@@ -257,7 +257,7 @@ A task is one harness session tracked in `~/.local/state/termctl/registry.json` 
 
 - **Global flags (before subcommand):** `--backend iterm2|tmux|rex|hc|ghostty`, `-L <tmux-socket>`. Detected automatically from `TMUX`, `HC_TERMINAL_ID`, `REX_SESSION`, and `ITERM_SESSION_ID`. Spawn backend resolves `--backend` -> `TERMCTL_SPAWN_BACKEND` -> `spawn-backend` in `~/.config/termctl/config` -> current terminal.
 - **Target order:** exact pane ID, label, exact title, folder basename, title substring, ID prefix (4+ chars), or `chan:<id>` for chat threads. Ambiguous targets or your own pane exit `2` (never falls back to focus).
-- **Draft & idle safety:** `msg` and `slash` refuse (exit `4`) when a draft sits on the input line (`--force` sends `ctrl-u` first). With `batch-window` enabled (`auto` by default), notices coalesce (`500ms`/`1s`/`1.5s`, max `6s`) and wait up to 10 minutes until the owner pane is idle. Payloads over 800 characters or containing newlines write to a journal file under `~/.local/state/termctl/projects/<project>/`.
+- **Draft & idle safety:** `msg` and `slash` refuse (exit `4`) when a draft sits on the input line (`--force` sends `ctrl-u` first). With `batch-window` enabled (`auto` by default), notices coalesce (`500ms`/`1s`/`1.5s`, max `6s`) and wait up to 10 minutes until the owner pane is idle — except harnesses with `deliver-when-busy = on` (such as `agy` by default, which also sets `msg-queue = off` because it queues natively), where notices send straight through while working while still blocking on drafts, hidden input boxes, and native `blocked` status. Payloads over 800 characters or containing newlines write to a journal file under `~/.local/state/termctl/projects/<project>/`.
 - **External harness profiles:** drop `<name>.toml` in `~/.config/termctl/harnesses` (`$TERMCTL_HARNESS_DIR`) and test with `harness-ops profile test`.
 - **Dialog watching:** `task wait` and `ls --mine` surface permission dialogs as `dialog <fp>`. Answer via `harness-ops answer TARGET N --expect FP` (adding `--persist` for permanent allow choices) or `deny`.
 
