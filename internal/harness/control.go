@@ -62,8 +62,12 @@ type ControlPlane struct {
 	Socket            string // optional tmux socket override
 	AllowLiveBackends bool   // allow live desktop backends even when Root is an isolated state dir
 	Clock             Clock
-	Factory           func(paneID string, ref map[string]string) (term.Backend, error)
-	Sender            *term.Pane
+	Factory             func(paneID string, ref map[string]string) (term.Backend, error)
+	Sender              *term.Pane
+	BatchWindowFunc     func() float64
+	BatchWindowForFunc  func(harnessName string) float64
+	DeliverWhenBusyFunc func(harnessName string) bool
+	BatchEnabledFunc    func() bool
 }
 
 // NewControlPlane returns a ControlPlane bound to root (DefaultRoot when empty).
@@ -84,11 +88,15 @@ func (c *ControlPlane) Channels() *ChannelStore { return NewChannelStore(c.Root,
 
 func (c *ControlPlane) newTasks(b term.Backend, sender *term.Pane) *Tasks {
 	return &Tasks{
-		Reg:         c.Registry(),
-		Backend:     b,
-		Sender:      sender,
-		Clock:       c.Clock,
-		BatchWindow: DefaultBatchWindow,
+		Reg:                 c.Registry(),
+		Backend:             b,
+		Sender:              sender,
+		Clock:               c.Clock,
+		BatchWindow:         DefaultBatchWindow,
+		BatchWindowFunc:     c.BatchWindowFunc,
+		BatchWindowForFunc:  c.BatchWindowForFunc,
+		DeliverWhenBusyFunc: c.DeliverWhenBusyFunc,
+		BatchEnabledFunc:    c.BatchEnabledFunc,
 		Factory: func(paneID string, ref map[string]string) (term.Backend, error) {
 			return c.OpenBackend(paneID, "", ref)
 		},

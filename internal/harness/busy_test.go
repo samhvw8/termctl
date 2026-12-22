@@ -147,10 +147,12 @@ func TestAgyFooterIdleOverridesStaleNativeWorking(t *testing.T) {
 	holdWakeableWatcher(t, r.tasks, r.owner.ID)
 
 	x := r.mustNew(t, nil, NewOpts{Title: "worker"})
-	if _, err := r.as(r.pane(x)).Done(x.ID, "ok", "finished fast", ""); err != nil {
+	wt := r.as(r.pane(x))
+	wt.BatchWindow = BatchWindowAuto
+	if _, err := wt.Done(x.ID, "ok", "finished fast", ""); err != nil {
 		t.Fatal(err)
 	}
-	// Stale native "working" must be overridden by ✻ idle footer -> delivers immediately (not held 600s).
+	// Stale native "working" must be overridden by ✻ idle footer (and agy deliver_when_busy=true) -> delivers immediately.
 	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 1 {
 		t.Fatalf("FlushOwner with ✻ idle footer: n=%d err=%v (expected immediate delivery)", n, err)
 	}
@@ -172,18 +174,49 @@ func TestAgyFooterIdleOverridesStaleNativeWorking(t *testing.T) {
 		t.Fatalf("native blocked must stay busy: busy=%v err=%v", busy, err)
 	}
 
-	// Live ✻ working footer must still hold notices before idleWait.
+	// Live ✻ working footer: agy's default deliver_when_busy=true delivers immediately while working.
 	r.b.Natives[r.owner.ID] = "working: running"
 	r.b.State[r.owner.ID].Log = []string{"⣷  Working..."}
 	ab.footers[r.owner.ID] = []string{
 		"◆ Orchestrator (Neon) | ◎ Auto | ✻ working | # Task | v 1.6.0",
 	}
 	x2 := r.mustNew(t, nil, NewOpts{Title: "worker2"})
-	if _, err := r.as(r.pane(x2)).Done(x2.ID, "ok", "second", ""); err != nil {
+	wt2 := r.as(r.pane(x2))
+	wt2.BatchWindow = BatchWindowAuto
+	if _, err := wt2.Done(x2.ID, "ok", "second", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 1 {
+		t.Fatalf("FlushOwner with agy deliver_when_busy=true while working: n=%d err=%v, want 1", n, err)
+	}
+	// ops.busy still reports true while ✻ working footer is active.
+	if busy, err := ops.busy(r.owner, Profiles["agy"]); err != nil || !busy {
+		t.Fatalf("ops.busy while ✻ working footer active: busy=%v err=%v, want true", busy, err)
+	}
+	// Native "blocked" must STILL hold even with deliver_when_busy=true.
+	r.b.Natives[r.owner.ID] = "blocked: Run command?"
+	x3 := r.mustNew(t, nil, NewOpts{Title: "worker3"})
+	wt3 := r.as(r.pane(x3))
+	wt3.BatchWindow = BatchWindowAuto
+	if _, err := wt3.Done(x3.ID, "ok", "third blocked", ""); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 0 {
-		t.Fatalf("FlushOwner while ✻ working footer active: n=%d err=%v, want 0 (held)", n, err)
+		t.Fatalf("FlushOwner while native blocked: n=%d err=%v, want 0 (held)", n, err)
+	}
+
+	// Runtime override deliver-when-busy=off restores holding while working.
+	r.tasks.DeliverWhenBusyFunc = func(string) bool { return false }
+	r.b.Natives[r.owner.ID] = "working: running"
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 0 {
+		t.Fatalf("FlushOwner with deliver-when-busy=off while working: n=%d err=%v, want 0 (held)", n, err)
+	}
+	// With deliver-when-busy=off, ✻ idle footer still overrides stale native working.
+	ab.footers[r.owner.ID] = []string{
+		"◆ Orchestrator (Neon) | ◎ Auto | ✻ idle | # Task | v 1.6.0",
+	}
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 1 {
+		t.Fatalf("FlushOwner with deliver-when-busy=off and ✻ idle footer: n=%d err=%v, want 1", n, err)
 	}
 }
 

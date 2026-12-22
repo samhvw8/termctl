@@ -6,6 +6,8 @@ prompt_required = true
 stable_seconds = 1.5
 interrupt_keys = ["escape"]
 interrupt_verified = true
+msg_queue = false
+deliver_when_busy = true
 busy_patterns = [
   'esc to cancel',
   'Press up to edit queued messages',

@@ -690,6 +690,7 @@ type MsgOpts struct {
 	Tag               string
 	Retry             bool // a failure will be tried again: the journal records only the delivery
 	IdleOnly          bool // refuse a busy harness with ErrBusy, nothing typed (notices)
+	RefuseBlocked     bool // refuse a native "blocked" harness with ErrBusy while allowing "working" (deliver_when_busy)
 	// Key is the message's idempotency key (MsgKey): the same key in a msg entry of the last keyWindow
 	// refuses the send (exit 6) unless Again. "" for none: notices and task send are not keyed.
 	Key    string
@@ -754,6 +755,8 @@ func (o *Ops) Msg(p *term.Pane, text string, opts MsgOpts) (Sent, error) {
 			return Sent{Busy: true}, ErrBusy
 		}
 		busyChecked = true
+	} else if !opts.ClearFirst && opts.RefuseBlocked && strings.HasPrefix(o.Backend.NativeStatus(p), "blocked") {
+		return Sent{Busy: true}, ErrBusy
 	}
 	if opts.ClearFirst {
 		if err := o.clear(p, opts.Force, opts.Timeout, liveShellCheck); err != nil {

@@ -123,8 +123,11 @@ type Tasks struct {
 	SenderRef       map[string]string
 	Factory         func(paneID string, ref map[string]string) (term.Backend, error)
 	Clock           Clock
-	BatchWindow     float64        // BatchWindowAuto (-1), 0 (off), or fixed seconds for watched owners
-	BatchWindowFunc func() float64 // optional live reader overriding BatchWindow when non-nil
+	BatchWindow         float64                    // BatchWindowAuto (-1), 0 (off), or fixed seconds for watched owners
+	BatchWindowFunc     func() float64             // optional live reader overriding BatchWindow when non-nil
+	BatchWindowForFunc  func(harnessName string) float64 // optional live per-harness batch-window reader
+	DeliverWhenBusyFunc func(harnessName string) bool    // optional live per-harness deliver-when-busy reader
+	BatchEnabledFunc    func() bool                      // optional live check: true if global or any harness batch-window != 0
 
 	memo            *paneMemo // one pane list per backend server while a watch round runs
 	viewMu          sync.Mutex
@@ -150,7 +153,39 @@ func (t *Tasks) batchWindow() float64 {
 }
 
 func (t *Tasks) batchEnabled() bool {
+	if t.BatchEnabledFunc != nil {
+		return t.BatchEnabledFunc()
+	}
 	return t.batchWindow() != 0
+}
+
+func (t *Tasks) batchWindowFor(harnessName string) float64 {
+	if harnessName != "" && t.BatchWindowForFunc != nil {
+		return t.BatchWindowForFunc(harnessName)
+	}
+	if harnessName != "" {
+		if p := Profiles[harnessName]; p != nil && p.BatchWindow != nil {
+			return *p.BatchWindow
+		}
+	}
+	return t.batchWindow()
+}
+
+func (t *Tasks) ownerHarnessName(owner string, ref map[string]string) string {
+	if t.Sender != nil && t.Sender.ID == owner && sameServer(t.SenderRef, ref) {
+		return ForProcess(t.Sender.Process).Name
+	}
+	return ""
+}
+
+func (t *Tasks) deliverWhenBusy(prof *Profile) bool {
+	if prof == nil {
+		return false
+	}
+	if t.DeliverWhenBusyFunc != nil {
+		return t.DeliverWhenBusyFunc(prof.Name)
+	}
+	return prof.DeliverWhenBusy
 }
 
 func (t *Tasks) recordDelivered(owner string, ref map[string]string, count int, now float64) {
@@ -2028,7 +2063,7 @@ func (t *Tasks) nextBatchDue(d *Data, owner string, ref map[string]string) (floa
 		return 0, false
 	}
 	now := t.clock().Now()
-	w := t.batchWindow()
+	w := t.batchWindowFor(t.ownerHarnessName(owner, ref))
 	dialogInFlight := false
 	normalInFlight := false
 	hasUnclaimedDialog := false
@@ -2207,7 +2242,8 @@ func (t *Tasks) flush(filterOwner string, filterRef map[string]string) (int, err
 				needUpdate = true
 			} else if len(unclaimedNormal) > 0 && !normalInFlight {
 				watching := t.WatchingFor(filterOwner, filterRef) != 0
-				if _, due := ownerNormalDue(d0, filterOwner, filterRef, unclaimedNormal, now, w, t.recentCount(filterOwner, filterRef, now), watching); due {
+				wOwner := t.batchWindowFor(t.ownerHarnessName(filterOwner, filterRef))
+				if _, due := ownerNormalDue(d0, filterOwner, filterRef, unclaimedNormal, now, wOwner, t.recentCount(filterOwner, filterRef, now), watching); due {
 					needUpdate = true
 				}
 			}
@@ -2303,7 +2339,11 @@ func (t *Tasks) flush(filterOwner string, filterRef map[string]string) (int, err
 			}
 			list := normalByOwner[ok]
 			first := list[0]
-			if _, due := ownerNormalDue(d, first.Owner, first.OwnerRef, list, now, w, t.recentCount(first.Owner, first.OwnerRef, now), isWatching(first.Owner, first.OwnerRef)); !due {
+			wOwner := w
+			if hn := t.ownerHarnessName(first.Owner, first.OwnerRef); hn != "" {
+				wOwner = t.batchWindowFor(hn)
+			}
+			if _, due := ownerNormalDue(d, first.Owner, first.OwnerRef, list, now, wOwner, t.recentCount(first.Owner, first.OwnerRef, now), isWatching(first.Owner, first.OwnerRef)); !due {
 				continue
 			}
 			batch := make([]Notice, len(list))
@@ -2642,8 +2682,12 @@ func (t *Tasks) deliverBatch(d *Data, live []Notice) string {
 	// busy pattern left in its last output, a status stuck on working) must still hear, once.
 	// A dialog notice goes at once, busy or not: the worker is stalled until the owner answers, and a lead
 	// that heard nothing polled read/ls in a loop to find its dialogs (2026-11-19). It is typed once (v0.7.2).
-	idleOnly := !isDialog && t.clock().Now()-oldestCreated < idleWait
-	sent, err := ops.Msg(pane, text, MsgOpts{Tag: tag, Retry: true, IdleOnly: idleOnly})
+	prof := ForProcess(pane.Process)
+	allowWorking := t.deliverWhenBusy(prof)
+	withinIdleWait := t.clock().Now()-oldestCreated < idleWait
+	idleOnly := !isDialog && !allowWorking && withinIdleWait
+	refuseBlocked := !isDialog && allowWorking && withinIdleWait
+	sent, err := ops.Msg(pane, text, MsgOpts{Tag: tag, Retry: true, IdleOnly: idleOnly, RefuseBlocked: refuseBlocked})
 	outcome := ""
 	if err != nil {
 		if errors.Is(err, ErrBusy) {

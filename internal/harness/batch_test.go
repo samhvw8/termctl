@@ -576,3 +576,85 @@ func TestQueueMsgJournalsImmediatelyAndPreventsDuplicate(t *testing.T) {
 		t.Fatalf("expected msg.queued before msg, got idxQueued=%d idxMsg=%d entries=%+v", idxQueued, idxMsg, entries)
 	}
 }
+
+func TestDeliverWhenBusyFuncAndBatchWindowForFunc(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.owner.Process = "claude"
+	r.b.Natives[r.owner.ID] = "working: thinking"
+	r.tasks.BatchWindow = 5.0
+	holdWakeableWatcher(t, r.tasks, r.owner.ID)
+
+	allowBusy := false
+	perHarnessWindow := map[string]float64{}
+	r.tasks.DeliverWhenBusyFunc = func(name string) bool { return allowBusy }
+	r.tasks.BatchWindowForFunc = func(name string) float64 {
+		if w, ok := perHarnessWindow[name]; ok {
+			return w
+		}
+		return r.tasks.batchWindow()
+	}
+	r.tasks.BatchEnabledFunc = func() bool {
+		if r.tasks.batchWindow() != 0 {
+			return true
+		}
+		for _, w := range perHarnessWindow {
+			if w != 0 {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Peer keeps Task-aware Nagle active.
+	w1 := r.mustNew(t, nil, NewOpts{Title: "w1"})
+	_ = r.mustNew(t, nil, NewOpts{Title: "peer"})
+	r.tasks.enqueueResultDirect(t, w1, "ok", "first", r.clock.Now())
+
+	// Global 5s holds notice for claude.
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 0 {
+		t.Fatalf("expected hold under global 5s window: n=%d err=%v", n, err)
+	}
+
+	// Per-harness 0s overrides global 5s; still held because claude is busy and allowBusy=false.
+	perHarnessWindow["claude"] = 0
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 0 {
+		t.Fatalf("expected hold while busy and deliver-when-busy=false: n=%d err=%v", n, err)
+	}
+
+	// Flip deliver-when-busy=true -> delivers while working!
+	allowBusy = true
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 1 {
+		t.Fatalf("expected delivery while working with deliver-when-busy=true: n=%d err=%v", n, err)
+	}
+
+	// With deliver-when-busy=true, user draft MUST still refuse delivery.
+	r.b.State[r.owner.ID].Input = "unsent draft"
+	w2 := r.mustNew(t, nil, NewOpts{Title: "w2"})
+	r.tasks.enqueueResultDirect(t, w2, "ok", "blocked by draft", r.clock.Now())
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 0 {
+		t.Fatalf("draft must still block delivery even with deliver-when-busy=true: n=%d err=%v", n, err)
+	}
+	r.b.State[r.owner.ID].Input = ""
+
+	// Native "blocked" MUST still refuse delivery even with deliver-when-busy=true.
+	r.b.Natives[r.owner.ID] = "blocked: Allow command?"
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 0 {
+		t.Fatalf("native blocked must still block delivery even with deliver-when-busy=true: n=%d err=%v", n, err)
+	}
+
+	// Global 0s + per-harness 3s enables batching only for that harness.
+	r.b.Natives[r.owner.ID] = "idle"
+	r.tasks.BatchWindow = 0
+	perHarnessWindow["claude"] = 3.0
+	if !r.tasks.batchEnabled() {
+		t.Fatal("expected batchEnabled() true when per-harness window is 3s")
+	}
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 0 {
+		t.Fatalf("expected hold under per-harness 3s window: n=%d err=%v", n, err)
+	}
+	r.clock.T += 3.1
+	if n, err := r.tasks.FlushOwner(r.owner.ID, nil); err != nil || n != 1 {
+		t.Fatalf("expected delivery after per-harness 3s window: n=%d err=%v", n, err)
+	}
+}

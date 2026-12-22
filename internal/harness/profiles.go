@@ -143,6 +143,12 @@ type Profile struct {
 	// SessionEnv is the variable that holds the harness's session ID in the commands it runs, and ResumeFlag
 	// continues a session by that ID. Set only for a harness where the ID was seen to survive a resume.
 	SessionEnv, ResumeFlag string
+	// MsgQueue controls whether msg/send auto-queues into a watched pane's batch by default (true when unset).
+	MsgQueue bool
+	// DeliverWhenBusy controls whether queued notices deliver while the harness is working (false when unset).
+	DeliverWhenBusy bool
+	// BatchWindow overrides the global batch-window for owners running this harness (nil inherits global).
+	BatchWindow *float64
 }
 
 // busyAbove is how many lines above the input box are searched for a busy line. Claude Code draws its

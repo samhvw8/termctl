@@ -198,3 +198,48 @@ func TestTestProfileDiagnostics(t *testing.T) {
 		t.Fatalf("expected claude busy above box: %+v", resBusy)
 	}
 }
+
+func TestProfileDeliveryDefaultsAndOverrides(t *testing.T) {
+	t.Cleanup(ResetProfiles)
+
+	agy := Profiles["agy"]
+	if agy == nil || agy.MsgQueue || !agy.DeliverWhenBusy || agy.BatchWindow != nil {
+		t.Fatalf("agy delivery defaults: MsgQueue=%v DeliverWhenBusy=%v BatchWindow=%v (want false, true, nil)",
+			agy.MsgQueue, agy.DeliverWhenBusy, agy.BatchWindow)
+	}
+	for _, name := range []string{"claude", "generic"} {
+		p := Profiles[name]
+		if p == nil || !p.MsgQueue || p.DeliverWhenBusy || p.BatchWindow != nil {
+			t.Fatalf("%s delivery defaults: MsgQueue=%v DeliverWhenBusy=%v BatchWindow=%v (want true, false, nil)",
+				name, p.MsgQueue, p.DeliverWhenBusy, p.BatchWindow)
+		}
+	}
+
+	dir := t.TempDir()
+	// Override built-in agy and claude via TOML overlays.
+	if err := os.WriteFile(filepath.Join(dir, "agy.toml"), []byte("msg_queue = true\ndeliver_when_busy = false\nbatch_window = \"0s\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "claude.toml"), []byte("msg_queue = false\ndeliver_when_busy = true\nbatch_window = \"4s\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReloadProfiles(dir); err != nil {
+		t.Fatal(err)
+	}
+	agy = Profiles["agy"]
+	if !agy.MsgQueue || agy.DeliverWhenBusy || agy.BatchWindow == nil || *agy.BatchWindow != 0 {
+		t.Fatalf("agy overlay failed: MsgQueue=%v DeliverWhenBusy=%v BatchWindow=%v", agy.MsgQueue, agy.DeliverWhenBusy, agy.BatchWindow)
+	}
+	cl := Profiles["claude"]
+	if cl.MsgQueue || !cl.DeliverWhenBusy || cl.BatchWindow == nil || *cl.BatchWindow != 4.0 {
+		t.Fatalf("claude overlay failed: MsgQueue=%v DeliverWhenBusy=%v BatchWindow=%v", cl.MsgQueue, cl.DeliverWhenBusy, cl.BatchWindow)
+	}
+
+	// Invalid batch_window must fail to load.
+	if err := os.WriteFile(filepath.Join(dir, "claude.toml"), []byte("batch_window = \"999s\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReloadProfiles(dir); err == nil || !strings.Contains(err.Error(), "batch-window") {
+		t.Fatalf("expected invalid batch_window error, got %v", err)
+	}
+}

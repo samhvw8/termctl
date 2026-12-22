@@ -40,6 +40,9 @@ type ProfileSpec struct {
 	ReadOnlyFlags     string      `toml:"read_only_flags" json:"read_only_flags,omitempty"`
 	SessionEnv        string      `toml:"session_env" json:"session_env,omitempty"`
 	ResumeFlag        string      `toml:"resume_flag" json:"resume_flag,omitempty"`
+	MsgQueue          *bool       `toml:"msg_queue" json:"msg_queue,omitempty"`
+	DeliverWhenBusy   *bool       `toml:"deliver_when_busy" json:"deliver_when_busy,omitempty"`
+	BatchWindow       string      `toml:"batch_window" json:"batch_window,omitempty"`
 	Input             *InputSpec  `toml:"input" json:"input,omitempty"`
 	Trust             *TrustSpec  `toml:"trust" json:"trust,omitempty"`
 	Dialog            *DialogSpec `toml:"dialog" json:"dialog,omitempty"`
@@ -131,6 +134,14 @@ func (s *ProfileSpec) clone() *ProfileSpec {
 	}
 	if s.InterruptKeys != nil {
 		c.InterruptKeys = append([]string{}, s.InterruptKeys...)
+	}
+	if s.MsgQueue != nil {
+		v := *s.MsgQueue
+		c.MsgQueue = &v
+	}
+	if s.DeliverWhenBusy != nil {
+		v := *s.DeliverWhenBusy
+		c.DeliverWhenBusy = &v
 	}
 	if s.Input != nil {
 		in := *s.Input
@@ -329,6 +340,17 @@ func mergeProfileSpec(name, source string, data []byte, base *ProfileSpec) (*Pro
 	if md.IsDefined("resume_flag") {
 		spec.ResumeFlag = raw.ResumeFlag
 	}
+	if md.IsDefined("msg_queue") && raw.MsgQueue != nil {
+		v := *raw.MsgQueue
+		spec.MsgQueue = &v
+	}
+	if md.IsDefined("deliver_when_busy") && raw.DeliverWhenBusy != nil {
+		v := *raw.DeliverWhenBusy
+		spec.DeliverWhenBusy = &v
+	}
+	if md.IsDefined("batch_window") {
+		spec.BatchWindow = raw.BatchWindow
+	}
 	if md.IsDefined("input") && raw.Input != nil {
 		mergeInputSpec(&spec.Input, raw.Input, md)
 	}
@@ -474,7 +496,25 @@ func compileProfileSpec(spec *ProfileSpec) (*Profile, error) {
 		ReadOnlyFlags:     spec.ReadOnlyFlags,
 		SessionEnv:        spec.SessionEnv,
 		ResumeFlag:        spec.ResumeFlag,
+		MsgQueue:          true,
 		StableView:        same,
+	}
+	if spec.MsgQueue != nil {
+		prof.MsgQueue = *spec.MsgQueue
+	}
+	if spec.DeliverWhenBusy != nil {
+		prof.DeliverWhenBusy = *spec.DeliverWhenBusy
+	}
+	if bwStr := strings.TrimSpace(spec.BatchWindow); bwStr != "" && !strings.EqualFold(bwStr, "inherit") {
+		bw, err := ParseBatchWindow(bwStr)
+		if err != nil {
+			msg := err.Error()
+			if te, ok := err.(*term.Error); ok {
+				msg = te.Msg
+			}
+			return nil, term.UsageErr("%s: %s", spec.Source, msg)
+		}
+		prof.BatchWindow = &bw
 	}
 	for i, p := range spec.BusyPatterns {
 		re, err := compileRegex(spec.Source, fmt.Sprintf("busy_patterns[%d]", i), p, true)
