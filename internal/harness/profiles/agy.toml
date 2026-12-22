@@ -27,7 +27,9 @@ child_busy_patterns = [
 kind = "ruled_box"
 mark = ">"
 widest = true
-placeholder = '\(shift\+tab to cycle\)$'
+# agy 1.6.2 renders dimmed mode placeholders in an empty input box and truncates them with "..." (or "…")
+# on narrow panes (e.g. "Auto mode: edits & safe commands auto-approved (shift+tab to ...").
+placeholder = '^(?:(?:Auto mode: edits & safe commands|Plan mode: research & plan|Accept-edits mode: file edits|Best-of-N mode: parallel arms)[^\n]*(?:\.\.\.|…)|[A-Za-z0-9-]+ mode: [^\n]+\(shift\+tab(?: to cycle\)|[^\n]*(?:\.\.\.|…)))$'
 # agy 1.6.1 draws its background-task, Swarm, and Agent tray under a third full-width rule, and marks the
 # selected row with ">": "> ● [00:00:23] cmd ... running" (U+25CF), "> ● Swarm(name) ...", or "> ● Agent(...)". Skip that pair.
 exclude_body = '^[●•○◉✓✔✗✘✖\x{2801}-\x{28ff}]\s+(?:\[\d+:\d{2}(?::\d{2})?\]\s|(?:Swarm|Agent)\()'

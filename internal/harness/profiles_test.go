@@ -974,3 +974,78 @@ func TestAgy161TrayIsNotADraft(t *testing.T) {
 	eq(t, draftOf(t, "agy", agy161Screen("> ● [12:00:00] note", nil, agy161Status)), "● [12:00:00] note")
 	eq(t, draftOf(t, "agy", agy161Screen("> • [12:00:00] note", nil, agy161Status)), "• [12:00:00] note")
 }
+
+// agy v1.6.2 renders dimmed mode placeholders in an empty input box and truncates them with "..."
+// (or "…") on narrow panes. Both full and truncated mode placeholders must read as empty, while
+// genuine user drafts (even starting with "Auto mode") must still be flagged as drafts.
+func TestAgy162EmptyPlaceholders(t *testing.T) {
+	t.Parallel()
+	p := Profiles["agy"]
+	status := "◆ Gemini Neon · Med | ◎ Auto | ✻ idle | # Growtrics | v 1.6.2"
+	narrowRule := strings.Repeat("─", 68)
+	narrowScreen := func(body ...string) []string {
+		s := []string{"● Explored 2 files", "", narrowRule}
+		s = append(s, body...)
+		s = append(s, narrowRule, status)
+		return s
+	}
+
+	emptyPlaceholders := []string{
+		// Full mode placeholders (all 4 confirmed in agy v1.6.2).
+		"Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+		"Plan mode: research & plan only (shift+tab to cycle)",
+		"Accept-edits mode: file edits auto-approved (shift+tab to cycle)",
+		"Best-of-N mode: parallel arms, /model to pick models (shift+tab to cycle)",
+		// Narrow-pane truncated placeholders (ASCII "..." and Unicode "…").
+		"Auto mode: edits & safe commands auto-approved (shift+tab to ...",
+		"Auto mode: edits & safe commands auto-approved (shift+tab to …",
+		"Auto mode: edits & safe commands auto-approv...",
+		"Auto mode: edits & safe commands...",
+		"Plan mode: research & plan only (shift+tab to ...",
+		"Plan mode: research & plan o...",
+		"Accept-edits mode: file edits auto-approved (shift+tab to ...",
+		"Accept-edits mode: file edits auto-...",
+		"Best-of-N mode: parallel arms, /model to pick models (shift+tab ...",
+		"Best-of-N mode: parallel arms, /model to ...",
+		// Future mode placeholder truncated inside (shift+tab...).
+		"Review mode: read-only review (shift+tab to ...",
+	}
+	for _, ph := range emptyPlaceholders {
+		t.Run("empty/"+ph, func(t *testing.T) {
+			sc := narrowScreen("> " + ph)
+			eq(t, draftOf(t, "agy", sc), "")
+			res := TestProfile(p, sc)
+			if !res.InputFound || res.Draft == nil || *res.Draft != "" {
+				t.Fatalf("TestProfile(%q) = {InputFound:%v, Draft:%v}, want InputFound=true, Draft=\"\"", ph, res.InputFound, res.Draft)
+			}
+			// Also with a background-task tray under a third rule.
+			eq(t, draftOf(t, "agy", agy161Screen("> "+ph, agy161Tasks, status)), "")
+		})
+	}
+
+	realDrafts := []string{
+		"Auto mode",
+		"Auto mode: fix the failing test",
+		"Auto mode: fix the failing test...",
+		"Auto mode: edits & safe commands auto-approved is broken",
+		"Auto mode: edits & safe commands auto-approved",
+		"Plan mode: help me design the rollout...",
+		"Plan mode: research & plan only",
+		"Accept-edits mode: update parser.go...",
+		"Best-of-N mode: compare two models...",
+		"Explain (shift+tab to cycle)",
+	}
+	for _, draft := range realDrafts {
+		t.Run("draft/"+draft, func(t *testing.T) {
+			sc := narrowScreen("> " + draft)
+			eq(t, draftOf(t, "agy", sc), draft)
+		})
+	}
+
+	// Multi-line draft whose first line resembles a truncated placeholder is still a real draft.
+	multi := narrowScreen(
+		"> Auto mode: edits & safe commands auto-approved (shift+tab to ...",
+		"  second line of user draft",
+	)
+	eq(t, draftOf(t, "agy", multi), "Auto mode: edits & safe commands auto-approved (shift+tab to ...\nsecond line of user draft")
+}
