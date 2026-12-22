@@ -67,6 +67,7 @@ Rules when using native `swarm`:
 - `swarm` workers do **not** appear in `harness-ops task ls`. Record their outcomes and decisions in
   your agent note, merge/verify their work, `kill` finished workers, and report milestones up with
   `harness-ops report "<summary>" --notify`.
+- **Stall notices during `SwarmWait`:** `harness-ops` can fire `looks stalled` (`screen=not-busy, view=unchanged`) while an `agy` lead is legitimately parked in `SwarmWait` waiting on active native swarm workers. Always `read <id>` first and check the footer for `● Agent(worker: ...)` / `@ N/M sub` (plus board post count or `swarm-*` branches) before nudging or interrupting.
 
 ## The meta-coordinator note
 
