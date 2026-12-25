@@ -75,7 +75,7 @@ depends = ["verify:tla", "verify:lean", "verify:conform"]
 
 [tasks.install]
 description = "Build termctl, harness-ops, and channel plugins into ~/.local/bin"
-run = 'go build -o "$HOME/.local/bin/" ./cmd/harness-ops ./cmd/termctl ./cmd/termctl-chan-telegram ./cmd/termctl-chan-teams'
+run = 'v=$(git describe --tags --always --dirty 2>/dev/null || echo dev); go build -ldflags "-X github.com/samhvw8/termctl/internal/cli.Version=$v" -o "$HOME/.local/bin/" ./cmd/harness-ops ./cmd/termctl ./cmd/termctl-chan-telegram ./cmd/termctl-chan-teams'
 
 [tasks.proto]
 description = "Regenerate the iTerm2 API messages from internal/iterm2api/api.proto"

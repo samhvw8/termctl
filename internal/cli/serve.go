@@ -162,6 +162,37 @@ func (a *App) serveCmd(rest []string, o *Options) error {
 	})
 }
 
+func serveVersionMatches(runningVer, cliVer string) bool {
+	if cliVer == "" || cliVer == "dev" {
+		return true
+	}
+	return runningVer == cliVer
+}
+
+func stopServeProcess(root string, info *web.ServeInfo) bool {
+	if info == nil {
+		return false
+	}
+	wasRunning := harness.ProcessAlive(info.PID)
+	if wasRunning {
+		if proc, perr := os.FindProcess(info.PID); perr == nil {
+			_ = proc.Signal(syscall.SIGTERM)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && harness.ProcessAlive(info.PID) {
+			time.Sleep(40 * time.Millisecond)
+		}
+		if harness.ProcessAlive(info.PID) {
+			if proc, perr := os.FindProcess(info.PID); perr == nil {
+				_ = proc.Signal(syscall.SIGKILL)
+			}
+			time.Sleep(80 * time.Millisecond)
+		}
+	}
+	web.RemoveServeInfoIfPID(root, info.PID)
+	return wasRunning
+}
+
 func (a *App) serveEnsureCmd(rest []string, o *Options) error {
 	p, err := parseArgs(rest, []string{"--allow-live-backends", "--json"}, []string{"--listen", "--token", "--project"}, 0)
 	if err != nil {
@@ -173,8 +204,8 @@ func (a *App) serveEnsureCmd(rest []string, o *Options) error {
 	wantJSON := p.bools["--json"]
 	root := harness.DefaultRoot()
 
-	// Fast path: healthy singleton already running.
-	if info, rerr := web.ReadServeInfo(root); rerr == nil && web.CheckHealth(info, 400*time.Millisecond) {
+	// Fast path: healthy singleton already running on the matching version.
+	if info, rerr := web.ReadServeInfo(root); rerr == nil && serveVersionMatches(info.Version, Version) && web.CheckHealth(info, 400*time.Millisecond) {
 		return writeServeInfoOut(a, info, wantJSON)
 	}
 
@@ -193,13 +224,25 @@ func (a *App) serveEnsureCmd(rest []string, o *Options) error {
 	}
 	defer func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }()
 
-	// Re-check under lock.
+	// Re-check under lock; restart cleanly if an older binary version is still serving.
+	var inheritedListen, inheritedToken string
 	if info, rerr := web.ReadServeInfo(root); rerr == nil && web.CheckHealth(info, 400*time.Millisecond) {
-		return writeServeInfoOut(a, info, wantJSON)
+		if serveVersionMatches(info.Version, Version) {
+			return writeServeInfoOut(a, info, wantJSON)
+		}
+		inheritedListen = info.Addr
+		inheritedToken = info.Token
+		stopServeProcess(root, info)
 	}
 
 	explicitListen := p.vals["--listen"]
 	listen := explicitListen
+	if listen == "" && inheritedListen != "" && web.IsLoopbackListen(inheritedListen) {
+		if ln, lerr := net.Listen("tcp", inheritedListen); lerr == nil {
+			_ = ln.Close()
+			listen = inheritedListen
+		}
+	}
 	if listen == "" {
 		listen = defaultServeListen
 		if ln, lerr := net.Listen("tcp", listen); lerr != nil {
@@ -216,6 +259,9 @@ func (a *App) serveEnsureCmd(rest []string, o *Options) error {
 	token := p.vals["--token"]
 	if token == "" {
 		token = os.Getenv("TERMCTL_WEB_TOKEN")
+	}
+	if token == "" && inheritedToken != "" {
+		token = inheritedToken
 	}
 	if token == "" {
 		token, err = web.RandomToken()
@@ -325,23 +371,7 @@ func (a *App) serveStopCmd(rest []string, o *Options) error {
 		fmt.Fprintln(a.Out, "not running")
 		return nil
 	}
-	wasRunning := harness.ProcessAlive(info.PID)
-	if wasRunning {
-		if proc, perr := os.FindProcess(info.PID); perr == nil {
-			_ = proc.Signal(syscall.SIGTERM)
-		}
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) && harness.ProcessAlive(info.PID) {
-			time.Sleep(40 * time.Millisecond)
-		}
-		if harness.ProcessAlive(info.PID) {
-			if proc, perr := os.FindProcess(info.PID); perr == nil {
-				_ = proc.Signal(syscall.SIGKILL)
-			}
-			time.Sleep(80 * time.Millisecond)
-		}
-	}
-	web.RemoveServeInfoIfPID(root, info.PID)
+	wasRunning := stopServeProcess(root, info)
 	if p.bools["--json"] {
 		return json.NewEncoder(a.Out).Encode(map[string]any{"stopped": true, "was_running": wasRunning, "pid": info.PID})
 	}
