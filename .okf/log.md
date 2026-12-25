@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-25
+* 09:24 **Fix**: Release v0.28.2: emit empty JSON arrays for cleared inbox/board snapshots, reconcile passed dialogs on live inspect/answer and ended-task asks, and auto-restart outdated loopback serve daemons on version upgrades.
+
 ## 2026-12-22
 * 16:57 **Update**: Released v0.28.0 with agy direct-send defaults (msg_queue=false, deliver_when_busy=true), runtime per-harness config (harness.<name>.msg-queue|deliver-when-busy|batch-window), and interactive config edit TUI.
 * 16:48 **Update**: Disabled harness-ops msg auto-queue and idle-wait gating for agy by default (msg_queue=false, deliver_when_busy=true), added per-harness runtime config keys (harness.<name>.msg-queue|deliver-when-busy|batch-window), config keys/harness subcommands, and interactive config edit TUI.
