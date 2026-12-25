@@ -86,6 +86,13 @@ func (c *ControlPlane) Board() *BoardStore      { return NewBoardStore(c.Root, c
 func (c *ControlPlane) Inbox() *InboxStore      { return NewInboxStore(c.Root, c.Clock) }
 func (c *ControlPlane) Channels() *ChannelStore { return NewChannelStore(c.Root, c.Clock) }
 
+func (c *ControlPlane) now() float64 {
+	if c.Clock != nil {
+		return c.Clock.Now()
+	}
+	return RealClock{}.Now()
+}
+
 func (c *ControlPlane) newTasks(b term.Backend, sender *term.Pane) *Tasks {
 	return &Tasks{
 		Reg:                 c.Registry(),
@@ -493,7 +500,7 @@ func (c *ControlPlane) SnapshotWithOpts(opts SnapshotOpts) (ControlSnapshot, err
 	if err != nil {
 		return ControlSnapshot{}, err
 	}
-	var board []*BoardItem
+	board := []*BoardItem{}
 	for _, it := range boardAll {
 		if !opts.IncludeDoneBoard && it.Status == "done" {
 			continue
@@ -507,6 +514,12 @@ func (c *ControlPlane) SnapshotWithOpts(opts SnapshotOpts) (ControlSnapshot, err
 	var warns []string
 	if opts.IncludeFleet {
 		fleet, warns = c.ListAllPanes()
+		if fleet == nil {
+			fleet = []FleetPaneInfo{}
+		}
+	}
+	if inbox == nil {
+		inbox = []UnifiedInboxItem{}
 	}
 	if coords == nil {
 		coords = []*Coordinator{}
@@ -647,19 +660,23 @@ func (c *ControlPlane) InspectDialog(target string) (*DialogInspectResult, error
 	}
 	paneID := target
 	backend := ""
+	leaseID := ""
 	var ref map[string]string
 	if d, err := c.Registry().Read(); err == nil && d != nil {
 		if j := d.Jobs[target]; j != nil {
 			if l := d.Leases[j.Lease]; l != nil && l.Pane != "" {
 				paneID = l.Pane
+				leaseID = l.ID
 				ref = copyMap(l.Ref)
 			}
 		} else if l := d.Leases[target]; l != nil && l.Pane != "" {
 			paneID = l.Pane
+			leaseID = l.ID
 			ref = copyMap(l.Ref)
 		} else if sc := d.Scopes[target]; sc != nil {
 			if l := d.Leases[sc.Lease]; l != nil && l.Pane != "" {
 				paneID = l.Pane
+				leaseID = l.ID
 				ref = copyMap(l.Ref)
 			}
 		} else {
@@ -667,6 +684,7 @@ func (c *ControlPlane) InspectDialog(target string) (*DialogInspectResult, error
 				if sc != nil && sc.Name == target {
 					if l := d.Leases[sc.Lease]; l != nil && l.Pane != "" {
 						paneID = l.Pane
+						leaseID = l.ID
 						ref = copyMap(l.Ref)
 					}
 					break
@@ -681,12 +699,46 @@ func (c *ControlPlane) InspectDialog(target string) (*DialogInspectResult, error
 	if err != nil {
 		return nil, err
 	}
-	lines, err := b.Capture(p, 40)
+	at := c.now()
+	lines, err := b.Capture(p, screenLines(p))
 	if err != nil {
 		return nil, err
 	}
 	prof := ForProcess(p.Process)
 	dlg := readPaneDialog(b, p, prof, lines)
+
+	// Reconcile stale DialogMark when the live screen proves the dialog passed or changed.
+	if dNow, rerr := c.Registry().Read(); rerr == nil && dNow != nil {
+		var cl *Lease
+		if leaseID != "" {
+			cl = dNow.Leases[leaseID]
+		}
+		if cl == nil {
+			cl = activeLeaseForPane(dNow, p.ID, b.ServerRef())
+		}
+		cleared := dlg == nil && (isShell(p.Process) || (prof.ReadInput != nil && prof.ReadInput(lines) != nil))
+		replaced := dlg != nil && cl != nil && cl.Dialog != nil && cl.Dialog.Fingerprint != dlg.Fingerprint
+		if cl != nil && cl.State == "active" && cl.Dialog != nil && at >= cl.AnsweredAt && (cleared || replaced) {
+			targetLeaseID := cl.ID
+			_ = c.Registry().Update(func(data *Data) error {
+				l := data.Leases[targetLeaseID]
+				if l == nil || l.State != "active" || l.Dialog == nil || at < l.AnsweredAt {
+					return nil
+				}
+				if cleared {
+					l.Dialog = nil
+				} else if replaced {
+					l.Dialog = &DialogMark{
+						Fingerprint: dlg.Fingerprint,
+						Question:    dlg.Question,
+						Since:       c.now(),
+					}
+				}
+				return nil
+			})
+		}
+	}
+
 	tail := lines
 	if len(tail) > 24 {
 		tail = tail[len(tail)-24:]

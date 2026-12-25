@@ -428,7 +428,7 @@ func (s *BoardStore) List(project, status string) ([]*BoardItem, error) {
 		return nil, err
 	}
 	proj := cleanProject(project)
-	var out []*BoardItem
+	out := []*BoardItem{}
 	for _, it := range d.Items {
 		if proj != "" && !sameProject(it.Project, proj) {
 			continue

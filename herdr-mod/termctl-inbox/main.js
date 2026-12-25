@@ -111,6 +111,7 @@ export default class TermctlInbox extends View {
 
     // Server / SSE state
     this.serverInfo = null; // { url, addr, token, pid }
+    this.ensuredOnce = false;
     this.sseConnected = false;
     this.sseHandle = null;
     this.streamLoopActive = false;
@@ -174,12 +175,20 @@ export default class TermctlInbox extends View {
     }
   }
 
+  parseArray(raw, fallback = []) {
+    try {
+      const v = JSON.parse(raw);
+      if (Array.isArray(v)) return v;
+      if (v === null) return [];
+    } catch (_) {}
+    return Array.isArray(fallback) ? fallback : [];
+  }
+
   stateDir() {
     return `${home()}/.local/state/termctl`;
   }
 
-  async ensureServer() {
-    // Fast path: reuse healthy serve.json without spawning a subprocess.
+  async readHealthyServeInfo() {
     try {
       const raw = await readTextFile(`${this.stateDir()}/serve.json`);
       if (raw) {
@@ -194,8 +203,17 @@ export default class TermctlInbox extends View {
         }
       }
     } catch (_) {}
+    return null;
+  }
 
-    // Ask harness-ops to ensure the singleton loopback server is running.
+  async ensureServer() {
+    // Fast path after initial version check: reuse healthy serve.json without spawning a subprocess.
+    if (this.ensuredOnce) {
+      const existing = await this.readHealthyServeInfo();
+      if (existing) return existing;
+    }
+
+    // Ask harness-ops to ensure the singleton loopback server is running on the current binary version.
     let res = await this.runOps(["serve", "ensure", "--json"]);
     if (!res || res.code !== 0) {
       // Fallback for older binary path if PATH binary lacks `serve ensure`.
@@ -206,10 +224,11 @@ export default class TermctlInbox extends View {
     if (res && res.code === 0 && res.stdout) {
       const info = this.parseJSON(res.stdout, null);
       if (info && info.url && parseEndpoint(info.url)) {
+        this.ensuredOnce = true;
         return info;
       }
     }
-    return null;
+    return this.readHealthyServeInfo();
   }
 
   authHeaders(extra = {}) {
@@ -643,10 +662,10 @@ export default class TermctlInbox extends View {
     }
     const results = await Promise.all(calls);
     const [inRes, bdRes, coRes, flRes] = results;
-    if (inRes && inRes.code === 0 && inRes.stdout) this.inbox = this.parseJSON(inRes.stdout, this.inbox);
-    if (bdRes && bdRes.code === 0 && bdRes.stdout) this.board = this.parseJSON(bdRes.stdout, this.board);
-    if (coRes && coRes.code === 0 && coRes.stdout) this.coordinators = this.parseJSON(coRes.stdout, this.coordinators);
-    if (flRes && flRes.code === 0 && flRes.stdout) this.fleet = this.parseJSON(flRes.stdout, this.fleet);
+    if (inRes && inRes.code === 0 && inRes.stdout) this.inbox = this.parseArray(inRes.stdout, this.inbox);
+    if (bdRes && bdRes.code === 0 && bdRes.stdout) this.board = this.parseArray(bdRes.stdout, this.board);
+    if (coRes && coRes.code === 0 && coRes.stdout) this.coordinators = this.parseArray(coRes.stdout, this.coordinators);
+    if (flRes && flRes.code === 0 && flRes.stdout) this.fleet = this.parseArray(flRes.stdout, this.fleet);
     const failed = results.find((r) => r && r.code !== 0);
     this.err = failed ? (failed.stderr || "harness-ops error") : null;
     this.afterDataUpdated(cx);
@@ -654,9 +673,9 @@ export default class TermctlInbox extends View {
 
   applySnapshot(snap, cx) {
     if (!snap || typeof snap !== "object") return;
-    if (Array.isArray(snap.inbox)) this.inbox = snap.inbox;
-    if (Array.isArray(snap.board)) this.board = snap.board;
-    if (snap.fleet_included && Array.isArray(snap.fleet)) this.fleet = snap.fleet;
+    if ("inbox" in snap) this.inbox = Array.isArray(snap.inbox) ? snap.inbox : [];
+    if ("board" in snap) this.board = Array.isArray(snap.board) ? snap.board : [];
+    if (snap.fleet_included) this.fleet = Array.isArray(snap.fleet) ? snap.fleet : [];
     this.coordinators = Array.isArray(snap.coordinators) ? snap.coordinators : [];
     this.scopes = Array.isArray(snap.scopes) ? snap.scopes : [];
     this.tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
@@ -671,6 +690,17 @@ export default class TermctlInbox extends View {
     const pending = this.inbox.filter((x) => x.status === "pending");
     setBadge(pending.length > 0 ? String(pending.length) : null);
     this.publishSharedState();
+
+    // Prune resolved dialog cache entries so recurring fingerprints re-inspect cleanly.
+    const activeDlgKeys = new Set();
+    for (const item of pending) {
+      if (item.source === "dialog" && item.dialog && item.dialog.target && item.dialog.fingerprint) {
+        activeDlgKeys.add(`${item.dialog.target}:${item.dialog.fingerprint}`);
+      }
+    }
+    for (const k of Object.keys(this.dialogCache)) {
+      if (!activeDlgKeys.has(k)) delete this.dialogCache[k];
+    }
 
     // Auto-inspect any pending dialog cards not yet cached for this fingerprint.
     if (this.serverInfo && this.serverInfo.url) {
@@ -780,6 +810,9 @@ export default class TermctlInbox extends View {
       try {
         const data = await this.apiFetch(`/api/dialogs/${encodeURIComponent(target)}/inspect`);
         this.dialogCache[key] = { loading: false, data, err: null };
+        if (!data || !data.dialog) {
+          this.scheduleRefresh(cx, 40);
+        }
       } catch (e) {
         this.dialogCache[key] = { loading: false, data: null, err: String(e.message || e) };
       }
@@ -2665,6 +2698,7 @@ export default class TermctlInbox extends View {
           )
           .child(
             this.btn(t, "refresh-btn", this.loading ? "..." : "Refresh", false, (cx) => {
+              this.dialogCache = {};
               this.refreshSnapshot(cx, this.tab === "command" || this.isMissionMode());
               if (this.tab === "pulse" || this.isMissionMode()) {
                 this.refreshPulse(cx);

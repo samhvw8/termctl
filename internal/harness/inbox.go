@@ -352,7 +352,7 @@ func (s *InboxStore) List(includeAll bool, project string) ([]*AskItem, error) {
 		return nil, err
 	}
 	proj := cleanProject(project)
-	var out []*AskItem
+	out := []*AskItem{}
 	for _, it := range d.Items {
 		if !includeAll && it.Status != "pending" {
 			continue
@@ -710,8 +710,25 @@ func (s *InboxStore) UnifiedInbox(reg *Registry, includeAll bool, project string
 	if err != nil {
 		return nil, err
 	}
-	var out []UnifiedInboxItem
+	var d *Data
+	if reg != nil {
+		d, err = reg.Read()
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := []UnifiedInboxItem{}
 	for _, it := range asks {
+		if it.Status == "pending" && d != nil && it.TaskID != "" {
+			if j := d.Jobs[it.TaskID]; j != nil && (j.Closed || (j.Status != "running" && j.Status != "blocked")) {
+				if updated, derr := s.Dismiss(it.ID, "task-ended"); derr == nil && updated != nil {
+					it = updated
+				}
+				if !includeAll && it.Status != "pending" {
+					continue
+				}
+			}
+		}
 		out = append(out, UnifiedInboxItem{
 			Source:    "ask",
 			ID:        it.ID,
@@ -733,11 +750,7 @@ func (s *InboxStore) UnifiedInbox(reg *Registry, includeAll bool, project string
 			Ask:       it,
 		})
 	}
-	if reg != nil {
-		d, err := reg.Read()
-		if err != nil {
-			return nil, err
-		}
+	if d != nil {
 		proj := cleanProject(project)
 		for _, id := range sortedLeaseIDs(d) {
 			l := d.Leases[id]
@@ -765,7 +778,7 @@ func (s *InboxStore) UnifiedInbox(reg *Registry, includeAll bool, project string
 			}
 			var taskID string
 			if l.Job != "" {
-				if j := d.Jobs[l.Job]; j != nil {
+				if j := d.Jobs[l.Job]; j != nil && !j.Closed && j.Status == "running" {
 					taskID = j.ID
 					target = j.ID
 					if j.Title != "" {
@@ -919,6 +932,7 @@ func ResolveDialogOperator(
 	}
 	ops := NewOps(b, nil, clock, reg.Root)
 	ops.From = "operator"
+	at := clock.Now()
 	res, err := ops.Answer(p, opts)
 	if res != nil {
 		_ = reg.Update(func(data *Data) error {
@@ -935,6 +949,32 @@ func ResolveDialogOperator(
 					cl.Dialog = nil
 				}
 				cl.AnsweredAt = now
+			}
+			return nil
+		})
+	} else if hasCode(err, term.CodeDialog) {
+		liveDlg, rerr := ops.ReadDialog(p)
+		_ = reg.Update(func(data *Data) error {
+			now := clock.Now()
+			var cl *Lease
+			if leaseID != "" {
+				cl = data.Leases[leaseID]
+			}
+			if cl == nil {
+				cl = activeLeaseForPane(data, p.ID, b.ServerRef())
+			}
+			if cl == nil || cl.State != "active" || cl.Dialog == nil || at < cl.AnsweredAt {
+				return nil
+			}
+			if opts.Expect != "" && cl.Dialog.Fingerprint != opts.Expect {
+				return nil
+			}
+			if rerr == nil && liveDlg != nil {
+				if cl.Dialog.Fingerprint != liveDlg.Fingerprint {
+					cl.Dialog = &DialogMark{Fingerprint: liveDlg.Fingerprint, Question: liveDlg.Question, Since: now}
+				}
+			} else if rerr == nil && liveDlg == nil {
+				cl.Dialog = nil
 			}
 			return nil
 		})

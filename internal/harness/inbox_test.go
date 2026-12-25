@@ -209,3 +209,74 @@ func TestControlPlaneDeliverAndSendWithoutSender(t *testing.T) {
 		t.Fatalf("expected operator tag on SendPane, got %v", texts)
 	}
 }
+
+func TestUnifiedInboxClearsPassedDialogOnOperatorAnswerAndOrphanedTaskAsk(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.mustNew(t, nil, NewOpts{Title: "passed dialog task"})
+	pane := r.b.Panes[len(r.b.Panes)-1]
+	pane.Process = "claude"
+	// Lease carries a stale DialogMark, but the dialog already passed on screen.
+	if err := r.reg.Update(func(d *Data) error {
+		l := d.Leases[d.Jobs[x.ID].Lease]
+		l.Dialog = &DialogMark{
+			Fingerprint: "fp-old",
+			Question:    "Run rm -rf build/?",
+			Since:       r.clock.Now(),
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.b.State[x.Pane].Dialog = nil
+	r.b.State[x.Pane].Input = ""
+
+	res, _, err := ResolveDialogOperator(
+		r.reg,
+		func(string, map[string]string) (term.Backend, error) { return r.b, nil },
+		x.ID,
+		AnswerOpts{Deny: true, Expect: "fp-old"},
+		r.clock,
+	)
+	if res != nil || !hasCode(err, term.CodeDialog) {
+		t.Fatalf("expected CodeDialog when dialog already passed, got res=%+v err=%v", res, err)
+	}
+	is := NewInboxStore(r.reg.Root, r.clock)
+	afterDeny, err := is.UnifiedInbox(r.reg, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterDeny == nil || len(afterDeny) != 0 {
+		t.Fatalf("expected empty non-nil inbox after stale dialog cleared, got %#v", afterDeny)
+	}
+
+	// Case B: Pending AskItem tied to a finished/done task is auto-dismissed on UnifiedInbox.
+	if err := r.reg.Update(func(d *Data) error {
+		d.Jobs[x.ID].Status = "done"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	orphaned, err := is.Ask(AskOpts{
+		Title:   "Old task question",
+		TaskID:  x.ID,
+		Project: r.owner.Folder,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := is.UnifiedInbox(r.reg, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items == nil || len(items) != 0 {
+		t.Fatalf("expected orphaned ask to be auto-dismissed, got %#v", items)
+	}
+	gotAsk, err := is.Get(orphaned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAsk.Status != "dismissed" {
+		t.Fatalf("expected orphaned ask status=dismissed, got %q", gotAsk.Status)
+	}
+}

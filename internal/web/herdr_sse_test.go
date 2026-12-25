@@ -362,3 +362,131 @@ func TestCoordinatorMultiHierarchyAPI(t *testing.T) {
 		t.Fatalf("expected single lead swap to %s, got: %+v", p2, coords)
 	}
 }
+
+func TestEmptyInboxAndBoardEmitEmptySnapshotArrays(t *testing.T) {
+	t.Parallel()
+	cp, b, p := testControlPlane(t)
+	b.State[p.ID].Dialog = &termtest.Dialog{
+		Body:     "Run rm -rf tmp/?",
+		Options:  []string{"Yes", "No"},
+		Selected: 1,
+	}
+	lines, err := b.Capture(p, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlg := harness.ForProcess("claude").ReadDialog(lines)
+	if dlg == nil {
+		t.Fatal("expected claude dialog on fake pane")
+	}
+	if err := cp.Registry().Update(func(d *harness.Data) error {
+		d.Leases["l-dlg"] = &harness.Lease{
+			ID:      "l-dlg",
+			Owner:   "fake:99",
+			Pane:    p.ID,
+			Scope:   "s-dlg",
+			State:   "active",
+			Harness: "claude",
+			Started: 4900,
+			Dialog: &harness.DialogMark{
+				Fingerprint: dlg.Fingerprint,
+				Question:    dlg.Question,
+				Since:       5000,
+			},
+		}
+		d.Scopes["s-dlg"] = &harness.Scope{
+			ID:      "s-dlg",
+			Name:    "dlg-scope",
+			Project: "/repo/demo",
+			Lease:   "l-dlg",
+			Created: 4900,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	asked, err := cp.Inbox().Ask(harness.AskOpts{
+		Title:   "Approve deploy?",
+		Project: "/repo/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := cp.Board().Post(harness.BoardPostOpts{
+		Title:   "Fix widget",
+		Oracle:  "go test ./...",
+		Project: "/repo/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(Config{Listen: "127.0.0.1:0", Token: "tok-empty"}, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	doGet := func(path string) string {
+		t.Helper()
+		req := httptest.NewRequest("GET", "http://127.0.0.1"+path, nil)
+		req.Header.Set("Authorization", "Bearer tok-empty")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s: status=%d body=%s", path, rr.Code, rr.Body.String())
+		}
+		return rr.Body.String()
+	}
+
+	// Initially snapshot contains both inbox items (dialog + ask) and 1 board item.
+	rawBefore := doGet("/api/snapshot?fleet=1")
+	var snapBefore harness.ControlSnapshot
+	if err := json.Unmarshal([]byte(rawBefore), &snapBefore); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapBefore.Inbox) != 2 || len(snapBefore.Board) != 1 {
+		t.Fatalf("before: got inbox=%d board=%d, want 2 and 1", len(snapBefore.Inbox), len(snapBefore.Board))
+	}
+
+	// Simulate user answering the dialog directly in the terminal (input line returns).
+	b.State[p.ID].Dialog = nil
+	b.State[p.ID].Input = ""
+
+	// Inspecting the dialog must return dialog:null AND clear the stale DialogMark in registry.json.
+	rawInspect := doGet("/api/dialogs/dlg-scope/inspect")
+	var insp harness.DialogInspectResult
+	if err := json.Unmarshal([]byte(rawInspect), &insp); err != nil {
+		t.Fatal(err)
+	}
+	if insp.Dialog != nil {
+		t.Fatalf("expected nil dialog after passing in terminal, got %+v", insp.Dialog)
+	}
+	dAfterInspect, err := cp.Registry().Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dAfterInspect.Leases["l-dlg"].Dialog != nil {
+		t.Fatalf("expected InspectDialog to clear stale DialogMark, still got %+v", dAfterInspect.Leases["l-dlg"].Dialog)
+	}
+
+	// Dismiss the ask and complete the board item.
+	if _, err := cp.DismissAsk(asked.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cp.ReleaseBoard(item.ID, "done", "verified"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty inbox and board must serialize as [] (never null), so clients clear stale UI state.
+	rawAfter := doGet("/api/snapshot?fleet=1")
+	if !strings.Contains(rawAfter, `"inbox":[]`) {
+		t.Fatalf("expected empty inbox array in snapshot JSON, got: %s", rawAfter)
+	}
+	if !strings.Contains(rawAfter, `"board":[]`) {
+		t.Fatalf("expected empty board array in snapshot JSON, got: %s", rawAfter)
+	}
+	if strings.Contains(rawAfter, `"fleet":null`) {
+		t.Fatalf("expected non-null fleet array when fleet=1, got: %s", rawAfter)
+	}
+}
