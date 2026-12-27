@@ -3,4 +3,5 @@ build/
 .env*
 .DS_Store
 .codegraph/
+.panograph/
 *.log
