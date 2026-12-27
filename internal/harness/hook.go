@@ -43,6 +43,13 @@ type hookState struct {
 	RestoredAt      float64 `json:"restored_at"`
 }
 
+type funcClock struct {
+	now func() float64
+}
+
+func (c funcClock) Now() float64 { return c.now() }
+func (funcClock) Sleep(float64)  {}
+
 type hookRoleKind int
 
 const (
@@ -51,6 +58,7 @@ const (
 	hookRoleSubCoordinator
 	hookRoleAreaLead
 	hookRoleManagedWorker
+	hookRoleFactoryWorker
 )
 
 type hookRole struct {
@@ -66,6 +74,7 @@ type hookRole struct {
 	taskID         string
 	taskTitle      string
 	scopeName      string
+	boardClaims    []*BoardItem
 }
 
 var (
@@ -111,7 +120,8 @@ func RunHook(event string, raw []byte, opts HookOpts) (string, error) {
 		// Fail-open so a hook never blocks a user session.
 		return "", nil
 	}
-	role := resolveHookRole(d, paneID, envRef)
+	boardData, _ := NewBoardStore(root, funcClock{now: now}).Read()
+	role := resolveHookRole(d, boardData, paneID, envRef)
 	if role.kind == hookRoleNone {
 		return "", nil
 	}
@@ -281,8 +291,37 @@ func formatScopeEntry(s *Scope, l *Lease, includeTarget bool) string {
 	}
 }
 
-func resolveHookRole(d *Data, paneID string, envRef map[string]string) hookRole {
+func resolveActiveBoardClaims(board *BoardData, paneID, taskID, scopeName string) []*BoardItem {
+	if board == nil {
+		return nil
+	}
+	var claims []*BoardItem
+	for _, it := range board.Items {
+		if it == nil || it.Status != "claimed" || it.Claim == nil {
+			continue
+		}
+		matched := it.Claim.Owner == paneID ||
+			(taskID != "" && (it.Claim.TaskID == taskID || it.Claim.Owner == taskID)) ||
+			(scopeName != "" && it.Claim.Owner == scopeName)
+		if matched {
+			claims = append(claims, it)
+		}
+	}
+	sort.Slice(claims, func(i, j int) bool {
+		return claims[i].ID < claims[j].ID
+	})
+	return claims
+}
+
+func resolveHookRole(d *Data, board *BoardData, paneID string, envRef map[string]string) hookRole {
+	if d == nil && board == nil {
+		return hookRole{}
+	}
 	if d == nil {
+		claims := resolveActiveBoardClaims(board, paneID, "", "")
+		if len(claims) > 0 {
+			return hookRole{kind: hookRoleFactoryWorker, boardClaims: claims}
+		}
 		return hookRole{}
 	}
 	var heldLease *Lease
@@ -293,6 +332,19 @@ func resolveHookRole(d *Data, paneID string, envRef map[string]string) hookRole 
 			}
 		}
 	}
+	heldTaskID := ""
+	heldScopeName := ""
+	if heldLease != nil {
+		if heldLease.Job != "" {
+			heldTaskID = heldLease.Job
+		}
+		if heldLease.Scope != "" {
+			if s := d.Scopes[heldLease.Scope]; s != nil {
+				heldScopeName = strings.TrimSpace(s.Name)
+			}
+		}
+	}
+	claims := resolveActiveBoardClaims(board, paneID, heldTaskID, heldScopeName)
 
 	ownedScopes := make([]string, 0)
 	allActiveScopes := make([]string, 0)
@@ -373,13 +425,14 @@ func resolveHookRole(d *Data, paneID string, envRef map[string]string) hookRole 
 	if c := d.Coordinators[paneID]; c != nil && envMatchesRef(c.Ref, envRef) {
 		if c.Lead {
 			return hookRole{
-				kind:      hookRoleLeadRouter,
-				name:      strings.TrimSpace(c.Name),
-				project:   c.Project,
-				note:      c.Note,
-				subCoords: formatCoords(allOtherCoords),
-				leads:     allActiveScopes,
-				openTasks: openTasks,
+				kind:        hookRoleLeadRouter,
+				name:        strings.TrimSpace(c.Name),
+				project:     c.Project,
+				note:        c.Note,
+				subCoords:   formatCoords(allOtherCoords),
+				leads:       allActiveScopes,
+				openTasks:   openTasks,
+				boardClaims: claims,
 			}
 		}
 		reportsTo := strings.TrimSpace(c.Parent)
@@ -396,15 +449,17 @@ func resolveHookRole(d *Data, paneID string, envRef map[string]string) hookRole 
 			subCoords:      formatCoords(directChildCoords),
 			leads:          ownedScopes,
 			openTasks:      openTasks,
+			boardClaims:    claims,
 		}
 	}
 	// 2. Implicit sub-coordinator: not itself leased, owns >= 1 active SubDepth>=1 scope or child coordinator.
 	if heldLease == nil && (hasLeadScope || len(directChildCoords) > 0) {
 		return hookRole{
-			kind:      hookRoleSubCoordinator,
-			subCoords: formatCoords(directChildCoords),
-			leads:     ownedScopes,
-			openTasks: openTasks,
+			kind:        hookRoleSubCoordinator,
+			subCoords:   formatCoords(directChildCoords),
+			leads:       ownedScopes,
+			openTasks:   openTasks,
+			boardClaims: claims,
 		}
 	}
 	// 3. Area lead: active lease held by this pane with SubDepth >= 1.
@@ -436,9 +491,10 @@ func resolveHookRole(d *Data, paneID string, envRef map[string]string) hookRole 
 			reportsTo:      heldLease.Owner,
 			reportsToLabel: formatOwnerLabel(d, heldLease.Owner),
 			openTasks:      openTasks,
+			boardClaims:    claims,
 		}
 	}
-	// 4. Managed leaf worker: active lease with SubDepth == 0 and active Owner (restore-only).
+	// 4. Managed leaf worker: active lease with SubDepth == 0 and active Owner (restore-only unless holding a board claim).
 	if heldLease != nil && heldLease.SubDepth == 0 && heldLease.Owner != "" {
 		taskID := ""
 		taskTitle := ""
@@ -464,6 +520,14 @@ func resolveHookRole(d *Data, paneID string, envRef map[string]string) hookRole 
 			taskID:         taskID,
 			taskTitle:      taskTitle,
 			scopeName:      scopeName,
+			boardClaims:    claims,
+		}
+	}
+	// 5. Standalone factory worker: no coordinator/lead/worker role, but holds active board claim(s).
+	if len(claims) > 0 {
+		return hookRole{
+			kind:        hookRoleFactoryWorker,
+			boardClaims: claims,
 		}
 	}
 	return hookRole{}
@@ -475,6 +539,44 @@ func parseNoteFromAbout(about string) string {
 		return ""
 	}
 	return strings.TrimSpace(m[1])
+}
+
+func formatFactoryClaimLines(claims []*BoardItem) string {
+	var b strings.Builder
+	for _, it := range claims {
+		paths := "declared scope"
+		if it.Claim != nil && len(it.Claim.Paths) > 0 {
+			paths = strings.Join(it.Claim.Paths, ", ")
+		} else if len(it.Paths) > 0 {
+			paths = strings.Join(it.Paths, ", ")
+		}
+		title := strings.TrimSpace(it.Title)
+		if title != "" {
+			fmt.Fprintf(&b, "- %s (%s) | paths: %s | oracle: %s\n", it.ID, title, paths, it.Oracle)
+		} else {
+			fmt.Fprintf(&b, "- %s | paths: %s | oracle: %s\n", it.ID, paths, it.Oracle)
+		}
+	}
+	return b.String()
+}
+
+func renderFactoryAnchor(claims []*BoardItem) string {
+	if len(claims) == 0 {
+		return ""
+	}
+	first := claims[0]
+	paths := "declared scope"
+	if first.Claim != nil && len(first.Claim.Paths) > 0 {
+		paths = strings.Join(first.Claim.Paths, ", ")
+	} else if len(first.Paths) > 0 {
+		paths = strings.Join(first.Paths, ", ")
+	}
+	extra := ""
+	if len(claims) > 1 {
+		extra = fmt.Sprintf(" (+%d more claims)", len(claims)-1)
+	}
+	return fmt.Sprintf("[factory:%s] Stay inside claimed paths (%s); verify oracle before `harness-ops board release %s --status verify` (skill: software-factory).%s",
+		first.ID, paths, first.ID, extra)
 }
 
 func renderFullRestore(r hookRole, isAgy bool) string {
@@ -492,9 +594,9 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 			b.WriteString("In agy: use harness-ops to route project work to visible sub-coordinators and area leads (or warm reused workers); use native swarm (workspace: \"share\") only for short-lived, non-reused councils, reviews, or quick isolated slices.\n")
 		}
 		if r.note != "" {
-			fmt.Fprintf(&b, "Recover: read %s and skills/agent-ops/meta-coordinator.md, then run `harness-ops coordinator status --all`, `harness-ops scope ls --tree`, and `harness-ops resume .`.\n", r.note)
+			fmt.Fprintf(&b, "Recover: load skill meta-coordinator, read %s, then run `harness-ops coordinator status --all`, `harness-ops scope ls --tree`, and `harness-ops resume .`.\n", r.note)
 		} else {
-			b.WriteString("Recover: read skills/agent-ops/meta-coordinator.md, then run `harness-ops coordinator status --all`, `harness-ops scope ls --tree`, and `harness-ops resume .`.\n")
+			b.WriteString("Recover: load skill meta-coordinator, then run `harness-ops coordinator status --all`, `harness-ops scope ls --tree`, and `harness-ops resume .`.\n")
 		}
 		fmt.Fprintf(&b, "Sub-coordinators: %s\n", formatListCapped(r.subCoords, 8))
 		fmt.Fprintf(&b, "Active leads: %s\n", formatListCapped(r.leads, 8))
@@ -514,9 +616,9 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 			b.WriteString("In agy: use native swarm (workspace: \"share\") for short-lived, non-reused councils, reviews, or quick parallel workers; use harness-ops for long-term leads and warm reused workers.\n")
 		}
 		if r.note != "" {
-			fmt.Fprintf(&b, "Recover: read %s and skills/agent-ops/meta-coordinator.md, then run `harness-ops resume .` and `harness-ops scope ls --tree`.\n", r.note)
+			fmt.Fprintf(&b, "Recover: load skill meta-coordinator, read %s, then run `harness-ops resume .` and `harness-ops scope ls --tree`.\n", r.note)
 		} else {
-			b.WriteString("Recover: read skills/agent-ops/meta-coordinator.md, then run `harness-ops resume .` and `harness-ops scope ls --tree`.\n")
+			b.WriteString("Recover: load skill meta-coordinator, then run `harness-ops resume .` and `harness-ops scope ls --tree`.\n")
 		}
 		if r.reportsTo != "" {
 			fmt.Fprintf(&b, "Reports to: %s. Report milestones with `harness-ops report \"<summary>\" --notify` (or `harness-ops send %s \"...\"`).\n", r.reportsToLabel, r.reportsTo)
@@ -541,9 +643,9 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 			b.WriteString("In agy: use native swarm (workspace: \"share\") for short-lived, non-reused councils, reviews, or quick parallel implementations; use harness-ops for warm reused workers.\n")
 		}
 		if r.note != "" {
-			fmt.Fprintf(&b, "Recover: read %s and skills/agent-ops/meta-coordinator.md (## Coordinators), then run `harness-ops resume %s`.\n", r.note, r.name)
+			fmt.Fprintf(&b, "Recover: load skill meta-coordinator (## Coordinators), read %s, then run `harness-ops resume %s`.\n", r.note, r.name)
 		} else {
-			fmt.Fprintf(&b, "Recover: read skills/agent-ops/meta-coordinator.md (## Coordinators), then run `harness-ops resume %s`.\n", r.name)
+			fmt.Fprintf(&b, "Recover: load skill meta-coordinator (## Coordinators), then run `harness-ops resume %s`.\n", r.name)
 		}
 		if r.reportsToLabel != "" {
 			fmt.Fprintf(&b, "Reports to: %s. Report milestones with `harness-ops report \"<summary>\" --notify`.\n", r.reportsToLabel)
@@ -574,10 +676,23 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 		} else {
 			b.WriteString("Report: `harness-ops report \"<summary>\" --notify` for milestones and completion.\n")
 		}
+		b.WriteString("Skill: load agent-ops if you need pane messaging or task commands.\n")
+		if len(r.boardClaims) > 0 {
+			b.WriteString("Active factory claims:\n")
+			b.WriteString(formatFactoryClaimLines(r.boardClaims))
+			b.WriteString("Factory skill: load skill software-factory.\n")
+		}
 		if r.note != "" {
 			fmt.Fprintf(&b, "Note: %s\n", r.note)
 		}
 		b.WriteString("</managed-worker-restore>")
+	case hookRoleFactoryWorker:
+		b.WriteString("<factory-worker-restore>\n")
+		b.WriteString("Role: FACTORY WORKER holding active claim(s). Context was compacted or restarted.\n")
+		b.WriteString(formatFactoryClaimLines(r.boardClaims))
+		firstID := r.boardClaims[0].ID
+		fmt.Fprintf(&b, "Recover: load skill software-factory, run `harness-ops board show %s`, stay inside claimed paths, renew before TTL expiry if needed, and release with `harness-ops board release %s --status verify --summary \"...\" --evidence \"...\"` once the oracle passes.\n", firstID, firstID)
+		b.WriteString("</factory-worker-restore>")
 	}
 	return b.String()
 }
@@ -593,7 +708,7 @@ func renderCompactAnchor(r hookRole, isAgy bool) string {
 		if r.note != "" {
 			notePart = " Note: " + r.note
 		}
-		return fmt.Sprintf("[lead-router] Route each job to the matching project's sub-coordinator or area lead (spawn/attach via harness-ops if none; never implement/edit/batch inline%s).%s | Sub-coords: %s | Leads: %s",
+		return fmt.Sprintf("[lead-router] Route each job to the matching project's sub-coordinator or area lead (spawn/attach via harness-ops if none; never implement/edit/batch inline%s; skill: meta-coordinator).%s | Sub-coords: %s | Leads: %s",
 			swarmHint, notePart, formatListCapped(r.subCoords, 8), formatListCapped(r.leads, 8))
 	case hookRoleSubCoordinator:
 		tag := "[meta-coordinator]"
@@ -612,16 +727,21 @@ func renderCompactAnchor(r hookRole, isAgy bool) string {
 		if r.reportsToLabel != "" {
 			extra += " | Report up -> " + r.reportsToLabel
 		}
-		return fmt.Sprintf("%s Delegate multi-step, editing, or waiting work (leads/workers%s). Only do fast reads/checks/routing yourself.%s%s", tag, swarmHint, notePart, extra)
+		return fmt.Sprintf("%s Delegate multi-step, editing, or waiting work (leads/workers%s). Only do fast reads/checks/routing yourself (skill: meta-coordinator).%s%s", tag, swarmHint, notePart, extra)
 	case hookRoleAreaLead:
 		reportPart := "Report milestones with harness-ops report \"...\" --notify."
 		if r.reportsToLabel != "" {
 			reportPart = fmt.Sprintf("Report milestones to %s with harness-ops report \"...\" --notify.", r.reportsToLabel)
 		}
-		return fmt.Sprintf("[area-lead:%s] Coordinate and delegate work (harness-ops for warm/reused workers%s). Only do fast reads/checks yourself. %s", r.name, swarmHint, reportPart)
+		return fmt.Sprintf("[area-lead:%s] Coordinate and delegate work (harness-ops for warm/reused workers%s; skill: meta-coordinator). Only do fast reads/checks yourself. %s", r.name, swarmHint, reportPart)
 	case hookRoleManagedWorker:
-		// Restore-only: zero per-prompt tokens for leaf workers.
+		if len(r.boardClaims) > 0 {
+			return renderFactoryAnchor(r.boardClaims)
+		}
+		// Restore-only: zero per-prompt tokens for ordinary leaf workers.
 		return ""
+	case hookRoleFactoryWorker:
+		return renderFactoryAnchor(r.boardClaims)
 	default:
 		return ""
 	}

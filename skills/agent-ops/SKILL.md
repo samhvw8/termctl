@@ -1,7 +1,7 @@
 ---
 name: agent-ops
-description: "Find, message and manage other agent sessions (Claude Code, omp, agy, opencode, codex) in iTerm2, tmux or Herdr: read screens, send messages, start or close sessions, hand tracked tasks to workers, attach long-running scopes, run a software factory claim board and decision inbox, pair, run a live team or swarm, or toggle meta-coordinator mode (formerly superagent) for a session. Use when another live agent owns a repo, when delegating to a visible session or another model, when the user says 'ask the X agent', 'tell omp to', 'pair with omp', 'run a swarm', 'run factory mode', 'enter/exit meta-coordinator mode', 'enter/exit superagent mode', and whenever a message ending with '— <pane id> via harness-ops' arrives (also the older [agent-ops from ...], [agent-msg from ...] or [task ...] forms, and inside Herdr's hc tag). Not for subagents you spawn yourself or panes over SSH."
-argument-hint: "[factory | meta-coordinator on [context] | meta-coordinator off | meta-coordinator status | pair | live-team | swarm] <request>"
+description: "Find, message and manage other agent sessions (Claude Code, omp, agy, opencode, codex) in iTerm2, tmux or Herdr: read screens, send messages, start or close sessions, hand tracked tasks to workers, attach long-running scopes, answer permission dialogs, pair, or run a live team or swarm. Trigger whenever another live agent owns a repo, when delegating to a visible session or another model, when the user says 'ask the X agent', 'tell omp to', 'pair with omp', or 'run a swarm', and whenever a message ending with '— <pane id> via harness-ops' arrives (also older [agent-ops from ...], [agent-msg from ...], or [task ...] forms, and inside Herdr's hc tag). For coordinator/router roles use the meta-coordinator skill; for claim boards and Decision Inbox use software-factory. Not for subagents you spawn yourself or panes over SSH."
+argument-hint: "[pair | live-team | swarm] <request>"
 ---
 
 # agent-ops
@@ -55,23 +55,6 @@ harness-ops task close [--force] <id>  # refused until the task is accepted
 harness-ops note <what> ["<text>" | --file F]   # text, --file F (before or after <what>) or stdin: file a brief or plan in your project's journal folder; prints its path
 harness-ops log [--project .] [--task <id>] [--scope <name|id>] [--pane <target>] [--since 2h] [-n 50]   # the journal: every message, spawn, answer, scope and task event
 harness-ops resume <id|scope> | resume . [--tree]   # after a restart (a restarted Claude Code takes its role up again here) or compaction: a task's or scope's state, reports and timeline, or your project's open scopes/tasks, notes and last entries
-harness-ops coordinator (on [--lead | --no-lead] [--name N] [--parent PANE] [--note F] [--context T] [--project D] | off | status [--all]) [--json]   # toggle Lead Router or sub-coordinator mode
-harness-ops hook (session-start | prompt | post-compact | config [--bin PATH] [--write PATH] [--force]) [--format claude|agy]   # zero-IPC 5-tier dynamic reminder hook (config prints or writes hooks.json)
-harness-ops board post --title T --oracle CMD [--paths P] [--risk low|medium|high] [--spec S | --spec-file F]
-harness-ops board ls [--project DIR] [--status S] [--json]
-harness-ops board show <id> [--json]
-harness-ops board claim <id> [--ttl 30m] [--owner O] [--task T]
-harness-ops board renew <id> [--ttl 30m]
-harness-ops board release <id> [--status open|verify|needs-human|done|failed] [--summary S] [--evidence E] [--force]
-harness-ops ask --title T --summary S [--kind decision|approval|info|artifact] [--risk low|medium|high] [--option "*Label:Desc"]... [--artifact PATH] [--board ID] [--wait [--timeout S]]
-harness-ops inbox ls [--all] [--project DIR] [--json]
-harness-ops inbox show <id> [--json]
-harness-ops inbox reply <id> (--pick N | --approve | --reject | --text "...") [--note "..."] [--no-notify]
-harness-ops inbox dismiss <id> [--no-notify]
-harness-ops ui [--tab inbox|board|fleet] [--project DIR]   # interactive TUI dashboard (alias: tui; works in any terminal and Herdr Mobile)
-harness-ops serve [ensure | status | stop] [--listen 127.0.0.1:7509] [--token T] [--trust-proxy-header H]   # AFK mobile-first web inbox & singleton SSE daemon
-harness-ops herdr-mod (install [--layout] [--switch] | layout [--name N] [--force] [--dry-run] [--switch] | status)   # install native Herdr cockpit mods, generate personal layout from main.json, or check drift
-harness-ops telemetry [--days N] [--limit N] [--json] [--reset]   # summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
 ```
 
 `<harness>` is any built-in or external TOML profile (`harness-ops profile ls`: calibrated `claude`, `omp`, `agy`, plus `opencode`, `codex`, `gemini`, `aider`, `pi`, `cursor-agent`, `copilot`, `kiro-cli`, `droid`, `amp`, `goose`, `crush`, `kilo`, `cline`, `qwen`, `kimi`, `vibe`, `generic`, or custom `<name>.toml` under `~/.config/termctl/harnesses`). To pick a
@@ -122,10 +105,15 @@ Procedures are in files next to this one, each under its original heading. Read 
 | `pair.md` (## Pair with a peer) | Starting or joining a pair |
 | `live-team.md` (## Live team) | A debate, council, brainstorm or review with 2 to 6 sessions |
 | `swarm.md` (## Swarm) | A director, a manager and workers |
-| `meta-coordinator.md` (## Toggle) | Toggling meta-coordinator mode (formerly superagent) on or off, or its status |
-| `factory.md` (## Core primitives) | Running Software Factory mode: Usenet claim board, oracle-first specs, tiered gates, and AFK inbox |
 | `roles.md` (## Roles) | Picking a member's role and diversity setting |
 | `memory.md` (## Reuse before you start) | Before you start, reuse or rebind a lead, and when you are a long-term agent with a note |
+
+## Upper-layer skills
+
+| Skill | Load it when |
+|---|---|
+| `meta-coordinator` | Acting as Lead Meta-Coordinator (global router), Sub-Coordinator, Area Lead (`--sub-depth 1`), or Advisor; toggling `harness-ops coordinator on|off|status`; or restoring after `<lead-router-restore>`, `<meta-coordinator-restore>`, or `<area-lead-restore>` |
+| `software-factory` | Running Software Factory mode: Usenet claim board (`board`), oracle-first specs, path leases, 4-tier verification, `ask`/`inbox` escalations, `ui`/`serve`/`herdr-mod`, or restoring after `<factory-worker-restore>` |
 
 ## Memory first
 
@@ -152,7 +140,7 @@ template: `memory.md`.
 
 ## When to send
 
-- **Need a human decision, approval, or artifact review?** Use `harness-ops ask` instead of printing prose options in your own terminal. That routes a structured card to `harness-ops ui`, the Herdr desktop mod, and the AFK web inbox (`harness-ops serve`), and wakes your pane when answered.
+- **Need a human decision, approval, or artifact review?** Use `harness-ops ask` instead of printing prose options in your own terminal. Load the `software-factory` skill for the full Decision Inbox, claim board, and AFK web inbox workflows.
 - **Another agent owns the files.** Before you edit a repo, check `ls`. If another pane's FOLDER is
   that repo (or inside it) and it is `working`, do not edit its files. Send it the change you need,
   with the reason.

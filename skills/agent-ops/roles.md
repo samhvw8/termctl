@@ -17,9 +17,9 @@ and a `--command` value, and it is the only file that names models. When a model
 | `fast` | The fastest model that passes the brief check (Haiku, Flash or faster): swarm workers, running tests, bug hunts |
 | `builder` | Build and iterate on a task whose result a test or build can check. At least Sonnet or Hydrogen level (`roster.md`) |
 | `brain` | The strongest model at high effort: review, managing workers, hard tasks |
-| `meta-coordinator` | Tier 0 coordinator: the session that runs meta-coordinator mode (formerly superagent), never launched (`meta-coordinator.md`) |
-| `advisor` | Strong medium-effort model for meta-coordinator Tier 1: planning, review, drift audits, spawning `deep` (`meta-coordinator.md`) |
-| `deep` | Heavy reasoning model for meta-coordinator Tier 2: deadlocks, high-stakes trade-offs, spawned by `advisor` only (`meta-coordinator.md`) |
+| `meta-coordinator` | Tier 0 coordinator: the session that runs meta-coordinator mode (formerly superagent), never launched (`meta-coordinator` skill) |
+| `advisor` | Strong medium-effort model for meta-coordinator Tier 1: planning, review, drift audits, spawning `deep` (`meta-coordinator` skill) |
+| `deep` | Heavy reasoning model for meta-coordinator Tier 2: deadlocks, high-stakes trade-offs, spawned by `advisor` only (`meta-coordinator` skill) |
 | `open-panel` | Open-weight models, one per member: extra diversity |
 
 Pick a task worker's role by the task:

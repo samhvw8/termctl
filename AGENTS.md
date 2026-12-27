@@ -21,8 +21,10 @@ describes, and run the validator.
 | `internal/tui/` | Responsive interactive ANSI TUI (`harness-ops ui` / `tui`) for desktop and narrow Herdr Mobile panes |
 | `internal/web/` | Mobile-first AFK Web Inbox server + embedded SPA (`harness-ops serve`) with SSE and PNG screens |
 | `herdr-mod/` | Embedded native Herdr desktop GPUI mods (`termctl-inbox`, `termctl-pane`) installed via `harness-ops herdr-mod install` |
-| `skills/agent-ops/` | `agent-ops` skill including `meta-coordinator.md` (formerly `superagent.md`) and `factory.md` |
-| `hooks/termctl/` | `hordo` hook (`hooks.json`) running `harness-ops hook` for 5-tier dynamic coordinator, area-lead, and managed-worker reminders |
+| `skills/agent-ops/` | Foundation `agent-ops` skill (panes, messaging, tasks, scopes, dialogs, `pair`, `live-team`, `swarm`) |
+| `skills/meta-coordinator/` | Upper-layer `meta-coordinator` skill (Lead Router, Sub-Coordinator, Area Lead, Advisor; formerly `superagent`) |
+| `skills/software-factory/` | Branch `software-factory` skill (claim board, oracle-first specs, 4-tier verification, Decision Inbox, `ui`/`serve`/`herdr-mod`) |
+| `hooks/termctl/` | `hordo` hook (`hooks.json`) running `harness-ops hook` for dynamic coordinator, area-lead, factory-worker, and managed-worker reminders |
 | `plugins/` | Zero-dep Bun/TypeScript channel SDK (`sdk-ts/`), runnable `chan-echo-ts`, and `chan-template-ts` starter |
 | `internal/cli/` | Both command lines |
 | `internal/termtest/` | Fake backend and the fake harness REPL for tests |

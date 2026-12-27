@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/samhvw8/termctl/internal/term"
 )
@@ -190,7 +191,7 @@ func TestRunHookOptionAStateMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "<meta-coordinator-restore>") || !strings.Contains(out, notePath) || !strings.Contains(out, "native swarm") || !strings.Contains(out, "backend") {
+	if !strings.Contains(out, "<meta-coordinator-restore>") || !strings.Contains(out, notePath) || !strings.Contains(out, "native swarm") || !strings.Contains(out, "backend") || !strings.Contains(out, "load skill meta-coordinator") || strings.Contains(out, "skills/agent-ops/meta-coordinator.md") {
 		t.Fatalf("expected full restore after CHECKPOINT, got: %s", out)
 	}
 
@@ -436,27 +437,27 @@ func TestRunHookFiveTierMatrix(t *testing.T) {
 
 	// 1. Lead Router: compact anchor and full restore list sub-coordinators + leads + truncation.
 	out, err := RunHook("prompt", []byte(`{"session_id":"s-r","harness":"agy"}`), HookOpts{Root: root, Getenv: envFor(routerPane)})
-	if err != nil || !strings.Contains(out, "[lead-router]") || !strings.Contains(out, "growtrics") || !strings.Contains(out, "mobile-bench") || !strings.Contains(out, "(+2 more)") {
+	if err != nil || !strings.Contains(out, "[lead-router]") || !strings.Contains(out, "growtrics") || !strings.Contains(out, "mobile-bench") || !strings.Contains(out, "(+2 more)") || !strings.Contains(out, "skill: meta-coordinator") {
 		t.Fatalf("lead router compact anchor mismatch: %s (err=%v)", out, err)
 	}
 	out, err = RunHook("session-start", []byte(`{"session_id":"s-r","harness":"agy"}`), HookOpts{Root: root, Getenv: envFor(routerPane)})
-	if err != nil || !strings.Contains(out, "<lead-router-restore>") || !strings.Contains(out, "coordinator status --all") || !strings.Contains(out, "/tmp/router.md") {
+	if err != nil || !strings.Contains(out, "<lead-router-restore>") || !strings.Contains(out, "coordinator status --all") || !strings.Contains(out, "/tmp/router.md") || !strings.Contains(out, "load skill meta-coordinator") || strings.Contains(out, "skills/agent-ops/meta-coordinator.md") {
 		t.Fatalf("lead router restore mismatch: %s (err=%v)", out, err)
 	}
 
 	// 2. Sub-Coordinator: includes own name, child lead, and report-up target (Lead Router).
 	out, err = RunHook("prompt", []byte(`{"session_id":"s-sub","harness":"claude"}`), HookOpts{Root: root, Getenv: envFor(subPane)})
-	if err != nil || !strings.Contains(out, "[meta-coordinator:growtrics]") || !strings.Contains(out, "mobile-bench") || !strings.Contains(out, "lead router ("+routerPane+")") {
+	if err != nil || !strings.Contains(out, "[meta-coordinator:growtrics]") || !strings.Contains(out, "mobile-bench") || !strings.Contains(out, "lead router ("+routerPane+")") || !strings.Contains(out, "skill: meta-coordinator") {
 		t.Fatalf("sub-coordinator anchor mismatch: %s (err=%v)", out, err)
 	}
 	out, err = RunHook("session-start", []byte(`{"session_id":"s-sub","harness":"claude"}`), HookOpts{Root: root, Getenv: envFor(subPane)})
-	if err != nil || !strings.Contains(out, "<meta-coordinator-restore>") || !strings.Contains(out, "Reports to: lead router ("+routerPane+")") {
+	if err != nil || !strings.Contains(out, "<meta-coordinator-restore>") || !strings.Contains(out, "Reports to: lead router ("+routerPane+")") || !strings.Contains(out, "load skill meta-coordinator") || strings.Contains(out, "skills/agent-ops/meta-coordinator.md") {
 		t.Fatalf("sub-coordinator restore mismatch: %s (err=%v)", out, err)
 	}
 
 	// 3. Area Lead: includes owner label (growtrics).
 	out, err = RunHook("prompt", []byte(`{"session_id":"s-al","harness":"claude"}`), HookOpts{Root: root, Getenv: envFor(leadPane)})
-	if err != nil || !strings.Contains(out, "[area-lead:mobile-bench]") || !strings.Contains(out, "growtrics ("+subPane+")") {
+	if err != nil || !strings.Contains(out, "[area-lead:mobile-bench]") || !strings.Contains(out, "growtrics ("+subPane+")") || !strings.Contains(out, "skill: meta-coordinator") {
 		t.Fatalf("area lead anchor mismatch: %s (err=%v)", out, err)
 	}
 
@@ -467,7 +468,7 @@ func TestRunHookFiveTierMatrix(t *testing.T) {
 		t.Fatalf("managed worker ordinary prompt must be silent: out=%q err=%v", out, err)
 	}
 	out, err = RunHook("session-start", workerPrompt, HookOpts{Root: root, Getenv: envFor(workerPane)})
-	if err != nil || !strings.Contains(out, "<managed-worker-restore>") || !strings.Contains(out, "t-fix") || !strings.Contains(out, "mobile-bench ("+leadPane+")") || !strings.Contains(out, "task done t-fix") {
+	if err != nil || !strings.Contains(out, "<managed-worker-restore>") || !strings.Contains(out, "t-fix") || !strings.Contains(out, "mobile-bench ("+leadPane+")") || !strings.Contains(out, "task done t-fix") || !strings.Contains(out, "load agent-ops") {
 		t.Fatalf("managed worker session-start restore mismatch: %s (err=%v)", out, err)
 	}
 	out, err = RunHook("post-compact", workerPrompt, HookOpts{Root: root, Getenv: envFor(workerPane)})
@@ -546,5 +547,105 @@ func TestDeliverInboundChannelFallsBackToLeadRouter(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected queued or delivered message for lead router %s, notices=%+v events=%+v", r.owner.ID, d.Notices, r.b.Events)
+	}
+}
+
+func TestRunHookFactoryWorkerAndClaimOverlay(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	root := r.reg.Root
+	now := 1000.0
+	clock := funcClock{now: func() float64 { return now }}
+	board := NewBoardStore(root, clock)
+
+	envFor := func(pane string) func(string) string {
+		_, native, _ := strings.Cut(pane, ":")
+		return func(k string) string {
+			if k == "ITERM_SESSION_ID" {
+				return "w0t0p0:" + native
+			}
+			return ""
+		}
+	}
+
+	soloPane := "iterm2:SOLO1"
+	leadPane := "iterm2:LEAD2"
+	workerPane := "iterm2:WORK2"
+
+	// 1. Standalone pane holding an active claim -> factory-worker restore & prompt anchor.
+	item, err := board.Post(BoardPostOpts{
+		Title:   "Fix claim expiry",
+		Project: "/repo",
+		Oracle:  "go test ./internal/harness -run TestBoardClaimExpiry",
+		Paths:   []string{"internal/harness/board.go"},
+		Risk:    "low",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Claim(item.ID, BoardClaimOpts{Owner: soloPane, TTL: 30 * time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+
+	hookOpts := HookOpts{Root: root, Getenv: envFor(soloPane), Now: func() float64 { return now }}
+	for _, ev := range []string{"session-start", "post-compact"} {
+		out, err := RunHook(ev, []byte(`{"session_id":"s-solo","harness":"claude"}`), hookOpts)
+		if err != nil || !strings.Contains(out, "<factory-worker-restore>") || !strings.Contains(out, item.ID) || !strings.Contains(out, "TestBoardClaimExpiry") || !strings.Contains(out, "internal/harness/board.go") || !strings.Contains(out, "load skill software-factory") {
+			t.Fatalf("factory %s mismatch: out=%q err=%v", ev, out, err)
+		}
+	}
+	out, err := RunHook("prompt", []byte(`{"session_id":"s-solo","harness":"claude"}`), hookOpts)
+	if err != nil || !strings.Contains(out, "[factory:"+item.ID+"]") || !strings.Contains(out, "internal/harness/board.go") || !strings.Contains(out, "skill: software-factory") {
+		t.Fatalf("factory prompt mismatch: out=%q err=%v", out, err)
+	}
+
+	// Advancing past TTL expiry clears the claim in memory and silences the hook.
+	now += (31 * time.Minute).Seconds()
+	for _, ev := range []string{"prompt", "session-start"} {
+		out, err = RunHook(ev, []byte(`{"session_id":"s-solo","harness":"claude"}`), hookOpts)
+		if err != nil || out != "" {
+			t.Fatalf("expired factory claim %s should be silent: out=%q err=%v", ev, out, err)
+		}
+	}
+
+	// 2. Managed leaf worker holding a claim matched via TaskID -> overlay on restore & prompt.
+	if err := r.reg.Update(func(d *Data) error {
+		d.Leases["l-work2"] = &Lease{ID: "l-work2", Owner: leadPane, Pane: workerPane, Job: "t-fact", State: "active", SubDepth: 0, Started: now}
+		d.Jobs["t-fact"] = &Job{ID: "t-fact", Lease: "l-work2", Title: "board fix", Status: "running", Started: now}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item2, err := board.Post(BoardPostOpts{
+		Title:   "Guard path lease overlap",
+		Project: "/repo",
+		Oracle:  "go test ./internal/harness -run TestBoardPathOverlap",
+		Paths:   []string{"internal/harness/hook.go"},
+		Risk:    "medium",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Claim(item2.ID, BoardClaimOpts{Owner: "other-label", TaskID: "t-fact", TTL: 30 * time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+
+	wOpts := HookOpts{Root: root, Getenv: envFor(workerPane), Now: func() float64 { return now }}
+	out, err = RunHook("session-start", []byte(`{"session_id":"s-wf","harness":"claude"}`), wOpts)
+	if err != nil || !strings.Contains(out, "<managed-worker-restore>") || !strings.Contains(out, item2.ID) || !strings.Contains(out, "load skill software-factory") || !strings.Contains(out, "load agent-ops") {
+		t.Fatalf("managed worker overlay restore mismatch: out=%q err=%v", out, err)
+	}
+	out, err = RunHook("prompt", []byte(`{"session_id":"s-wf","harness":"claude"}`), wOpts)
+	if err != nil || !strings.Contains(out, "[factory:"+item2.ID+"]") || !strings.Contains(out, "skill: software-factory") {
+		t.Fatalf("managed worker overlay prompt mismatch: out=%q err=%v", out, err)
+	}
+
+	// After releasing the claim to verify, ordinary leaf worker prompt returns silent again.
+	if _, err := board.Release(item2.ID, BoardReleaseOpts{Owner: "other-label", Status: "verify", Summary: "oracle passes"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = RunHook("prompt", []byte(`{"session_id":"s-wf","harness":"claude"}`), wOpts)
+	if err != nil || out != "" {
+		t.Fatalf("released worker prompt should be silent: out=%q err=%v", out, err)
 	}
 }

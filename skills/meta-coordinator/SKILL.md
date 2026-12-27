@@ -1,11 +1,40 @@
-# agent-ops: meta-coordinator mode
+---
+name: meta-coordinator
+description: "Coordinate multi-workstream agent runs as Lead Meta-Coordinator (global router), workspace Sub-Coordinator, Area Lead (--sub-depth 1), or Advisor: toggle harness-ops coordinator on|off|status, route across long-term leads, adapt policy by worktype, run drift-gated eviction audits, and recover from <lead-router-restore>, <meta-coordinator-restore>, or <area-lead-restore> hook notices. Formerly superagent mode. Use the agent-ops skill for pane/message/dialog/roster/memory primitives, and software-factory for pull-based claim boards and Decision Inbox."
+argument-hint: "[on [context] | off | status | lead] <request>"
+---
 
-Part of the agent-ops skill (`SKILL.md` next to this file has the commands). Meta-coordinator mode
-*(formerly superagent)* turns the current session into the coordinator of the whole run. It routes
-work to long-term area leads, each the coordinator of its segment, plus an optional advisor. Leads
-start the workers and verifiers; the meta-coordinator does so **only** in special cases. It adapts to
-**workload** (concurrency, quota) and **worktype** (build, research, writing, ops, or mixed). Toggle
-it on or off per session with `harness-ops coordinator on|off`.
+# meta-coordinator
+
+Upper coordination layer built on top of `agent-ops`. Use the `agent-ops` skill for pane/message/dialog
+primitives, `roster.md`, `roles.md`, and `memory.md`; use the `software-factory` skill for pull-based
+claim boards (`board`) and human Decision Inbox (`ask`/`inbox`). Call `harness-ops` by name in every
+command: a shell variable does not survive between tool calls.
+
+```bash
+harness-ops coordinator (on [--lead | --no-lead] [--name N] [--parent PANE] [--note F] [--context T] [--project D] | off | status [--all]) [--json]   # toggle Lead Router or sub-coordinator mode
+harness-ops hook (session-start | prompt | post-compact | config [--bin PATH] [--write PATH] [--force]) [--format claude|agy]   # zero-IPC dynamic reminder hook (config prints or writes hooks.json)
+harness-ops attach <pane> [--name N] [--about "..."] [--stall 30m] [--sub-depth K] [--mark M] [--notify] [--force]   # lead a session by scope, no task
+harness-ops detach <scope|pane> [--keep] [--notify]  # let a session go without closing it
+harness-ops report "<one line>" [--notify]           # run by an attached lead: report up without a task
+harness-ops scope ls [--all] [--tree] | scope show <name>   # your attached sessions
+harness-ops task new <harness> --title T (--brief "..." | --brief-file F) --cwd D [--reuse <target>] [--command CMD] [--max N] [--timeout S] [--sub-depth K] [--tree-max M] [--defer [--wait-ack S]] [--mark M]
+harness-ops task ls [--all] [--tree] | task show <id> | task send <id> "<text>" | task accept <id> [--close] | task close [--tree] [--force] <id>
+harness-ops resume <id|scope> | resume . [--tree]    # recover state, open scopes/tasks, notes, and last entries
+harness-ops note <what> ["<text>" | --file F]        # file a policy pointer, brief, or handoff in the journal folder
+harness-ops log [--project .] [--task <id>] [--scope <name|id>] [--pane <target>] [--since 2h] [-n 50]
+harness-ops mark <self|id|scope|pane> <text> | --clear
+harness-ops send <target> "<message>"                # route work to a sub-coordinator or area lead
+harness-ops read <target> [-n 40]                    # inspect without interrupting
+harness-ops ls [--mine]                              # check panes and status
+harness-ops telemetry [--days N] [--limit N] [--json] [--reset]   # local operational telemetry summary
+```
+
+Meta-coordinator mode *(formerly superagent)* turns the current session into the coordinator of the
+whole run. It routes work to long-term area leads, each the coordinator of its segment, plus an
+optional advisor. Leads start the workers and verifiers; the meta-coordinator does so **only** in
+special cases. It adapts to **workload** (concurrency, quota) and **worktype** (build, research,
+writing, ops, or mixed). Toggle it on or off per session with `harness-ops coordinator on|off`.
 
 ## Coordinators: the meta-coordinator and its leads
 
@@ -44,7 +73,7 @@ worker's life.
 - Start an agent for each job it splits off, or reuse one that already holds the context. Independent
   jobs run side by side.
 - Keep each agent moving: answer its questions and safe dialogs, send the next round, act on a stall.
-  If one fails or dies, follow `SKILL.md` (## Task or subagent); never restart an unexplained kill.
+  If one fails or dies, follow the `agent-ops` skill (## Task or subagent); never restart an unexplained kill.
 - Judge the result against the request from its evidence. A check that takes time goes to a verifier,
   never to you. Send the work back if it falls short, then accept it and close what is finished.
 - Report up at each milestone, and when blocked. The meta-coordinator talks to the lead, not to its
@@ -72,7 +101,7 @@ Rules when using native `swarm`:
 ## The meta-coordinator note
 
 One file holds the whole run: its rules, the state of each lead, and what waits on Sam. It is the
-meta-coordinator's agent note (`memory.md`), so it lives with the other notes:
+meta-coordinator's agent note (`agent-ops` `memory.md`), so it lives with the other notes:
 `~/.local/state/agent-ops/agents/<project>/meta-coordinator.md` *(if reloading an older run, read
 `receptionist.md` as a legacy fallback)*.
 
@@ -88,7 +117,7 @@ meta-coordinator's agent note (`memory.md`), so it lives with the other notes:
 
 ```markdown
 # Meta-coordinator — <project>
-Rules: agent-ops meta-coordinator.md · History: harness-ops log --project .
+Rules: meta-coordinator skill · History: harness-ops log --project .
 Updated: <local time>
 
 ## Runtime State
@@ -116,21 +145,23 @@ Updated: <local time>
 ## Compaction & per-turn reminders
 
 The `termctl` hook (`hooks/termctl/hooks.json`, calling `harness-ops hook`) resolves every session's
-role dynamically from its pane ID (`term.EnvPaneID`) and `registry.json` *(zero terminal IPC, no
-static role prompts needed)*:
+role dynamically from its pane ID (`term.EnvPaneID`), `registry.json`, and `board.json` *(zero
+terminal IPC, no static role prompts needed)*. Restore blocks point to global skill names
+(`meta-coordinator`, `software-factory`, `agent-ops`) so recovery works from any repository:
 
-| Tier | Registry state | Hook output |
+| Tier | Registry / board state | Hook output & skill hint |
 |---|---|---|
-| **Lead Meta-Coordinator** *(global router)* | `coordinators[pane]` with `lead: true` *(at most **1** globally)* | `<lead-router-restore>` / `[lead-router]` with live routing directory of Sub-Coordinators and Area Leads across projects |
-| **Sub-Coordinator** *(workspace / sub-workspace)* | `coordinators[pane]` with `lead: false` *(or implicit unleased owner of `sub_depth >= 1` scope / child coord)* | `<meta-coordinator-restore>` / `[meta-coordinator:<name>]` with child coordinators, owned leads, and `Reports to:` when `parent` is set |
-| **Area Lead** | Active `lease` with `sub_depth >= 1` | `<area-lead-restore>` / `[area-lead:<name>]` with `Reports to:` owner and `harness-ops report "..." --notify` |
-| **Managed Worker** *(leaf)* | Active `lease` with `sub_depth == 0` and active `owner` | **Restore-only** `<managed-worker-restore>` on `session-start`, `post-compact`, and new `CHECKPOINT` *(silent on ordinary `prompt`)* |
-| **Normal Session** | Not in `coordinators`, no active `owner` | **Silent** *(exit `0`, zero tokens)* |
+| **Lead Meta-Coordinator** *(global router)* | `coordinators[pane]` with `lead: true` *(at most **1** globally)* | `<lead-router-restore>` / `[lead-router]` (`skill: meta-coordinator`) with live routing directory of Sub-Coordinators and Area Leads across projects |
+| **Sub-Coordinator** *(workspace / sub-workspace)* | `coordinators[pane]` with `lead: false` *(or implicit unleased owner of `sub_depth >= 1` scope / child coord)* | `<meta-coordinator-restore>` / `[meta-coordinator:<name>]` (`skill: meta-coordinator`) with child coordinators, owned leads, and `Reports to:` when `parent` is set |
+| **Area Lead** | Active `lease` with `sub_depth >= 1` | `<area-lead-restore>` / `[area-lead:<name>]` (`skill: meta-coordinator`) with `Reports to:` owner and `harness-ops report "..." --notify` |
+| **Factory Worker** *(branch)* | Active unexpired claim in `board.json` *(standalone pane, or overlaid on a managed worker)* | `<factory-worker-restore>` / `[factory:<id>]` (`skill: software-factory`) with oracle, claimed paths, and `board release --status verify` reminder |
+| **Managed Worker** *(leaf)* | Active `lease` with `sub_depth == 0` and active `owner` *(no active board claim)* | **Restore-only** `<managed-worker-restore>` (`skill: agent-ops`) on `session-start`, `post-compact`, and new `CHECKPOINT` *(silent on ordinary `prompt`)* |
+| **Normal Session** | Not in `coordinators`, no active `owner`, no active board claim | **Silent** *(exit `0`, zero tokens)* |
 
 - **Compaction detection:** `prompt` checks `agy_transcript_path` (or `transcriptPath`) for top-level
   `"type":"CHECKPOINT"` JSONL records against `<stateRoot>/hook-state/<session>.json`. When the count
   advances, it fires one full restore block; otherwise it emits the compact anchor *(or nothing for
-  managed leaf workers)*.
+  ordinary managed leaf workers without a board claim)*.
 - **Installing the hook:** print or write the embedded template without cloning this repo via
   `harness-ops hook config [--bin PATH] [--write PATH] [--force]`.
 
@@ -149,14 +180,12 @@ static role prompts needed)*:
      `harness-ops mark self META-COORDINATOR`)*.
   4. Attach each workstream pane as an area lead:
      `harness-ops attach <pane> --name <area> --about "note: <agent note path>; worktype: <type>" --sub-depth 1`.
-     Each area lead and the advisor is a long-term agent with its own agent note (`memory.md`). Reuse an
+     Each area lead and the advisor is a long-term agent with its own agent note (`agent-ops` `memory.md`). Reuse an
      area's existing name and note when `scope ls --all` or the notes folder has one.
-     Then tell each lead its part: `harness-ops send <area> "You lead <area> as its coordinator. Read <path of
-     this file>, section Coordinators: start agents for the work and keep them going (in agy, use native
-     swarm for short-lived non-reused councils, reviews, or quick implementations). Note: <note path>."`
+     Then tell each lead its part: `harness-ops send <area> "You lead <area> as its coordinator. Load the meta-coordinator skill (## Coordinators): start agents for the work and keep them going (in agy, use native swarm for short-lived non-reused councils, reviews, or quick implementations). Note: <note path>."`
      A lead started with `task new` gets `--sub-depth 1` and the same line in its brief.
   5. Start or attach one **advisor** (role `advisor`, `--sub-depth 1`) only for 2+ concurrent areas,
-     open design or research, or high-risk delivery. An agy advisor follows `roster.md` (## agy members).
+     open design or research, or high-risk delivery. An agy advisor follows `agent-ops` `roster.md` (## agy members).
 - **Status (`meta-coordinator status`):** run `harness-ops coordinator status`, `harness-ops scope ls --tree`
   and `task ls --tree`. Report the coordinator flag, active scopes, open tasks, `## Runtime State` and
   `## Waiting on Sam` from the note.
@@ -166,7 +195,7 @@ static role prompts needed)*:
   the note.
 - **A lead or the advisor crashed** (`scope <name> (...): pane ... exited/lost`): start a replacement
   from `roster.md`, rebind it with `harness-ops attach <new-pane> --name <name> --about "note: <its note path>" --sub-depth 1`,
-  and send it: read your note and the Coordinators section here, then run `harness-ops resume <name>`.
+  and send it: read your note and the `meta-coordinator` skill (`## Coordinators`), then run `harness-ops resume <name>`.
 - **Off (`meta-coordinator off`):**
   1. File the meta-coordinator note as the handoff: `harness-ops note handoff --file <note path>`.
   2. Run `harness-ops detach <scope>` on each attached scope. It leaves the panes open and stops the
@@ -192,7 +221,7 @@ Change `## Runtime State` as the load changes:
 
 ## Tiers and what each may do alone
 
-termctl enforces the depth through `--sub-depth` (exit 6). Models come from `roster.md` by role.
+termctl enforces the depth through `--sub-depth` (exit 6). Models come from `agent-ops` `roster.md` by role.
 
 | Tier | Who | `--sub-depth` | How it starts | Safe actions without Sam |
 |---|---|---|---|---|

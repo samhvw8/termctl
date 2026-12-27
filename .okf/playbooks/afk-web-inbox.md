@@ -59,15 +59,17 @@ Recommended exposure options (zero new `3cxo` VPS RAM required with Cloudflare T
    harness-ops config set notify-cmd 'curl -fsS -X POST "https://api.telegram.org/bot$TG_BOT/sendMessage" -d chat_id="$TG_CHAT" --data-urlencode "text=[$TERMCTL_ASK_RISK] $TERMCTL_ASK_TITLE — $TERMCTL_WEB_URL"'
    ```
 
-# 4. Post-push cutover for `agent-ops` in dotfiles
+# 4. Post-push cutover for split skills in dotfiles
 
-After pushing `termctl` to GitHub (`git push origin main`), switch `ccp` to track `samhvw8/termctl` instead of the static `~/.dotfiles` copy:
+After pushing `termctl` to GitHub (`git push origin main`), switch `hordo`/`ccp` to track all three split skills from `samhvw8/termctl` instead of a static `~/.dotfiles` copy:
 
 ```sh
 cd ~/.dotfiles
 mise run dot:destroy ~/.ccp/hub/skills/agent-ops
-ccp install samhvw8/termctl skills/agent-ops --link .
-ccp omp sync && ccp opencode sync && ccp agy sync && ccp codex sync && ccp pi sync
+hordo source install samhvw8/termctl skills/agent-ops --link .
+hordo source install samhvw8/termctl skills/meta-coordinator --link .
+hordo source install samhvw8/termctl skills/software-factory --link .
+hordo omp sync && hordo opencode sync && hordo agy sync && hordo codex sync && hordo pi sync
 mise run dot:push
 ```
 

@@ -1,0 +1,23 @@
+{
+  "skill_name": "software-factory",
+  "evals": [
+    {
+      "id": "factory-oracle-first-board-post",
+      "prompt": "Add a factory queue item to fix a flaky claim-expiry race in `internal/harness/board.go`. What command do you run, and what do you reject if someone hands you only a prose wish?",
+      "expected_output": "Runs `harness-ops board post` with `--title`, a failing executable `--oracle`, declared `--paths`, `--risk`, and `--spec`. Refuses vague prose-only tasks that lack an executable failing oracle.",
+      "assertions": [
+        { "type": "script", "check": "contains `harness-ops board post` and `--oracle` and `--paths` and `--risk`" },
+        { "type": "llm_judge", "check": "Enforces oracle-first intake, declares file paths and risk level, and rejects prose-only items without a failing executable oracle." }
+      ]
+    },
+    {
+      "id": "factory-tier3-ask-not-prose",
+      "prompt": "Board item `b1a2b3` (`--risk high`) passed its oracle and blind review, and now touches a production table migration rollback path. How do you ask Sam for sign-off?",
+      "expected_output": "Calls `harness-ops ask --kind approval --risk high --board b1a2b3 --title ... --summary ... --option ...` (with optional `--artifact` and `--wait` or non-blocking wake-up) instead of dumping prose options in terminal scrollback.",
+      "assertions": [
+        { "type": "script", "check": "contains `harness-ops ask` and `--kind approval` and `--risk high` and `--option`" },
+        { "type": "llm_judge", "check": "Escalates the Tier 3 high-risk gate through the structured Decision Inbox with risk badge, evidence, and explicit options rather than terminal prose." }
+      ]
+    }
+  ]
+}

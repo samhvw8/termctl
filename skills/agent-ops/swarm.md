@@ -13,7 +13,7 @@ a live team instead.
 > **In `agy`:** for short-lived, non-reused work (councils, reviews, audits, or quick isolated
 > implementations), prefer `agy`'s built-in `swarm` tool (`swarm(action="add", workspace="share", ...)`,
 > load `swarm_pane`) instead of launching `harness-ops` panes. Keep `harness-ops` for long-term leads,
-> warm reused builders, and cross-harness teams (`meta-coordinator.md`, ## `agy` leads).
+> warm reused builders, and cross-harness teams (`meta-coordinator` skill, ## `agy` leads).
 
 | Layer | Role (## Roles, `roles.md`) | Job |
 |---|---|---|

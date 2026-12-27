@@ -25,7 +25,7 @@ sources:
     resource: herdr-mod/termctl-inbox/main.js
     title: Native Herdr desktop GPUI mod
   - id: factory-skill
-    resource: skills/agent-ops/factory.md
+    resource: skills/software-factory/SKILL.md
     title: Software Factory mode workflow rules
 ---
 
@@ -44,6 +44,7 @@ Each spec (`b` + 6 hex) requires a `--title` and an executable `--oracle` plus o
 - `BoardStore.Claim` refuses with exit `6` (`CodeGuard`) when another live claim in the same project holds an overlapping path (`PathsOverlap` checks exact match, directory prefix, and globs).
 - Stale claims expire automatically once `now >= expires_at` (`DefaultClaimTTL` = `30m`), returning the item to `open`.
 - `BoardStore` uses `withFlock` (`board.lock`) and `atomicWriteJSON` (`.board-*` temp rename + directory `fsync`), preserving unknown JSON fields.
+- **Standalone skill & hook reminders:** workflows live in the standalone `software-factory` skill (`skills/software-factory/SKILL.md`). The zero-IPC `harness-ops hook` reads `board.json` directly and emits `<factory-worker-restore>` (on `session-start`, `post-compact`, and new `CHECKPOINT` records) and `[factory:<id>]` (on ordinary `prompt` turns) pointing to `software-factory` whenever the pane, task ID, or scope name holds an unexpired claim.
 
 # Structured Decision Inbox
 

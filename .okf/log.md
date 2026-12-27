@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-27
+* 23:01 **Update**: Split agent-ops into three layered skills (agent-ops, meta-coordinator, software-factory), updated zero-IPC harness-ops hook to emit global skill names and detect active board.json claims (<factory-worker-restore> / [factory:<id>]), updated skill-sync/unit/E2E tests and docs, and initialized .panograph/ index.
+
 ## 2026-12-25
 * 09:24 **Fix**: Release v0.28.2: emit empty JSON arrays for cleared inbox/board snapshots, reconcile passed dialogs on live inspect/answer and ended-task asks, and auto-restart outdated loopback serve daemons on version upgrades.
 

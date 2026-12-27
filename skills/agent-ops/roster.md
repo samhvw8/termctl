@@ -21,7 +21,7 @@ test runs behind it: `roster-evidence.md` (read it only for a roster check).
 | `open-panel` | `omp` | One member per model: `omp --model opencode-go/kimi-k3`, `omp --model opencode-go/glm-5.3`, `omp --model opencode-go/qwen4-max` | — |
 
 The meta-coordinator (formerly superagent receptionist) is the session that runs meta-coordinator
-mode, in any harness, and is never launched (`meta-coordinator.md`).
+mode, in any harness, and is never launched (`meta-coordinator` skill).
 
 ## agy members
 

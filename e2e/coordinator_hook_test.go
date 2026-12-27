@@ -60,7 +60,7 @@ func TestCoordinatorAndHookEndToEnd(t *testing.T) {
 
 	// 3. Normal turn: compact anchor (auto-named from project folder "e2e").
 	code, out, stderr := runHook("prompt", payload)
-	if code != 0 || !strings.Contains(out, "[meta-coordinator:e2e]") || !strings.Contains(out, "native swarm") || strings.Contains(out, "<meta-coordinator-restore>") {
+	if code != 0 || !strings.Contains(out, "[meta-coordinator:e2e]") || !strings.Contains(out, "native swarm") || !strings.Contains(out, "skill: meta-coordinator") || strings.Contains(out, "<meta-coordinator-restore>") {
 		t.Fatalf("anchor: code=%d out=%q stderr=%q", code, out, stderr)
 	}
 
@@ -73,7 +73,7 @@ func TestCoordinatorAndHookEndToEnd(t *testing.T) {
 	f.Close()
 
 	code, out, stderr = runHook("prompt", payload)
-	if code != 0 || !strings.Contains(out, "<meta-coordinator-restore>") || !strings.Contains(out, note) {
+	if code != 0 || !strings.Contains(out, "<meta-coordinator-restore>") || !strings.Contains(out, note) || !strings.Contains(out, "load skill meta-coordinator") || strings.Contains(out, "skills/agent-ops/meta-coordinator.md") {
 		t.Fatalf("post-checkpoint restore: code=%d out=%q stderr=%q", code, out, stderr)
 	}
 
@@ -89,5 +89,27 @@ func TestCoordinatorAndHookEndToEnd(t *testing.T) {
 	}
 	if code, out, stderr := runHook("prompt", payload); code != 0 || out != "" {
 		t.Fatalf("after off: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+
+	// 7. Software Factory claim detection on a standalone pane.
+	code, out, stderr = r.ops(lead, "board", "post", "--title", "Fix hook lease", "--oracle", "go test ./internal/harness", "--paths", "internal/harness/hook.go", "--risk", "low")
+	if code != 0 {
+		t.Fatalf("board post: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+	boardID := strings.TrimSpace(out)
+	if code, out, stderr := r.ops(lead, "board", "claim", boardID, "--ttl", "30m"); code != 0 {
+		t.Fatalf("board claim: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+	if code, out, stderr := runHook("session-start", payload); code != 0 || !strings.Contains(out, "<factory-worker-restore>") || !strings.Contains(out, boardID) || !strings.Contains(out, "load skill software-factory") {
+		t.Fatalf("factory session-start: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+	if code, out, stderr := runHook("prompt", payload); code != 0 || !strings.Contains(out, "[factory:"+boardID+"]") || !strings.Contains(out, "skill: software-factory") {
+		t.Fatalf("factory prompt: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+	if code, out, stderr := r.ops(lead, "board", "release", boardID, "--status", "verify", "--summary", "done"); code != 0 {
+		t.Fatalf("board release: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+	if code, out, stderr := runHook("prompt", payload); code != 0 || out != "" {
+		t.Fatalf("after board release: code=%d out=%q stderr=%q", code, out, stderr)
 	}
 }
