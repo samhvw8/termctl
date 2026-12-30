@@ -70,24 +70,34 @@ worker's life.
 
 **The lead also keeps its agents going** until the request is done:
 
+- **Short-term vs long-term workers:** spawn `harness-ops task new` (`--sub-depth 0`) for one-off or short jobs (fixes, reviews, audits), and `harness-ops spawn` + `attach --sub-depth 0 --notify` for recurring sub-tracks that stay alive across multiple requests.
+- **Launch independent spawns in parallel:** start independent `task new` calls concurrently rather than sequentially so startup waits (`10s–120s` per Claude pane) do not stack.
 - Start an agent for each job it splits off, or reuse one that already holds the context. Independent
   jobs run side by side.
 - Keep each agent moving: answer its questions and safe dialogs, send the next round, act on a stall.
   If one fails or dies, follow the `agent-ops` skill (## Task or subagent); never restart an unexplained kill.
 - Judge the result against the request from its evidence. A check that takes time goes to a verifier,
   never to you. Send the work back if it falls short, then accept it and close what is finished.
+- **Never block on `task wait`:** end your turn after delegating and let the watcher wake you.
 - Report up at each milestone, and when blocked. The meta-coordinator talks to the lead, not to its
   agents.
 
+**Meta-coordinator routing discipline:**
+- Always register a workspace meta-coordinator with `harness-ops coordinator on` (so zero-IPC hooks keep reminding it after turns and compactions).
+- Frame messages to leads as **delegation briefs** (*"assign/spawn a worker for X"*), **not** inline execution orders (*"build X / run Y"*).
+- Keep the meta-coordinator and lead notes under `~80–100` lines as a live snapshot, **not** an append-only log.
+
 ## `agy` leads: native `swarm` vs `harness-ops`
+
+> **Warning — `SwarmWait` blocks incoming messages:** while an `agy` lead waits in `SwarmWait`, its pane stays busy and **cannot** receive `harness-ops send` messages from the meta-coordinator. For any work taking `>2 min` when upstream messages may arrive, spawn a `harness-ops` worker (`task new` for short jobs, `spawn` + `attach --sub-depth 0` for long-term tracks) instead of native `swarm`.
 
 When running in `agy` as an area lead *(or as a meta-coordinator handling a direct one-off outside
 every lead)*, pick the transport by lifetime and reuse:
 
 | Work shape | Use | Why |
 |---|---|---|
-| **Short-lived, not reused**: councils, reviews, audits, design sweeps, quick parallel or isolated implementations | `agy` native `swarm` (`swarm(action="add", workspace="share", ...)`, load `swarm_pane`) | Shared board, isolated working copies, fast spin-up and teardown (`kill` once merged/verified) |
-| **Long-lived, warm, or reused**: area leads, builders kept warm across fix rounds, cross-harness or cross-family roles | `harness-ops` (`attach`, `task new`, `task send`) | Persistent panes, registry tracking, cross-harness models, watcher notices, `resume` after restart |
+| **Short-lived, isolated burst** (`<= 2 min`, no upstream msgs expected): quick councils, reviews, audits | `agy` native `swarm` (`swarm(action="add", workspace="share", ...)`, load `swarm_pane`) | Shared board, isolated working copies, fast spin-up and teardown (`kill` once merged/verified) |
+| **Any `>2 min` job, warm, or reused**: area leads, builders kept warm across fix rounds, cross-harness or cross-family roles | `harness-ops` (`task new --sub-depth 0` for short jobs; `spawn` + `attach --sub-depth 0` for long-term tracks) | Persistent panes, keeps the lead pane free for incoming messages, registry tracking, watcher notices, `resume` after restart |
 
 Rules when using native `swarm`:
 - Call `swarm` explicitly as instructed here (and load `swarm_pane` before briefing and adding the

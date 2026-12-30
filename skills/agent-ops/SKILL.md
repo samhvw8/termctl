@@ -37,7 +37,7 @@ harness-ops profile (ls | show <name> | test <name> (--pane P | --file F)) [--js
 harness-ops task new <harness> --title T (--brief "..." | --brief-file F) --cwd D [--reuse <target>] [--command CMD] [--max N] [--timeout S]
                  [--sub-depth K] [--tree-max M] [--defer [--wait-ack S]] [--mark M]   # K levels it may start below it (default 0: a leaf)
 harness-ops task ls [--all] [--tree] | task show <id> | task send <id> "<text>"
-harness-ops task progress <id> --summary "<one line>" [--notify]   # a report that does not end the round
+harness-ops task progress <id> (--summary "<one line>" | "<one line>") [--notify]   # a report that does not end the round
 harness-ops task adopt <task-id|pane> [--force]   # take over a running task or a session someone started
 harness-ops attach <pane> [--name N] [--about "..."] [--stall 30m] [--sub-depth K] [--mark M] [--notify] [--force]   # lead a session by scope, no task
 harness-ops detach <scope|pane> [--keep] [--notify]  # let a session go without closing it (drops from default scope ls unless --keep; history stays)
@@ -45,8 +45,8 @@ harness-ops report "<one line>" [--notify]         # run by an attached session:
 harness-ops scope ls [--all] [--tree] | scope show <name>   # your attached sessions
 harness-ops task close --tree [--force] <id>      # a task and every task below it
 harness-ops ack <id> ["<note>"]                   # the one reply to a deferred task or message
-harness-ops task wait <id> | task wait --any [--timeout 600]
-harness-ops task done <id> --status ok|failed|blocked --summary "<one line>"   # the worker reports; its session stays open
+harness-ops task wait <id> | task wait --any [--timeout 600] [--force]   # warns on coordinator/lead panes (blocks incoming msgs)
+harness-ops task done <id> [--status ok|failed|blocked] (--summary "<one line>" | "<one line>")   # the worker reports (--status defaults to ok with positional text); its session stays open
 harness-ops task accept <id> [--close] # the lead's verdict: only this makes a task done
 harness-ops answer <id|scope|pane> <n> --expect <fp> [--persist]   # answer a permission dialog on a task, attached scope, or spawned pane
 harness-ops deny <id|scope|pane> --expect <fp>   # cancel the dialog (Esc), never approves
@@ -55,6 +55,7 @@ harness-ops task close [--force] <id>  # refused until the task is accepted
 harness-ops note <what> ["<text>" | --file F]   # text, --file F (before or after <what>) or stdin: file a brief or plan in your project's journal folder; prints its path
 harness-ops log [--project .] [--task <id>] [--scope <name|id>] [--pane <target>] [--since 2h] [-n 50]   # the journal: every message, spawn, answer, scope and task event
 harness-ops resume <id|scope> | resume . [--tree]   # after a restart (a restarted Claude Code takes its role up again here) or compaction: a task's or scope's state, reports and timeline, or your project's open scopes/tasks, notes and last entries
+harness-ops state gc [--dry-run] [--json]   # mark stale active leases (dead panes >60s old) and open jobs lost
 ```
 
 `<harness>` is any built-in or external TOML profile (`harness-ops profile ls`: calibrated `claude`, `omp`, `agy`, plus `opencode`, `codex`, `gemini`, `aider`, `pi`, `cursor-agent`, `copilot`, `kiro-cli`, `droid`, `amp`, `goose`, `crush`, `kilo`, `cline`, `qwen`, `kimi`, `vibe`, `generic`, or custom `<name>.toml` under `~/.config/termctl/harnesses`). To pick a

@@ -85,7 +85,7 @@ All three surfaces share `ControlPlane` and never invent separate state files:[^
 
 - **Privacy & bounds:** stores only canonical command/route names, surface (`cli`, `hook`, `http`, `sse`, `herdr`, `web`), backend, harness format, exit/HTTP status, `duration_ms`, and short sanitized tokens (`[A-Za-z0-9._:/-]`) — never prompts, message text, or credentials. Rotates to `telemetry.jsonl.1` at `5 MB` (`DefaultTelemetryMaxBytes`). Set `TERMCTL_TELEMETRY=0` to disable recording.
 - **Surfaces:** `App.Harness` and `App.Termctl` log CLI verbs and reminder hooks (`reminded` vs `silent`); `Server.guardRoute` wraps non-SSE `/api/*` routes (tagging `X-Termctl-Surface: herdr` vs `web`); `handleEvents` logs one `sse.session` summary on disconnect; `POST /api/telemetry` accepts `herdr.*`/`web.*` client events from `termctl-inbox` (`sse_connect`, `sse_disconnect`, `sse_fallback`, `tab`, `action_error`); `GET /api/telemetry/summary` serves read-only rolled-up stats for the Herdr `Pulse` tab and Mission Control view without inflating counts.
-- **Summary command:** `harness-ops telemetry [--days N] [--limit N] [--json] [--reset]` prints totals, error rate, surface/backend/err-kind counts, hook/SSE/Herdr rollups, and per-command `p50`/`p95` latency.
+- **Summary command:** `harness-ops telemetry [--days N] [--limit N] [--json] [--reset]` prints totals, error rate, surface/backend/harness/err-kind counts, `lead_busy_no_workers`, hook/SSE/Herdr rollups, and per-command `p50`/`p95` latency.
 
 [^board]: internal/harness/board.go
 [^inbox]: internal/harness/inbox.go

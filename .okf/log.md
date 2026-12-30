@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-30
+* 22:43 **Update**: Add area-lead delegation hooks, HORDO_HARNESS detection, positional task progress/done, busy-lead telemetry, task wait warning, and state gc
+
 ## 2026-12-27
 * 23:01 **Update**: Split agent-ops into three layered skills (agent-ops, meta-coordinator, software-factory), updated zero-IPC harness-ops hook to emit global skill names and detect active board.json claims (<factory-worker-restore> / [factory:<id>]), updated skill-sync/unit/E2E tests and docs, and initialized .panograph/ index.
 
