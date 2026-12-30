@@ -529,11 +529,12 @@ func (o *Ops) waitIdle(p *term.Pane, timeout float64, prof *Profile, starting bo
 		if strings.HasPrefix(native, "working") && prof.IsFooterIdle(lines) {
 			nativeWorking = false
 		}
-		if !nativeWorking && promptOK && !prof.IsBusy(lines) && stable {
+		busy := prof.IsBusy(lines)
+		if !nativeWorking && promptOK && !busy && stable {
 			return nil
 		}
 		if now >= deadline {
-			return term.Errf(term.CodeTimeout, "%s still not idle after %gs (native: %s). Screen:%s", p.Address(), timeout, native, screenTail(lines))
+			return term.Errf(term.CodeTimeout, "%s still not idle after %gs (native: %s, prompt: %v, busy: %v, stable: %.1fs). Screen:%s", p.Address(), timeout, native, promptOK, busy, now-since, screenTail(lines))
 		}
 		o.Clock.Sleep(poll)
 	}

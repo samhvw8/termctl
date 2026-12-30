@@ -212,7 +212,11 @@ func (a *App) printTelemetrySummary(sum *harness.TelemetrySummary, days int) {
 	}
 	printMapLine("Surfaces", sum.BySurface)
 	printMapLine("Backends", sum.ByBackend)
+	printMapLine("Harnesses", sum.ByHarness)
 	printMapLine("ErrKinds", sum.ByErrKind)
+	if sum.LeadBusyNoWorkers > 0 {
+		fmt.Fprintf(a.Out, "LeadBusyNoWorkers: %d\n", sum.LeadBusyNoWorkers)
+	}
 	if sum.Hooks.Total > 0 {
 		fmt.Fprintf(a.Out, "Hooks: total=%d reminded=%d silent=%d p95=%dms\n", sum.Hooks.Total, sum.Hooks.Reminded, sum.Hooks.Silent, sum.Hooks.P95MS)
 	}

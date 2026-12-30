@@ -266,15 +266,26 @@ func (a *App) scopeCmd(rest []string, o *Options) error {
 		a.printScopeShow(sv)
 		return nil
 	default:
-		return term.UsageErr("unknown scope command '%s' (use ls or show)", cmd)
+		hint := ""
+		switch cmd {
+		case "attach":
+			hint = "; did you mean 'harness-ops attach <pane>'?"
+		case "detach":
+			hint = "; did you mean 'harness-ops detach <scope>'?"
+		}
+		return term.UsageErr("unknown scope command '%s' (use ls or show)%s", cmd, hint)
 	}
 }
 
 func scopeStateLabel(sv *harness.ScopeView) string {
+	state := sv.State
 	if sv.State == "live" && sv.Stall != nil {
-		return "live stalled"
+		state = "live stalled"
 	}
-	return sv.State
+	if sv.State == "live" && sv.SubDepth >= 1 {
+		state += fmt.Sprintf(" [%dw]", sv.ActiveWorkers)
+	}
+	return state
 }
 
 func scopeReportCell(sv *harness.ScopeView) string {
@@ -366,6 +377,10 @@ func (a *App) printScopeShow(sv *harness.ScopeView) {
 	if sv.State == "live" && sv.Dialog != nil {
 		dialog = fmt.Sprintf("%s (%s)", sv.Dialog.Fingerprint, sv.Dialog.Question)
 	}
+	workers := ""
+	if sv.SubDepth >= 1 || sv.ActiveWorkers > 0 {
+		workers = fmt.Sprintf("%d", sv.ActiveWorkers)
+	}
 	for _, kv := range [][2]string{
 		{"id", sv.ID},
 		{"name", sv.Name},
@@ -378,6 +393,7 @@ func (a *App) printScopeShow(sv *harness.ScopeView) {
 		{"owner", sv.Owner},
 		{"cwd", sv.Cwd},
 		{"role", scopeRole(sv)},
+		{"workers", workers},
 		{"stall_after", stallAfter},
 		{"progress", progress},
 		{"stalled", stalled},

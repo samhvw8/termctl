@@ -72,10 +72,12 @@ type TelemetrySummary struct {
 	Errors      int             `json:"errors"`
 	ErrorRate   float64         `json:"error_rate"`
 	SizeBytes   int64           `json:"size_bytes"`
-	BySurface   map[string]int  `json:"by_surface"`
-	ByBackend   map[string]int  `json:"by_backend"`
-	ByErrKind   map[string]int  `json:"by_err_kind"`
-	TopCommands []CommandMetric `json:"top_commands"`
+	BySurface         map[string]int  `json:"by_surface"`
+	ByBackend         map[string]int  `json:"by_backend"`
+	ByHarness         map[string]int  `json:"by_harness,omitempty"`
+	ByErrKind         map[string]int  `json:"by_err_kind"`
+	LeadBusyNoWorkers int             `json:"lead_busy_no_workers,omitempty"`
+	TopCommands       []CommandMetric `json:"top_commands"`
 	Hooks       HookTelemetry   `json:"hooks"`
 	SSE         SSETelemetry    `json:"sse"`
 	Herdr       map[string]int  `json:"herdr"`
@@ -313,6 +315,7 @@ func (s *TelemetryStore) Summarize(sinceUnix int64, topN int) (*TelemetrySummary
 		SinceUnix:   sinceUnix,
 		BySurface:   map[string]int{},
 		ByBackend:   map[string]int{},
+		ByHarness:   map[string]int{},
 		ByErrKind:   map[string]int{},
 		TopCommands: []CommandMetric{},
 		Herdr:       map[string]int{},
@@ -351,8 +354,14 @@ func (s *TelemetryStore) Summarize(sinceUnix int64, topN int) (*TelemetrySummary
 		if ev.Backend != "" {
 			sum.ByBackend[ev.Backend]++
 		}
+		if ev.Harness != "" {
+			sum.ByHarness[ev.Harness]++
+		}
 		if ev.ErrKind != "" {
 			sum.ByErrKind[ev.ErrKind]++
+		}
+		if ev.Event == "lead.busy_no_workers" {
+			sum.LeadBusyNoWorkers++
 		}
 		if ev.Cmd != "" {
 			k := cmdKey{surface: ev.Surface, cmd: ev.Cmd}

@@ -94,9 +94,9 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               task's worker under it, across owners and projects (JSON: "children")
   task show ID [--json]
   task send [--force] ID TEXT...
-  task wait (ID | --any) [--timeout S] [--json]   returns when a task stops running or its worker shows a dialog
-  task done ID --status ok|failed|blocked (--summary TEXT | --summary-file F)   the worker reports; the session stays open
-  task progress ID --summary TEXT [--notify]  the worker (or owner) notes progress on a running task; the status stays;
+  task wait (ID | --any) [--timeout S] [--json] [--force]   returns when a task stops running or its worker shows a dialog (warns on coordinator/lead panes)
+  task done ID [--status ok|failed|blocked] (--summary TEXT | --summary-file F | TEXT...)   the worker reports; the session stays open (--status defaults to ok with positional text)
+  task progress ID (--summary TEXT | TEXT...) [--notify]  the worker (or owner) notes progress on a running task; the status stays;
                                               --notify also tells the owner (no-op on a silent/deferred task)
   task accept ID [--close]                    the lead's verdict; only the owner can finish a task
   task review ID --blind --harness H [--model M] [--brief-file F]   a new session that never sees the worker's report
@@ -129,6 +129,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   herdr-mod <install|layout|status> [options] install mods, generate personal layout from main.json, or check drift status
   telemetry [--days N] [--limit N] [--json] [--reset]   summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
+  state gc [--dry-run] [--json]               mark stale active leases (dead panes >60s old) and their open jobs lost
   profile ls [--json]                         list harness profiles (embedded built-ins + ~/.config/termctl/harnesses/*.toml)
   profile show NAME [--json]                  show one harness profile's resolved settings
   profile test NAME (--pane P | --file F) [--json]   run a profile's parsers against a live pane or screen capture file
@@ -546,8 +547,43 @@ func (a *App) harness(argv []string) error {
 		}
 		return a.telemetryCmd(rest, o)
 	case "state":
+		if len(rest) >= 1 && rest[0] == "gc" {
+			p, err := parseArgs(rest[1:], []string{"--dry-run", "--json"}, nil, -1)
+			if err != nil {
+				return err
+			}
+			if err := applyOptions(p, o); err != nil {
+				return err
+			}
+			if len(p.pos) != 0 {
+				return term.UsageErr("usage: state gc [--dry-run] [--json]")
+			}
+			b, err := a.OpenBackend(o, "")
+			if err != nil {
+				return err
+			}
+			tasks, err := a.openTasks(o, b)
+			if err != nil {
+				return err
+			}
+			res, err := tasks.GC(p.bools["--dry-run"])
+			if err != nil {
+				return err
+			}
+			if p.bools["--json"] {
+				data, _ := json.MarshalIndent(res, "", "  ")
+				fmt.Fprintln(a.Out, string(data))
+				return nil
+			}
+			mode := "pruned"
+			if res.DryRun {
+				mode = "would prune"
+			}
+			fmt.Fprintf(a.Out, "state gc (%s): %s %d lease(s), %d job(s)\n", res.Backend, mode, res.PrunedLeases, res.PrunedJobs)
+			return nil
+		}
 		if len(rest) != 1 || rest[0] != "clean" {
-			return term.UsageErr("usage: state clean  (removes the directory in TERMCTL_STATE_DIR; never the live one)")
+			return term.UsageErr("usage: state clean | state gc [--dry-run] [--json]")
 		}
 		if err := harness.CleanState(os.Getenv("TERMCTL_STATE_DIR")); err != nil {
 			return err
@@ -693,7 +729,21 @@ func (a *App) harness(argv []string) error {
 		} else if attachSuf != "" {
 			mo.Suffix = attachSuf
 		}
+		isLead, leadScope, activeWorkers := tasks.LeadInfo(ops.Backend, pane)
 		sent, err := ops.Msg(pane, text, mo)
+		if isLead && activeWorkers == 0 && (sent.Busy || hasErrCode(err, term.CodeDraft)) {
+			fmt.Fprintf(a.Err, "harness-ops: hint: area lead %s (%s) is busy with 0 active harness-ops workers (likely working inline or in SwarmWait). Use --queue to queue this message, or remind the lead to delegate to workers.\n",
+				leadScope, term.Cut(pane.Address(), 8))
+			harness.NewTelemetryStore("", a.Clock).Record(harness.TelemetryEvent{
+				Surface: "cli",
+				Bin:     "harness-ops",
+				Event:   "lead.busy_no_workers",
+				Cmd:     "send",
+				Harness: harness.HarnessName(pane),
+				OK:      err == nil,
+				Detail:  "busy_lead_0w",
+			})
+		}
 		if sent.Typed && attachSuf != "" {
 			if terr := tasks.MarkScopeTold(ops.Backend, pane); terr != nil {
 				fmt.Fprintf(a.Err, "harness-ops: warning: %v\n", terr)
@@ -955,7 +1005,21 @@ func (a *App) harness(argv []string) error {
 		}
 		return err
 	}
-	return term.UsageErr("unknown command '%s'", cmd)
+	hint := ""
+	switch cmd {
+	case "list":
+		hint = "; did you mean 'ls'?"
+	case "version":
+		hint = "; did you mean '--version'?"
+	case "screen":
+		hint = "; did you mean 'read'?"
+	}
+	return term.UsageErr("unknown command '%s'%s", cmd, hint)
+}
+
+func hasErrCode(err error, code int) bool {
+	var te *term.Error
+	return errors.As(err, &te) && te.Code == code
 }
 
 // trustRootsFile is the user's list of folders whose trust prompt --accept-trust may answer:
@@ -1316,7 +1380,7 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 	case "send":
 		bools, restAfter = []string{"--force"}, 1
 	case "wait":
-		bools, vals = []string{"--any", "--json"}, []string{"--timeout"}
+		bools, vals = []string{"--any", "--json", "--force"}, []string{"--timeout"}
 	case "done":
 		vals = []string{"--status", "--summary", "--summary-file"}
 	case "progress":
@@ -1332,7 +1396,11 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 	case "exited":
 		vals = []string{"--code"}
 	default:
-		return term.UsageErr("unknown task command '%s'", cmd)
+		hint := ""
+		if cmd == "status" {
+			hint = "; did you mean 'task show <id>' or 'task ls'?"
+		}
+		return term.UsageErr("unknown task command '%s'%s", cmd, hint)
 	}
 	p, err := parseArgs(rest, bools, vals, restAfter)
 	if err != nil {
@@ -1502,17 +1570,50 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 		if (id != "") == p.bools["--any"] {
 			return term.UsageErr("task wait needs a task id or --any, not both")
 		}
+		if !p.bools["--force"] && tasks.Sender != nil {
+			if d, rerr := tasks.Reg.Read(); rerr == nil {
+				isCoord := d.Coordinators[tasks.Sender.ID] != nil
+				isLead := false
+				if !isCoord {
+					for _, l := range d.Leases {
+						if l != nil && l.State == "active" && l.Pane == tasks.Sender.ID && l.SubDepth >= 1 {
+							isLead = true
+							break
+						}
+					}
+				}
+				if isCoord || isLead {
+					fmt.Fprintf(a.Err, "harness-ops: warning: %s is a coordinator/area-lead pane; task wait blocks incoming messages. End your turn and let the watcher wake you instead (pass --force to silence).\n",
+						term.Cut(tasks.Sender.Address(), 8))
+				}
+			}
+		}
 		w, err := tasks.Wait(id, p.bools["--any"], timeout)
 		if err != nil {
 			return err
 		}
 		a.printWaited(w, p.bools["--json"])
 	case "done":
-		id, err := arg()
-		if err != nil {
-			return err
+		if len(p.pos) == 0 {
+			return term.UsageErr("usage: harness-ops task done <id> --status ok|failed|blocked --summary \"<one line>\"")
 		}
-		t, err := tasks.Done(id, p.vals["--status"], p.vals["--summary"], p.vals["--summary-file"])
+		id := p.pos[0]
+		status := p.vals["--status"]
+		summary := p.vals["--summary"]
+		summaryFile := p.vals["--summary-file"]
+		if len(p.pos) > 1 {
+			if summary != "" || summaryFile != "" {
+				return term.UsageErr("pass summary via --summary/--summary-file or positional text, not both")
+			}
+			summary = strings.Join(p.pos[1:], " ")
+			if status == "" {
+				status = "ok"
+			}
+		}
+		if status == "" {
+			return term.UsageErr("usage: harness-ops task done %s --status ok|failed|blocked --summary \"<one line>\"", id)
+		}
+		t, err := tasks.Done(id, status, summary, summaryFile)
 		if err != nil {
 			return err
 		}
@@ -1525,11 +1626,18 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 		}
 		fmt.Fprintf(a.Out, "task %s: %s (%s)\n", t.ID, t.Status, note)
 	case "progress":
-		id, err := arg()
-		if err != nil {
-			return err
+		if len(p.pos) == 0 {
+			return term.UsageErr("usage: harness-ops task progress <id> --summary \"<one line>\" [--notify]")
 		}
-		t, err := tasks.Progress(id, p.vals["--summary"], p.bools["--notify"])
+		id := p.pos[0]
+		summary := p.vals["--summary"]
+		if len(p.pos) > 1 {
+			if summary != "" {
+				return term.UsageErr("pass summary via --summary or positional text, not both")
+			}
+			summary = strings.Join(p.pos[1:], " ")
+		}
+		t, err := tasks.Progress(id, summary, p.bools["--notify"])
 		if err != nil {
 			return err
 		}

@@ -73,9 +73,10 @@ type ScopeView struct {
 	Stall      *StallMark    `json:"stall,omitempty"`
 	Dialog     *DialogMark   `json:"dialog,omitempty"`
 	Progress   *ProgressNote `json:"progress,omitempty"`
-	Told       bool          `json:"told,omitempty"`
-	Dropped    bool          `json:"dropped,omitempty"`
-	Created    float64       `json:"created"`
+	Told          bool          `json:"told,omitempty"`
+	Dropped       bool          `json:"dropped,omitempty"`
+	ActiveWorkers int           `json:"active_workers,omitempty"`
+	Created       float64       `json:"created"`
 }
 
 // TreeNode is one node in a mixed scope + task tree (scope ls --tree).
@@ -138,6 +139,7 @@ func (d *Data) ScopeView(scopeID string) *ScopeView {
 			sv.Dialog = l.Dialog
 			sv.Progress = l.Progress
 			sv.Told = l.Told
+			sv.ActiveWorkers = countActiveWorkers(d, l.Pane)
 			return sv
 		}
 	}
@@ -158,6 +160,32 @@ func (d *Data) ScopeView(scopeID string) *ScopeView {
 		sv.Progress = latest.Progress
 	}
 	return sv
+}
+
+// countActiveWorkers counts active child leases owned by ownerPane whose scope is non-dropped
+// or whose job is open and not closed.
+func countActiveWorkers(d *Data, ownerPane string) int {
+	if d == nil || ownerPane == "" {
+		return 0
+	}
+	n := 0
+	for _, cl := range d.Leases {
+		if cl == nil || cl.State != "active" || cl.Owner != ownerPane || cl.Pane == ownerPane {
+			continue
+		}
+		if cl.Scope != "" {
+			if s := d.Scopes[cl.Scope]; s != nil && !s.Dropped {
+				n++
+			}
+			continue
+		}
+		if cl.Job != "" {
+			if j := d.Jobs[cl.Job]; j != nil && !j.Closed && open(j.Status) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // ScopeViews returns ScopeView for every Scope, keyed by scope ID.
