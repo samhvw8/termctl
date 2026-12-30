@@ -515,6 +515,9 @@ func (a *App) harness(argv []string) error {
 	case "-h", "--help", "help":
 		fmt.Fprint(a.Out, harnessUsage)
 		return nil
+	case "--version":
+		fmt.Fprintln(a.Out, Version)
+		return nil
 	case "hook":
 		return a.hookCmd(rest)
 	}

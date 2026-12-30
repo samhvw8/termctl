@@ -67,6 +67,9 @@ func TestUnknownCommandSuggestions(t *testing.T) {
 			t.Errorf("%v: code=%d stderr=%q, want %q", tc.args, code, stderr, tc.want)
 		}
 	}
+	if code, out, stderr := e.run("--version"); code != 0 || strings.TrimSpace(out) != Version {
+		t.Errorf("--version: code=%d out=%q stderr=%q, want %q", code, out, stderr, Version)
+	}
 }
 
 func TestTaskWaitWarnsOnCoordinatorAndLead(t *testing.T) {
