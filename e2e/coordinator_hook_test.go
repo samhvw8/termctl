@@ -60,7 +60,7 @@ func TestCoordinatorAndHookEndToEnd(t *testing.T) {
 
 	// 3. Normal turn: compact anchor (auto-named from project folder "e2e").
 	code, out, stderr := runHook("prompt", payload)
-	if code != 0 || !strings.Contains(out, "[meta-coordinator:e2e]") || !strings.Contains(out, "native swarm") || !strings.Contains(out, "skill: meta-coordinator") || strings.Contains(out, "<meta-coordinator-restore>") {
+	if code != 0 || !strings.Contains(out, "[meta-coordinator:e2e]") || !strings.Contains(out, "SwarmWait") || !strings.Contains(out, "skill: meta-coordinator") || strings.Contains(out, "<meta-coordinator-restore>") {
 		t.Fatalf("anchor: code=%d out=%q stderr=%q", code, out, stderr)
 	}
 

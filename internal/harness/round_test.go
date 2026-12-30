@@ -572,7 +572,7 @@ func TestSubDepthTreeMaxAndTheRoleCard(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	lead := r.mustNew(t, nil, NewOpts{SubDepth: 2, TreeMax: 5})
-	if line := r.b.Texts(lead.Pane)[0]; !strings.Contains(line, "Role: lead (you may start tasks with --sub-depth up to 1; tree limit 5; 1 running).") {
+	if line := r.b.Texts(lead.Pane)[0]; !strings.Contains(line, "Role: lead (delegate execution to workers via task new / attach so this pane stays free for messages; --sub-depth up to 1; tree limit 5; 1 running).") {
 		t.Fatal(line)
 	}
 	if g := r.get(t, lead.ID); g.Root != lead.ID || g.SubDepth != 2 || g.TreeMax != 5 || g.Depth != 1 {

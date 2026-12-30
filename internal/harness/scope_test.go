@@ -70,6 +70,26 @@ func TestAttachNotifyChecksDraftBeforeWritingRegistry(t *testing.T) {
 	}
 }
 
+func TestAttachAreaLeadPromptAndSuffix(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.other.Process = "omp"
+	sv, _, err := r.tasks.Attach(AttachOpts{Target: r.other.ID, Name: "mobile-bench", SubDepth: 1, Notify: true})
+	if err != nil || !sv.Told {
+		t.Fatalf("Attach area lead --notify err=%v sv=%+v", err, sv)
+	}
+	texts := r.b.Texts(r.other.ID)
+	if len(texts) != 1 || !strings.Contains(texts[0], "as area lead (--sub-depth 1)") || !strings.Contains(texts[0], "never block on task wait") || !strings.Contains(texts[0], "harness-ops report") {
+		t.Fatalf("unexpected area lead notify texts: %v", texts)
+	}
+	if s0 := AttachSuffixFor("leaf", "owner", 0); s0 != AttachSuffix("leaf", "owner") {
+		t.Fatalf("leaf AttachSuffixFor = %q, want %q", s0, AttachSuffix("leaf", "owner"))
+	}
+	if s1 := AttachSuffixFor("lead", "owner", 1); !strings.Contains(s1, "area-lead scope lead (--sub-depth 1)") || !strings.Contains(s1, "never task wait") {
+		t.Fatalf("lead AttachSuffixFor = %q", s1)
+	}
+}
+
 func TestAttachIdempotentUpdatesAboutAndStallInPlace(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)

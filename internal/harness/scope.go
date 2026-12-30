@@ -39,9 +39,17 @@ func ParseStallDuration(s string) (float64, error) {
 	return d.Seconds(), nil
 }
 
-// AttachSuffix is appended to the lead's first non-deferred send to a silently attached scope pane.
+// AttachSuffix is appended to the lead's first non-deferred send to a silently attached leaf scope pane.
 func AttachSuffix(scopeName, owner string) string {
 	return fmt.Sprintf(" [attached: scope %s, lead %s; report with harness-ops report]", scopeName, owner)
+}
+
+// AttachSuffixFor returns the attach suffix tailored to the attached pane's sub-depth.
+func AttachSuffixFor(scopeName, owner string, subDepth int) string {
+	if subDepth >= 1 {
+		return fmt.Sprintf(" [attached: area-lead scope %s (--sub-depth %d), reports to %s; delegate execution to workers via task new / attach so this pane stays free; never task wait; report with harness-ops report]", scopeName, subDepth, owner)
+	}
+	return AttachSuffix(scopeName, owner)
 }
 
 // effectiveStallAfter returns the idle threshold in seconds for lease l, or 0 when stall detection is off.
@@ -678,6 +686,9 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 
 	if o.Notify {
 		text := fmt.Sprintf(`Attached to scope %s (%s) under lead %s. Report progress with: harness-ops report "<one line>" [--notify].`, outScope.Name, outScope.ID, me.Address())
+		if outLease.SubDepth >= 1 {
+			text = fmt.Sprintf(`Attached to scope %s (%s) as area lead (--sub-depth %d) under %s. Coordinate and delegate edits/builds/tests/>2m work to workers (task new for short jobs, spawn+attach for long-term tracks) so your pane stays free for messages; never block on task wait. Report progress with: harness-ops report "<one line>" [--notify].`, outScope.Name, outScope.ID, outLease.SubDepth, me.Address())
+		}
 		sent, merr := t.scopeOps(b, me, &outScope, &outLease).Msg(p, text, MsgOpts{})
 		if sent.Typed {
 			if uerr := t.Reg.Update(func(d *Data) error {
@@ -1167,10 +1178,35 @@ func (t *Tasks) PrepareMsg(b term.Backend, p *term.Pane, deferMsg bool) (scopeID
 	}
 	if !l.Told && !deferMsg {
 		if s := d.Scopes[l.Scope]; s != nil {
-			return l.Scope, AttachSuffix(s.Name, t.Sender.Address())
+			return l.Scope, AttachSuffixFor(s.Name, t.Sender.Address(), l.SubDepth)
 		}
 	}
 	return l.Scope, ""
+}
+
+// LeadInfo reports whether p holds an active area-lead scope lease (SubDepth >= 1) and counts
+// its active child workers (open jobs or non-dropped active scopes owned by p).
+func (t *Tasks) LeadInfo(b term.Backend, p *term.Pane) (isLead bool, scopeName string, activeWorkers int) {
+	if p == nil || t.Reg == nil {
+		return false, "", 0
+	}
+	d, err := t.Reg.Read()
+	if err != nil {
+		return false, "", 0
+	}
+	ref := map[string]string{}
+	if b != nil {
+		ref = b.ServerRef()
+	}
+	l := activeLeaseForPane(d, p.ID, ref)
+	if l == nil || l.Scope == "" || l.SubDepth < 1 {
+		return false, "", 0
+	}
+	s := d.Scopes[l.Scope]
+	if s == nil || s.Dropped {
+		return false, "", 0
+	}
+	return true, s.Name, countActiveWorkers(d, l.Pane)
 }
 
 // MarkScopeTold records that an attached scope pane was told of its scope lease (after a typed send).

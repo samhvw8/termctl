@@ -199,11 +199,7 @@ func (a *App) hookCmd(rest []string) error {
 	if fi, err := os.Stdin.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) == 0 {
 		raw, _ = io.ReadAll(os.Stdin)
 	}
-	format := strings.ToLower(strings.TrimSpace(p.vals["--format"]))
-	if format == "" {
-		format = "claude"
-	}
-	a.lastHookFormat = format
+	a.lastHookFormat = harness.DetectHookHarness(p.vals["--format"], raw, os.Getenv)
 	out, err := harness.RunHook(p.pos[0], raw, harness.HookOpts{
 		Format: p.vals["--format"],
 	})

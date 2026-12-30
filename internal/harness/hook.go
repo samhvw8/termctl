@@ -82,6 +82,34 @@ var (
 	unsafeKeyChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 )
 
+// DetectHookHarness determines the active harness ("agy", "codex", "claude", ...)
+// from an explicit --format flag, HORDO_HARNESS env var, or hook JSON payload.
+func DetectHookHarness(format string, raw []byte, getenv func(string) string) string {
+	f := strings.ToLower(strings.TrimSpace(format))
+	if f == "agy" {
+		return "agy"
+	}
+	var in HookInput
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 {
+		_ = json.Unmarshal(trimmed, &in)
+	}
+	if getenv != nil {
+		if h := strings.ToLower(strings.TrimSpace(getenv("HORDO_HARNESS"))); h != "" {
+			return h
+		}
+	}
+	if h := strings.ToLower(strings.TrimSpace(in.Harness)); h != "" {
+		return h
+	}
+	if in.AgyTranscriptPath != "" || (in.DirectTranscript != "" && in.TranscriptPath == "") {
+		return "agy"
+	}
+	if f != "" {
+		return f
+	}
+	return "claude"
+}
+
 // RunHook evaluates a zero-IPC coordinator/area-lead reminder hook and returns encoded JSON
 // (or empty string when the caller pane should stay silent).
 func RunHook(event string, raw []byte, opts HookOpts) (string, error) {
@@ -134,7 +162,8 @@ func RunHook(event string, raw []byte, opts HookOpts) (string, error) {
 	if sessionID == "" {
 		sessionID = in.ConversationID
 	}
-	isAgy := strings.EqualFold(in.Harness, "agy") || format == "agy" || in.AgyTranscriptPath != "" || (in.DirectTranscript != "" && in.TranscriptPath == "")
+	detected := DetectHookHarness(opts.Format, raw, getenv)
+	isAgy := detected == "agy"
 	transcriptPath := in.AgyTranscriptPath
 	if transcriptPath == "" {
 		transcriptPath = in.DirectTranscript
@@ -589,9 +618,9 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 		} else {
 			b.WriteString("Role: LEAD META-COORDINATOR — global chat router (NOT implementer). Context was compacted or restarted.\n")
 		}
-		b.WriteString("Rule: route each job to the matching project's sub-coordinator or area lead (spawn or attach one via harness-ops if none exists). Never edit files, run batches, or execute long commands inline.\n")
+		b.WriteString("Rule: route each job to the matching project's sub-coordinator or area lead (spawn or attach one via harness-ops if none exists). Never edit files, run batches, or execute long commands inline. Frame messages to leads as delegation briefs (assign/spawn a worker for X), not inline execution orders. Never block on `task wait`; end your turn after delegating.\n")
 		if isAgy {
-			b.WriteString("In agy: use harness-ops to route project work to visible sub-coordinators and area leads (or warm reused workers); use native swarm (workspace: \"share\") only for short-lived, non-reused councils, reviews, or quick isolated slices.\n")
+			b.WriteString("In agy: use harness-ops to route project work to visible sub-coordinators and area leads (or warm reused workers); avoid agy native swarm (SwarmWait) for >2 min work because it blocks incoming messages on this pane.\n")
 		}
 		if r.note != "" {
 			fmt.Fprintf(&b, "Recover: load skill meta-coordinator, read %s, then run `harness-ops coordinator status --all`, `harness-ops scope ls --tree`, and `harness-ops resume .`.\n", r.note)
@@ -611,9 +640,9 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 		} else {
 			b.WriteString("Role: META-COORDINATOR (coordinator, NOT implementer). Context was compacted or restarted.\n")
 		}
-		b.WriteString("Rule: delegate any work that edits files, runs long commands, or waits. Only do fast reads, checks, and routing yourself.\n")
+		b.WriteString("Rule: delegate any work that edits files, runs long commands, or waits. Only do fast reads, checks, and routing yourself. Frame messages to leads as delegation briefs (assign/spawn a worker for X), not inline execution orders. Never block on `task wait`; end your turn after delegating.\n")
 		if isAgy {
-			b.WriteString("In agy: use native swarm (workspace: \"share\") for short-lived, non-reused councils, reviews, or quick parallel workers; use harness-ops for long-term leads and warm reused workers.\n")
+			b.WriteString("In agy: avoid agy native swarm (SwarmWait) for >2 min work because it blocks incoming messages on this pane; use harness-ops workers (`task new` for short jobs, `spawn` + `attach --sub-depth 0` for long-term tracks).\n")
 		}
 		if r.note != "" {
 			fmt.Fprintf(&b, "Recover: load skill meta-coordinator, read %s, then run `harness-ops resume .` and `harness-ops scope ls --tree`.\n", r.note)
@@ -638,9 +667,9 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 	case hookRoleAreaLead:
 		b.WriteString("<area-lead-restore>\n")
 		fmt.Fprintf(&b, "Role: AREA LEAD for %s (coordinator of this segment, NOT implementer). Context was compacted or restarted.\n", r.name)
-		b.WriteString("Rule: delegate any work that edits files, runs long commands, or waits. Only do fast reads, checks, and coordination yourself.\n")
+		b.WriteString("Rule: coordinate and delegate — NEVER execute builds, edits, tests, reviews, or >2-min work inline (it blocks incoming messages on this pane). Spawn `harness-ops task new` workers for short/one-off jobs or `harness-ops spawn` + `attach --sub-depth 0` for long-term sub-tracks. Never block on `task wait`; end your turn and let the watcher wake you.\n")
 		if isAgy {
-			b.WriteString("In agy: use native swarm (workspace: \"share\") for short-lived, non-reused councils, reviews, or quick parallel implementations; use harness-ops for warm reused workers.\n")
+			b.WriteString("In agy: native swarm (`SwarmWait`) still blocks incoming `harness-ops` messages on this pane, so use `harness-ops` workers (`task new` / `attach`) for any >2 min work when the coordinator may message you; keep native swarm only for quick isolated bursts when no upstream traffic is expected.\n")
 		}
 		if r.note != "" {
 			fmt.Fprintf(&b, "Recover: load skill meta-coordinator (## Coordinators), read %s, then run `harness-ops resume %s`.\n", r.note, r.name)
@@ -672,7 +701,7 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 			fmt.Fprintf(&b, "Reports to: %s.\n", r.reportsToLabel)
 		}
 		if r.taskID != "" {
-			fmt.Fprintf(&b, "Report: `harness-ops task progress %s \"...\"` for updates and `harness-ops task done %s \"<summary>\"` when finished.\n", r.taskID, r.taskID)
+			fmt.Fprintf(&b, "Report: `harness-ops task progress %s --summary \"<one line>\"` for updates and `harness-ops task done %s --status ok|failed|blocked --summary \"<one line>\"` when finished.\n", r.taskID, r.taskID)
 		} else {
 			b.WriteString("Report: `harness-ops report \"<summary>\" --notify` for milestones and completion.\n")
 		}
@@ -700,7 +729,7 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 func renderCompactAnchor(r hookRole, isAgy bool) string {
 	swarmHint := ""
 	if isAgy {
-		swarmHint = "; in agy, native swarm for short-lived non-reused councils/reviews/quick tasks"
+		swarmHint = "; avoid agy SwarmWait for >2m work (blocks msgs)"
 	}
 	switch r.kind {
 	case hookRoleLeadRouter:
@@ -708,7 +737,7 @@ func renderCompactAnchor(r hookRole, isAgy bool) string {
 		if r.note != "" {
 			notePart = " Note: " + r.note
 		}
-		return fmt.Sprintf("[lead-router] Route each job to the matching project's sub-coordinator or area lead (spawn/attach via harness-ops if none; never implement/edit/batch inline%s; skill: meta-coordinator).%s | Sub-coords: %s | Leads: %s",
+		return fmt.Sprintf("[lead-router] Route each job to the matching project's sub-coordinator or area lead with delegation briefs (spawn/attach via harness-ops if none; never implement/edit/batch inline or block on task wait%s; skill: meta-coordinator).%s | Sub-coords: %s | Leads: %s",
 			swarmHint, notePart, formatListCapped(r.subCoords, 8), formatListCapped(r.leads, 8))
 	case hookRoleSubCoordinator:
 		tag := "[meta-coordinator]"
@@ -727,13 +756,13 @@ func renderCompactAnchor(r hookRole, isAgy bool) string {
 		if r.reportsToLabel != "" {
 			extra += " | Report up -> " + r.reportsToLabel
 		}
-		return fmt.Sprintf("%s Delegate multi-step, editing, or waiting work (leads/workers%s). Only do fast reads/checks/routing yourself (skill: meta-coordinator).%s%s", tag, swarmHint, notePart, extra)
+		return fmt.Sprintf("%s Delegate multi-step, editing, or waiting work with delegation briefs (leads/workers%s; never task wait). Only do fast reads/checks/routing yourself (skill: meta-coordinator).%s%s", tag, swarmHint, notePart, extra)
 	case hookRoleAreaLead:
 		reportPart := "Report milestones with harness-ops report \"...\" --notify."
 		if r.reportsToLabel != "" {
 			reportPart = fmt.Sprintf("Report milestones to %s with harness-ops report \"...\" --notify.", r.reportsToLabel)
 		}
-		return fmt.Sprintf("[area-lead:%s] Coordinate and delegate work (harness-ops for warm/reused workers%s; skill: meta-coordinator). Only do fast reads/checks yourself. %s", r.name, swarmHint, reportPart)
+		return fmt.Sprintf("[area-lead:%s] Stay free for incoming msgs: delegate edits/builds/tests/reviews/>2m work to workers (task new short-term, spawn+attach long-term%s; never task wait; skill: meta-coordinator). Only fast reads/routing inline. %s", r.name, swarmHint, reportPart)
 	case hookRoleManagedWorker:
 		if len(r.boardClaims) > 0 {
 			return renderFactoryAnchor(r.boardClaims)

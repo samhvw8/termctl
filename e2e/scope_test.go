@@ -37,14 +37,14 @@ func TestScopeLifecycleAndCrashRebind(t *testing.T) {
 	}
 	waitFor(t, "first send delivered", func() bool { return len(readLog(workerLog)) >= 1 })
 	firstLine := readLog(workerLog)[0]
-	if !strings.Contains(firstLine, "[attached: scope auth-refactor, lead tmux:"+lead+"; report with harness-ops report]") {
+	if !strings.Contains(firstLine, "[attached: area-lead scope auth-refactor (--sub-depth 1), reports to tmux:"+lead) || !strings.Contains(firstLine, "report with harness-ops report]") {
 		t.Fatalf("missing piggyback suffix in first send: %q", firstLine)
 	}
 	if code, out, stderr := r.ops(lead, "send", "--force", "tmux:"+worker, "second prompt"); code != 0 {
 		t.Fatalf("second send: %d %q %q", code, out, stderr)
 	}
 	waitFor(t, "second send delivered", func() bool { return len(readLog(workerLog)) >= 2 })
-	if strings.Contains(readLog(workerLog)[1], "[attached: scope auth-refactor") {
+	if strings.Contains(readLog(workerLog)[1], "[attached: area-lead scope auth-refactor") {
 		t.Fatalf("piggyback suffix repeated in second send: %q", readLog(workerLog)[1])
 	}
 

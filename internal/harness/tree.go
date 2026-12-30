@@ -179,7 +179,7 @@ func roleCard(l *Lease, running int) string {
 	if l.SubDepth < 1 {
 		return "Role: leaf (do not start tasks)."
 	}
-	return fmt.Sprintf("Role: lead (you may start tasks with --sub-depth up to %d; tree limit %d; %d running).", l.SubDepth-1, l.TreeMax, running)
+	return fmt.Sprintf("Role: lead (delegate execution to workers via task new / attach so this pane stays free for messages; --sub-depth up to %d; tree limit %d; %d running).", l.SubDepth-1, l.TreeMax, running)
 }
 
 // jobLease is a job with its lease, for lists of tasks.

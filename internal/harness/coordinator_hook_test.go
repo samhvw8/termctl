@@ -175,7 +175,7 @@ func TestRunHookOptionAStateMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "[meta-coordinator]") || !strings.Contains(out, "native swarm") || !strings.Contains(out, "backend") || strings.Contains(out, "<meta-coordinator-restore>") {
+	if !strings.Contains(out, "[meta-coordinator]") || !strings.Contains(out, "SwarmWait") || !strings.Contains(out, "backend") || strings.Contains(out, "<meta-coordinator-restore>") {
 		t.Fatalf("expected compact meta-coordinator anchor, got: %s", out)
 	}
 
@@ -238,11 +238,11 @@ func TestRunHookOptionAStateMachine(t *testing.T) {
 
 	// 7. Area lead prompt (agy) + session-start full restore (claude format).
 	out, err = RunHook("prompt", []byte(`{"session_id":"s-lead","harness":"agy"}`), HookOpts{Root: root, Getenv: envLead})
-	if err != nil || !strings.Contains(out, "[area-lead:backend]") || !strings.Contains(out, "native swarm") {
+	if err != nil || !strings.Contains(out, "[area-lead:backend]") || !strings.Contains(out, "SwarmWait") {
 		t.Fatalf("area lead compact anchor mismatch: %s (err=%v)", out, err)
 	}
 	out, err = RunHook("session-start", []byte(`{"session_id":"s-lead","harness":"claude"}`), HookOpts{Root: root, Getenv: envLead})
-	if err != nil || !strings.Contains(out, "<area-lead-restore>") || !strings.Contains(out, leadNote) || !strings.Contains(out, "t-leaf: fix tests") || strings.Contains(out, "native swarm") {
+	if err != nil || !strings.Contains(out, "<area-lead-restore>") || !strings.Contains(out, leadNote) || !strings.Contains(out, "t-leaf: fix tests") || strings.Contains(out, "SwarmWait") {
 		t.Fatalf("area lead claude restore mismatch: %s (err=%v)", out, err)
 	}
 
@@ -254,7 +254,7 @@ func TestRunHookOptionAStateMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err = RunHook("prompt", []byte(`{"session_id":"s-imp","harness":"claude"}`), HookOpts{Root: root, Getenv: envCoord})
-	if err != nil || !strings.Contains(out, "[meta-coordinator]") || strings.Contains(out, "native swarm") {
+	if err != nil || !strings.Contains(out, "[meta-coordinator]") || strings.Contains(out, "SwarmWait") {
 		t.Fatalf("implicit meta-coordinator anchor mismatch: %s (err=%v)", out, err)
 	}
 
@@ -393,6 +393,41 @@ func TestCoordinatorLeadHierarchyAndCycles(t *testing.T) {
 	}
 }
 
+func TestDetectHookHarness(t *testing.T) {
+	t.Parallel()
+	noEnv := func(string) string { return "" }
+	envH := func(val string) func(string) string {
+		return func(k string) string {
+			if k == "HORDO_HARNESS" {
+				return val
+			}
+			return ""
+		}
+	}
+	cases := []struct {
+		name   string
+		format string
+		raw    string
+		getenv func(string) string
+		want   string
+	}{
+		{"explicit agy format wins", "agy", `{"harness":"claude"}`, envH("codex"), "agy"},
+		{"HORDO_HARNESS agy", "", `{}`, envH("agy"), "agy"},
+		{"HORDO_HARNESS codex", "claude", `{}`, envH("CODEX"), "codex"},
+		{"payload harness", "", `{"harness":"agy"}`, noEnv, "agy"},
+		{"agy_transcript_path", "", `{"agy_transcript_path":"/tmp/x.jsonl"}`, noEnv, "agy"},
+		{"transcriptPath without transcript_path", "", `{"transcriptPath":"/tmp/x.jsonl"}`, noEnv, "agy"},
+		{"default claude", "", `{}`, noEnv, "claude"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DetectHookHarness(tc.format, []byte(tc.raw), tc.getenv); got != tc.want {
+				t.Fatalf("DetectHookHarness(%q, %q) = %q, want %q", tc.format, tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRunHookFiveTierMatrix(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -455,10 +490,25 @@ func TestRunHookFiveTierMatrix(t *testing.T) {
 		t.Fatalf("sub-coordinator restore mismatch: %s (err=%v)", out, err)
 	}
 
-	// 3. Area Lead: includes owner label (growtrics).
+	// 3. Area Lead: includes owner label (growtrics) and delegation / no-task-wait guidance.
 	out, err = RunHook("prompt", []byte(`{"session_id":"s-al","harness":"claude"}`), HookOpts{Root: root, Getenv: envFor(leadPane)})
-	if err != nil || !strings.Contains(out, "[area-lead:mobile-bench]") || !strings.Contains(out, "growtrics ("+subPane+")") || !strings.Contains(out, "skill: meta-coordinator") {
+	if err != nil || !strings.Contains(out, "[area-lead:mobile-bench]") || !strings.Contains(out, "growtrics ("+subPane+")") || !strings.Contains(out, "never task wait") || !strings.Contains(out, "Stay free for incoming msgs") || !strings.Contains(out, "skill: meta-coordinator") {
 		t.Fatalf("area lead anchor mismatch: %s (err=%v)", out, err)
+	}
+	// Area Lead under HORDO_HARNESS=agy (without --format agy) emits SwarmWait warning.
+	agyEnv := func(k string) string {
+		if k == "HORDO_HARNESS" {
+			return "agy"
+		}
+		return envFor(leadPane)(k)
+	}
+	out, err = RunHook("prompt", []byte(`{"session_id":"s-al-agy"}`), HookOpts{Root: root, Getenv: agyEnv})
+	if err != nil || !strings.Contains(out, "SwarmWait") || !strings.Contains(out, "blocks msgs") {
+		t.Fatalf("area lead agy SwarmWait warning missing: %s (err=%v)", out, err)
+	}
+	out, err = RunHook("session-start", []byte(`{"session_id":"s-al-agy"}`), HookOpts{Root: root, Getenv: agyEnv})
+	if err != nil || !strings.Contains(out, "<area-lead-restore>") || !strings.Contains(out, "SwarmWait") || !strings.Contains(out, "NEVER execute builds, edits, tests, reviews") {
+		t.Fatalf("area lead agy restore mismatch: %s (err=%v)", out, err)
 	}
 
 	// 4. Managed Worker: silent on ordinary prompt, restores on session-start, post-compact, and CHECKPOINT.
@@ -468,7 +518,7 @@ func TestRunHookFiveTierMatrix(t *testing.T) {
 		t.Fatalf("managed worker ordinary prompt must be silent: out=%q err=%v", out, err)
 	}
 	out, err = RunHook("session-start", workerPrompt, HookOpts{Root: root, Getenv: envFor(workerPane)})
-	if err != nil || !strings.Contains(out, "<managed-worker-restore>") || !strings.Contains(out, "t-fix") || !strings.Contains(out, "mobile-bench ("+leadPane+")") || !strings.Contains(out, "task done t-fix") || !strings.Contains(out, "load agent-ops") {
+	if err != nil || !strings.Contains(out, "<managed-worker-restore>") || !strings.Contains(out, "t-fix") || !strings.Contains(out, "mobile-bench ("+leadPane+")") || !strings.Contains(out, "task progress t-fix --summary") || !strings.Contains(out, "task done t-fix --status ok|failed|blocked --summary") || !strings.Contains(out, "load agent-ops") {
 		t.Fatalf("managed worker session-start restore mismatch: %s (err=%v)", out, err)
 	}
 	out, err = RunHook("post-compact", workerPrompt, HookOpts{Root: root, Getenv: envFor(workerPane)})
