@@ -38,7 +38,7 @@ type embeddedMod struct {
 
 func herdrMods(only string) ([]embeddedMod, error) {
 	all := []embeddedMod{
-		{name: "termctl-inbox", fsys: herdrmod.TermctlInboxFS, required: []string{"main.js", "sse.js", "mod.json"}},
+		{name: "termctl-inbox", fsys: herdrmod.TermctlInboxFS, required: []string{"main.js", "sse.js", "helpers.js", "views_shared.js", "views_workspaces.js", "mod.json"}},
 		{name: "termctl-pane", fsys: herdrmod.TermctlPaneFS, required: []string{"main.js", "mod.json"}},
 	}
 	if only == "" {

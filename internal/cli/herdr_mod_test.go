@@ -25,6 +25,9 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 	for _, rel := range []string{
 		"termctl-inbox/main.js",
 		"termctl-inbox/sse.js",
+		"termctl-inbox/helpers.js",
+		"termctl-inbox/views_shared.js",
+		"termctl-inbox/views_workspaces.js",
 		"termctl-inbox/mod.json",
 		"termctl-pane/main.js",
 		"termctl-pane/mod.json",
@@ -43,24 +46,66 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 		t.Fatalf("unexpected status output:\n%s", got)
 	}
 
-	inboxJS, err := os.ReadFile(filepath.Join(dir, "termctl-inbox/main.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"/api/telemetry/summary", `mode: "mission"`, "close(_cx)", "on_size_change", "pane.focus", "toggle-stage", "layout.hide", "primaryCoordinator", "leadCoordinator", "★ LEAD ROUTER", "ROUTING TREE"} {
-		if !strings.Contains(string(inboxJS), want) {
-			t.Errorf("termctl-inbox/main.js missing %q", want)
+	var inboxBuf strings.Builder
+	for _, f := range []string{"main.js", "sse.js", "helpers.js", "views_shared.js", "views_workspaces.js"} {
+		raw, err := os.ReadFile(filepath.Join(dir, "termctl-inbox", f))
+		if err != nil {
+			t.Fatal(err)
 		}
+		inboxBuf.Write(raw)
+		inboxBuf.WriteByte('\n')
+	}
+	inboxJS := inboxBuf.String()
+	for _, want := range []string{
+		"/api/telemetry/summary",
+		`openWorkspaceTab("mission")`,
+		"close(_cx)",
+		"on_size_change",
+		"pane.focus",
+		"toggle-stage",
+		"layout.hide",
+		"primaryCoordinator",
+		"leadCoordinator",
+		"★ LEAD ROUTER",
+		"ROUTING TREE",
+		"claimByPane",
+		"/api/board",
+		"board=all",
+		"last_claim",
+		"Force release",
+		"items_stretch",
+		"partitionScopeTasks",
+		"actionErr",
+		"cx.stop_propagation()",
+		"tab.select",
+		"termctl.workspaceTarget",
+		"Factory Board",
+		"Ops Deck",
+		"Router Cockpit",
+		"detectRecommendedLens",
+		`openWorkspaceTab("factory")`,
+		`openWorkspaceTab("ops")`,
+		`openWorkspaceTab("router")`,
+	} {
+		if !strings.Contains(inboxJS, want) {
+			t.Errorf("termctl-inbox JS missing %q", want)
+		}
+	}
+	if strings.Contains(inboxJS, "e.stop_propagation") {
+		t.Errorf("termctl-inbox JS still contains e.stop_propagation no-op; use cx.stop_propagation()")
 	}
 
 	paneJS, err := os.ReadFile(filepath.Join(dir, "termctl-pane/main.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Mission", "scopeByPane", "→ Coord", "→ Lead", "★ LEAD ROUTER", "toggle-stage"} {
+	for _, want := range []string{"Mission", "scopeByPane", "→ Coord", "→ Lead", "★ LEAD ROUTER", "toggle-stage", "claimByPane", "Factory Board", "tab.select", "termctl.workspaceTarget"} {
 		if !strings.Contains(string(paneJS), want) {
 			t.Errorf("termctl-pane/main.js missing %q", want)
 		}
+	}
+	if strings.Contains(string(paneJS), "!isCoordinator && !markRole && Boolean(claimInfo)") {
+		t.Errorf("termctl-pane/main.js must not hide CLAIM pill behind !markRole on WORKER panes")
 	}
 }
 

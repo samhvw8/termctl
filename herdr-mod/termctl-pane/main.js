@@ -1,6 +1,39 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, terminals, props, run, theme, home, shared } from "herdr";
+import { panes, terminals, spaces, props, run, theme, home, shared, setShared } from "herdr";
+
+const WORKSPACE_TAB_NAMES = new Set([
+  "Ops Deck",
+  "Router Cockpit",
+  "Mission Control",
+  "Factory Board",
+  "Termctl Pulse",
+]);
+
+function openOrSelectWorkspaceTab(mode, fallbackTitle) {
+  const normalized = mode === "mission" ? "router" : mode;
+  let list = [];
+  try {
+    list = spaces() || [];
+  } catch (_) {}
+  const ordered = [
+    ...list.filter((s) => s && s.active),
+    ...list.filter((s) => s && !s.active),
+  ];
+  for (const sp of ordered) {
+    if (!sp || !Array.isArray(sp.tabs)) continue;
+    const hit = sp.tabs.find((tb) => tb && WORKSPACE_TAB_NAMES.has(tb.name));
+    if (hit) {
+      setShared("termctl.workspaceTarget", { mode: normalized, seq: Date.now() });
+      run("tab.rename", { id: hit.id, name: fallbackTitle });
+      run("space.select", { id: sp.id });
+      run("tab.select", { id: hit.id });
+      return;
+    }
+  }
+  setShared("termctl.workspaceTarget", { mode: normalized, seq: Date.now() });
+  run("tab.new", { name: fallbackTitle, mod: "termctl-inbox", props: { mode } });
+}
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -128,6 +161,7 @@ export default class Pane extends View {
     const blockedCount = Number(tcState?.blockedCount || 0);
     const scopeInfo = (hcID && (tcState?.scopeByPane?.[hcID] || tcState?.scopesByPane?.[hcID])) || null;
     const taskInfo = (hcID && tcState?.taskByPane?.[hcID]) || null;
+    const claimInfo = (hcID && tcState?.claimByPane?.[hcID]) || null;
 
     // A program that sets no title leaves the terminal's address ("t16"): that isn't a name.
     const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
@@ -261,10 +295,46 @@ export default class Pane extends View {
               .cursor_pointer()
               .on_click((_e, cx) => {
                 cx.stop_propagation();
-                run("tab.new", { name: "Mission Control", mod: "termctl-inbox", props: { mode: "mission" } });
+                openOrSelectWorkspaceTab("mission", "Mission Control");
               })
           )
       )
+      .when(!isCoordinator && Boolean(claimInfo), (el) => {
+        const left = claimInfo.liveClaim && claimInfo.expires_at ? Math.round(claimInfo.expires_at - Date.now() / 1000) : null;
+        const expired = left !== null && left <= 0;
+        const urgent = left !== null && left > 0 && left < 300;
+        const ttl = left === null ? "" : expired ? "expired" : left < 60 ? `${left}s` : `${Math.round(left / 60)}m`;
+        const extra = claimInfo.extraCount > 0 ? ` +${claimInfo.extraCount}` : "";
+        const isHuman = claimInfo.status === "needs-human" || claimInfo.status === "failed";
+        const isVerify = claimInfo.status === "verify";
+        const label = isHuman
+          ? `${claimInfo.status === "failed" ? "FAILED" : "NEEDS HUMAN"} ${claimInfo.id}${extra}`
+          : isVerify
+          ? `VERIFY ${claimInfo.id}${extra}`
+          : `CLAIM ${claimInfo.id}${ttl ? ` · ${ttl}` : ""}${extra}`;
+        const claimColor = background
+          ? t.foreground
+          : isHuman || expired
+          ? (t.blocked || t.red || t.accent)
+          : urgent || isVerify
+          ? (t.ansi3 || t.working || t.accent)
+          : (t.done || t.ansi6 || t.accent);
+        return el.child(
+          pill(
+            `ph-claim-${pane}`,
+            label,
+            claimColor,
+            withAlpha(claimColor, "24", t.hover),
+            10,
+            true
+          )
+            .cursor_pointer()
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              openOrSelectWorkspaceTab("factory", "Factory Board");
+            })
+        );
+      })
       .when(!isCoordinator && !markRole && Boolean(scopeInfo), (el) =>
         el.child(pill(`ph-scope-${pane}`, `LEAD: ${scopeInfo.name}`, background ? t.foreground : t.accent, withAlpha(background ? t.foreground : t.accent, "20", t.hover), 10, false))
       )
