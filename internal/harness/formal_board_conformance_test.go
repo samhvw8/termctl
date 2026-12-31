@@ -17,6 +17,7 @@ type formalBoardEntry struct {
 	Status      string `json:"status"`
 	Path        string `json:"path"`
 	Owner       string `json:"owner"`
+	LastOwner   string `json:"lastOwner"`
 	TTLLeft     int    `json:"ttlLeft"`
 	Attempts    int    `json:"attempts"`
 	ClaimActive bool   `json:"claimActive"`
@@ -51,6 +52,9 @@ func snapshotBoardEntry(it *BoardItem, now float64, ttlSec float64) formalBoardE
 	}
 	if len(it.Paths) > 0 {
 		e.Path = it.Paths[0]
+	}
+	if it.LastClaim != nil {
+		e.LastOwner = it.LastClaim.Owner
 	}
 	if it.Claim != nil {
 		e.Owner = it.Claim.Owner
@@ -353,4 +357,77 @@ func TestFormalBoardAndInboxConformance(t *testing.T) {
 	trace2 := filepath.Join(root, "board_inbox_trace2.jsonl")
 	writeTraceJSONL(t, trace2, rows2)
 	runBoardEverystateConform(t, trace2)
+
+	// Trace 3: LastClaim lifecycle + failed -> open (Reopen) + verify -> done preserving lastOwner.
+	stateDir3 := filepath.Join(root, "state3")
+	clk3 := &termtest.Clock{T: 9000}
+	bs3 := NewBoardStore(stateDir3, clk3)
+	var rows3 []formalBoardTraceRow
+	b1, b2, a1 = nil, nil, nil
+	rec3 := func(action string) {
+		var r formalBoardTraceRow
+		r.Action = action
+		r.State.Board = map[string]formalBoardEntry{
+			"b1": snapshotBoardEntry(b1, clk3.T, ttlSec),
+			"b2": snapshotBoardEntry(b2, clk3.T, ttlSec),
+		}
+		r.State.Ask = map[string]formalAskEntry{
+			"a1": snapshotAskEntry(a1),
+		}
+		r.State.OwnershipViolation = false
+		rows3 = append(rows3, r)
+	}
+
+	rec3("")
+	b1, err = bs3.Post(BoardPostOpts{Title: "b1-lastclaim", Project: "/repo/a", Oracle: "true", Paths: []string{"a/x*b"}, Risk: "medium"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec3("Post")
+	b1, err = bs3.Claim(b1.ID, BoardClaimOpts{Owner: "w1", TTL: ttl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec3("Claim")
+	b1, err = bs3.Release(b1.ID, BoardReleaseOpts{Owner: "w1", Status: "failed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b1.Claim != nil || b1.LastClaim == nil || b1.LastClaim.Owner != "w1" {
+		t.Fatalf("expected failed item to keep LastClaim w1, got claim=%+v last=%+v", b1.Claim, b1.LastClaim)
+	}
+	rec3("Release")
+	b1, err = bs3.Release(b1.ID, BoardReleaseOpts{Status: "open", Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b1.LastClaim != nil {
+		t.Fatalf("expected reopened item to clear LastClaim, got %+v", b1.LastClaim)
+	}
+	rec3("Release")
+	b1, err = bs3.Claim(b1.ID, BoardClaimOpts{Owner: "w2", TTL: ttl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec3("Claim")
+	b1, err = bs3.Release(b1.ID, BoardReleaseOpts{Owner: "w2", Status: "verify"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b1.Claim != nil || b1.LastClaim == nil || b1.LastClaim.Owner != "w2" {
+		t.Fatalf("expected verify item to keep LastClaim w2, got claim=%+v last=%+v", b1.Claim, b1.LastClaim)
+	}
+	rec3("Release")
+	b1, err = bs3.Release(b1.ID, BoardReleaseOpts{Status: "done", Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b1.Claim != nil || b1.LastClaim == nil || b1.LastClaim.Owner != "w2" {
+		t.Fatalf("expected done item to preserve LastClaim w2, got claim=%+v last=%+v", b1.Claim, b1.LastClaim)
+	}
+	rec3("Release")
+
+	trace3 := filepath.Join(root, "board_inbox_trace3.jsonl")
+	writeTraceJSONL(t, trace3, rows3)
+	runBoardEverystateConform(t, trace3)
 }

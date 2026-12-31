@@ -60,6 +60,7 @@ InitBoardEntry ==
     [status |-> "absent",
      path |-> "",
      owner |-> "",
+     lastOwner |-> "",
      ttlLeft |-> 0,
      attempts |-> 0,
      claimActive |-> FALSE]
@@ -84,6 +85,7 @@ Post(id, p) ==
         [status |-> "open",
          path |-> p,
          owner |-> "",
+         lastOwner |-> "",
          ttlLeft |-> 0,
          attempts |-> 0,
          claimActive |-> FALSE]]
@@ -106,6 +108,7 @@ Claim(id, owner) ==
         [@ EXCEPT
             !.status = "claimed",
             !.owner = owner,
+            !.lastOwner = "",
             !.ttlLeft = MaxTTL,
             !.attempts = @ + 1,
             !.claimActive = TRUE]]
@@ -138,6 +141,9 @@ Release(id, owner, target, force) ==
        \/ (/\ board[id].status \in {"verify", "needs-human"}
            /\ target \in {"done", "failed", "open"}
            /\ force = TRUE)
+       \/ (/\ board[id].status = "failed"
+           /\ target = "open"
+           /\ force = TRUE)
        \/ (/\ board[id].status = "open"
            /\ board[id].attempts >= 1
            /\ target \in {"done", "failed"}
@@ -146,6 +152,9 @@ Release(id, owner, target, force) ==
         [@ EXCEPT
             !.status = target,
             !.owner = "",
+            !.lastOwner = IF target = "open" THEN ""
+                          ELSE IF board[id].status = "claimed" THEN board[id].owner
+                          ELSE @,
             !.ttlLeft = 0,
             !.claimActive = FALSE]]
     /\ ownershipViolation' = (ownershipViolation \/ (board[id].status = "claimed" /\ ~force /\ (owner = "" \/ owner # board[id].owner)))
@@ -169,6 +178,7 @@ Expire(id) ==
         [@ EXCEPT
             !.status = "open",
             !.owner = "",
+            !.lastOwner = "",
             !.ttlLeft = 0,
             !.claimActive = FALSE]]
     /\ UNCHANGED <<ask, ownershipViolation>>
@@ -246,6 +256,7 @@ TypeOK ==
         status : BoardStatuses,
         path : BoardPaths \cup {""},
         owner : Owners \cup {""},
+        lastOwner : Owners \cup {""},
         ttlLeft : 0..MaxTTL,
         attempts : 0..MaxAttempts,
         claimActive : BOOLEAN]]
@@ -274,6 +285,11 @@ ClaimFieldConsistency ==
         /\ (board[id].status # "claimed") => (board[id].owner = "" /\ board[id].ttlLeft = 0)
         /\ (board[id].status = "absent") => (board[id].path = "" /\ board[id].attempts = 0)
         /\ (board[id].status = "open") => (board[id].path \in BoardPaths)
+
+LastClaimConsistency ==
+    \A id \in BoardIds :
+        /\ (board[id].status \in {"absent", "open", "claimed"}) => (board[id].lastOwner = "")
+        /\ ~(board[id].claimActive /\ board[id].lastOwner # "")
 
 AttemptsMonotonic ==
     \A id \in BoardIds :

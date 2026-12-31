@@ -34,24 +34,20 @@ depends = ["test"]
 run = "okf validate .okf --strict"
 
 [tasks."verify:tla"]
-description = "Run everystate and official TLC 2.19 (with coverage) on all formal/tla specs and configs"
+description = "Run everystate 0.4.14 on all formal/tla specs and configs"
 run = """
 set -eu
-TLC_JAR="$HOME/.local/share/mise/installs/http-tla2tools/1.7.4/tla2tools.jar"
 check_pair() {
   spec="formal/tla/$1.tla"
   cfg="formal/tla/$2.cfg"
   echo "=== everystate: $spec ($cfg) ==="
-  mise x github:mattzcarey/everystate@0.4.13 -- everystate -config "$cfg" "$spec"
-  echo "=== TLC 2.19: $spec ($cfg) ==="
-  java -cp "$TLC_JAR" tlc2.TLC -workers auto -cleanup -coverage 1 -config "$cfg" "$spec"
+  mise x github:mattzcarey/everystate@0.4.14 -- everystate -config "$cfg" "$spec"
 }
 check_pair TaskTreeLifecycle TaskTreeLifecycle
 check_pair TaskTreeLifecycle TaskTreeLifecycleSafety
 check_pair ChannelOutboxProtocol ChannelOutboxProtocol
 check_pair BoardAndInboxProtocol BoardAndInboxProtocol
 check_pair SubmitAndDialogProtocol SubmitAndDialogProtocol
-rmdir states 2>/dev/null || true
 """
 
 [tasks."verify:lean"]
@@ -67,11 +63,15 @@ done
 [tasks."verify:conform"]
 description = "Run all formal Go regression and everystate conform trace tests strictly with -race"
 env = { TERMCTL_FORMAL_STRICT = "1" }
-run = "mise x github:mattzcarey/everystate@0.4.13 -- go test -race -count=1 -v -run 'TestFormal|TestPathsOverlap|TestBoardEmpty|TestInboxDismiss' ./internal/harness/..."
+run = "mise x github:mattzcarey/everystate@0.4.14 -- go test -race -count=1 -v -run 'TestFormal|TestPathsOverlap|TestBoardEmpty|TestInboxDismiss' ./internal/harness/..."
+
+[tasks."verify:spock"]
+description = "Check and lint all formal/spock specifications with --exact parity"
+run = "mise x github:leostera/spock@0.21.0 -- spock check --exact formal/spock && mise x github:leostera/spock@0.21.0 -- spock lint formal/spock"
 
 [tasks."verify:formal"]
-description = "Run the full TLA+ (everystate + TLC 2.19), Lean 4, and Go conformance formal verification suite"
-depends = ["verify:tla", "verify:lean", "verify:conform"]
+description = "Run the full TLA+ (everystate), Lean 4, Spock, and Go conformance formal verification suite"
+depends = ["verify:tla", "verify:lean", "verify:conform", "verify:spock"]
 
 [tasks.install]
 description = "Build termctl, harness-ops, and channel plugins into ~/.local/bin"

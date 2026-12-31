@@ -28,6 +28,7 @@ harness-ops hook config   # print embedded hooks.json for Claude Code / hordo
 
 - `herdr-mod layout [--name termctl] [--from main] [--width 360] [--dry-run] [--force] [--switch]` updates only the personal layout file and refuses shipped names (`main`, `terminals`, `win98`). Pass `--force` to back up and refresh after Herdr updates `main.json`.
 - `herdr-mod status` reports read-only drift (`up to date`, `out of date — main.json updated`, or `installed (custom)`).
+- `termctl-inbox` automatically adapts its sidebar lens (`Ops` / `Router` / `Factory` / `Pulse`, auto-detected with manual pin + `Auto` reset) and opens full-width workspaces (`Ops Deck`, `Router Cockpit`, `Factory Board`, `Pulse`) on demand via `tab.new`; `termctl-pane` displays clickable Factory claim pills (`CLAIM <id> · <ttl>`) alongside coordinator and scope badges.
 - `termctl-inbox` automatically checks `<stateRoot>/serve.json` and starts a singleton loopback SSE server (`harness-ops serve ensure --json`) when needed.[^herdr-mod]
 
 # 2. Herdr Mobile via kept `hc` pane

@@ -1,9 +1,9 @@
 ---
 type: Architecture
-title: Formal verification (TLA+, Lean 4, and trace conformance)
-description: Four TLA+ state machines (5 configs, everystate + TLC 2.19), four standalone Lean 4.34.1 proof modules, live-recorded everystate conform Go tests, and the real bugs caught and fixed.
-tags: [architecture, formal-verification, tla-plus, lean4, conformance, safety]
-keywords: [tla, tlc, everystate, lean, proof, invariant, liveness, conform, model-checking, claim-seq, globDirPrefix, refuseShellLive]
+title: Formal verification (TLA+, Lean 4, Spock, and trace conformance)
+description: Four TLA+ state machines (5 configs, everystate 0.4.14), four standalone Lean 4.34.1 proof modules, a Spock Herdr workspace-sync model (1 fixed + 6 mutant models), live-recorded everystate conform Go tests, and the real bugs caught and fixed.
+tags: [architecture, formal-verification, tla-plus, lean4, spock, conformance, safety]
+keywords: [tla, tlc, everystate, lean, spock, proof, invariant, liveness, conform, model-checking, claim-seq, lastOwner, globDirPrefix, refuseShellLive]
 covers:
   - formal/**
   - internal/harness/formal_*_test.go
@@ -43,16 +43,20 @@ sources:
   - id: dialog-lean
     resource: formal/lean/TargetAndDialogProofs.lean
     title: Standalone Lean 4 proofs for term.Resolve, Ops.Answer, and exit-code disjointness
+  - id: herdr-spock
+    resource: formal/spock/HerdrWorkspaceSync.spock
+    title: Typed Spock model for Herdr workspace sync, tab reuse, docked-state ownership, and UI safety
 ---
 
 # Overview
 
 `termctl` verifies its core concurrency, safety, and security invariants through four paired pillars runnable via `mise run verify:formal`:
 
-1. **Exhaustive TLA+ model checking** (`everystate 0.4.13` and official `TLC 2.19` with `-coverage 1`) across 5 configs checking safety invariants, action properties, deadlock freedom, and temporal liveness under `WF_vars`.[^tasks-tla][^channel-tla][^board-tla][^dialog-tla]
+1. **Exhaustive TLA+ model checking** (`everystate 0.4.14`; Java TLC removed so `verify:tla` has zero JVM dependency) across 5 configs checking safety invariants, action properties, deadlock freedom, and temporal liveness under `WF_vars`.[^tasks-tla][^channel-tla][^board-tla][^dialog-tla]
 2. **Standalone Lean 4.34.1 mathematical proofs** (`formal/lean/lean-toolchain`, zero Lake/Mathlib deps, zero `sorry`, zero `native_decide`, standard axioms `[propext, Classical.choice, Quot.sound]` only) proving unbounded properties outside finite TLC bounds.[^tasks-lean][^channel-lean][^board-lean][^dialog-lean]
 3. **Live-recorded trace conformance** (`everystate conform`) driven by Go tests under `TERMCTL_FORMAL_STRICT=1` against real `Tasks`, `ChannelStore`, `BoardStore`, `InboxStore`, `Ops.Msg`, and `Ops.Answer`.
-4. **Targeted regression and property tests** covering every confirmed bug witness and 4,000 randomized `filepath.Match` overlap trials.
+4. **Typed Spock UI/sync protocol checking** (`spock check --exact` + `spock lint`, `formal/spock/HerdrWorkspaceSync.spock`): checks the multi-instance Herdr workspace sync invariants (`at_most_one_workspace_tab`, `new_tab_honors_own_mode`, `tab_title_matches_mode`, `docked_owns_shared_state`, `open_form_stays_visible`, `force_release_requires_confirm`) plus 6 negative mutant models proving each invariant can fail.[^herdr-spock]
+5. **Targeted regression and property tests** covering every confirmed bug witness and 4,000 randomized `filepath.Match` overlap trials.
 
 `mise run test` and `mise run check` remain independent of Java and Lean.
 
@@ -62,10 +66,11 @@ sources:
 |---|---|---|---|---|
 | Task tree & lifecycle | `TaskTreeLifecycle.tla` (`TaskTreeLifecycle.cfg`, `TaskTreeLifecycleSafety.cfg`) | `7,741,268 / 830,834 / 20` (liveness, 1 pane, 2 epochs) and `7,555,605 / 696,264 / 19` (safety, 2 panes, overlapping owner `p1`) | `EventuallyReconciled`, `AcceptOnlyReady`, `ClosedNeverLost`, `SafePaneClose` | `TaskTreeProofs.lean` (`TermctlTaskTree.task_tree_core_invariants`)[^tasks-tla][^tasks-lean] |
 | Channel outbox & security | `ChannelOutboxProtocol.tla` | `68,938 / 13,778 / 17` | `OutboxEventualResolution` | `ChannelSecurityProofs.lean` (`ChannelSecurityProofs.channel_security_core_invariants`)[^channel-tla][^channel-lean] |
-| Claim board & inbox | `BoardAndInboxProtocol.tla` | `187,818 / 7,392 / 15` | `ExpiredClaimEventuallyReclaimable` | `BoardOverlapProofs.lean` (`BoardOverlapProofs.board_overlap_core_invariants`)[^board-tla][^board-lean] |
+| Claim board & inbox | `BoardAndInboxProtocol.tla` | `354,200 / 17,388 / 15` (with `lastOwner` + `failed → open` `Reopen` + `LastClaimConsistency`) | `ExpiredClaimEventuallyReclaimable` | `BoardOverlapProofs.lean` (`BoardOverlapProofs.board_overlap_core_invariants`)[^board-tla][^board-lean] |
 | Submit, dialog & targeting | `SubmitAndDialogProtocol.tla` | `16,077 / 9,849 / 9` | `ProtocolTerminatesCleanly` | `TargetAndDialogProofs.lean` (`Termctl.Formal.target_and_dialog_core_invariants`)[^dialog-tla][^dialog-lean] |
+| Herdr workspace sync (Spock) | `formal/spock/HerdrWorkspaceSync.spock` (`fixed` + 6 mutant models) | `33,985 / 3,942 / 11` (`fixed`, `--exact`) | 6 safety invariants (`C1`, `C2`, `L1`, `M6`, `H1`) | — *(typed Spock 0.21.0)*[^herdr-spock] |
 
-Total model-checked state space: `15,569,706` generated states, `1,558,117` distinct states, `0` invariant/liveness/deadlock violations.
+Total TLA+ model-checked state space: `15,736,088` generated states, `1,568,113` distinct states, `0` invariant/liveness/deadlock violations. *(Plus `33,985 / 3,942` exact Spock states on `HerdrWorkspaceSync.spock` `fixed`.)*
 
 # Bugs Found and Fixed
 
@@ -95,10 +100,11 @@ Every fix below is backed by a BEFORE counterexample/regression test documented 
 # Running the Suite
 
 ```sh
-mise run verify:tla      # everystate + official TLC 2.19 (with -coverage 1) on all 5 configs
+mise run verify:tla      # everystate 0.4.14 on all 5 TLA+ configs (no JVM required)
 mise run verify:lean     # Lean 4.34.1 type-check + #print axioms on all 4 modules
+mise run verify:spock    # spock check --exact + spock lint on formal/spock
 mise run verify:conform  # TERMCTL_FORMAL_STRICT=1 go test -race -count=1 formal tests
-mise run verify:formal   # all three above
+mise run verify:formal   # all four above
 ```
 
 Known intentional limits and model abstractions (such as `Tasks.Send` typing before lock-time `Reg.Update` re-check, `BoardStore.Release` non-claimed items, `InboxStore.Reply` `Force: true`, aspirational `AskExpire`, and Lean string-to-`GlobSeg` / pre-parsed trust boundaries) are documented in `formal/findings/*.md`.
@@ -111,3 +117,4 @@ Known intentional limits and model abstractions (such as `Tasks.Send` typing bef
 [^board-lean]: formal/lean/BoardOverlapProofs.lean
 [^dialog-tla]: formal/tla/SubmitAndDialogProtocol.tla
 [^dialog-lean]: formal/lean/TargetAndDialogProofs.lean
+[^herdr-spock]: formal/spock/HerdrWorkspaceSync.spock

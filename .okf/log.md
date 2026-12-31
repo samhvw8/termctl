@@ -1,5 +1,11 @@
 # Update Log
 
+## 2026-12-31
+* 23:02 **Update**: Remove Java TLC step from verify:tla, bump everystate to 0.4.14, and pin spock@0.21.0 in mise.toml (architecture/formal-verification.md, index.md)
+* 22:58 **Update**: Extend BoardAndInboxProtocol.tla + Trace 3 conformance for LastClaim/Reopen and add formal/spock/HerdrWorkspaceSync.spock (1 fixed + 6 mutant models) wired into mise run verify:spock (architecture/formal-verification.md)
+* 22:08 **Update**: Fix all 20 Claude review findings on Herdr B+A upgrade (LastClaim, board=all, force-release confirm, WORKER claim pills, items_stretch scrolling, actionErr separation, tab reuse, partitionScopeTasks, UX polish) (architecture/factory-and-inbox.md)
+* 20:57 **Update**: Upgrade Herdr mods (B+A): adaptive Ops/Router/Factory/Pulse sidebar lenses, Ops Deck/Router Cockpit/Factory Board tabs, inline board spec composer, and termctl-pane claim pills (architecture/factory-and-inbox.md, playbooks/afk-web-inbox.md)
+
 ## 2026-12-30
 * 22:43 **Update**: Add area-lead delegation hooks, HORDO_HARNESS detection, positional task progress/done, busy-lead telemetry, task wait warning, and state gc
 

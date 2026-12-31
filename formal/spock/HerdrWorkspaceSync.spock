@@ -1,0 +1,311 @@
+// Herdr multi-instance workspace sync, tab reuse, docked-state ownership,
+// auto-lens composer pinning, and 2-click force-release safety model.
+// Mirrors herdr-mod/termctl-inbox/{main.js,helpers.js,views_shared.js,views_workspaces.js}
+// and herdr-mod/termctl-pane/main.js.
+
+type Mode = | Ops | Router | Factory | Pulse
+type FocusRole = | Plain | Coord | Claimed
+
+const MAX_SEQ: Int;
+const FIX_INIT_SEQ: Bool;         // C1: initialize last_seq from persisted target + update target on tab.new
+const FIX_RENAME_ON_REUSE: Bool;  // C2: tab.rename on reuse so tab bar title matches active mode
+const FIX_DOCKED_ONLY: Bool;      // L1: only docked sidebar writes termctl.state
+const FIX_PIN_FORM: Bool;         // M6: openBoardForm pins Factory lens
+const FIX_TWO_CLICK_FORCE: Bool;  // H1: live claim release requires 2-click confirmation
+const FIX_REUSE_TAB: Bool;        // L1: launcher reuses open workspace tab instead of calling tab.new
+
+type Tab =
+    | Closed
+    | Open { title: Mode, mode: Mode, expected_mode: Mode, last_seq: 0..=MAX_SEQ }
+
+type Target =
+    | NoTarget
+    | Target { mode: Mode, seq: 0..=MAX_SEQ }
+
+struct State {
+    focus: FocusRole,
+    docked_lens: Mode,
+    lens_pinned: Bool,
+    show_form: Bool,
+    docked_stage: Bool,
+    shared_stage: Bool,
+    tab: Tab,
+    tab_count: 0..=2,
+    persisted_target: Target,
+    seq: 0..=MAX_SEQ,
+    live_claim: Bool,
+    confirm_release: Bool,
+    unconfirmed_force: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            focus: Plain,
+            docked_lens: Ops,
+            lens_pinned: false,
+            show_form: false,
+            docked_stage: false,
+            shared_stage: false,
+            tab: Closed,
+            tab_count: 0,
+            persisted_target: NoTarget,
+            seq: 0,
+            live_claim: true,
+            confirm_release: false,
+            unconfirmed_force: false,
+        }
+    }
+
+    fn effective_lens(self) -> Mode {
+        if self.lens_pinned {
+            self.docked_lens
+        } else {
+            match self.focus {
+                Claimed => Factory,
+                Coord => Router,
+                Plain => Ops,
+            }
+        }
+    }
+
+    fn target_seq(t: Target) -> 0..=MAX_SEQ {
+        match t {
+            NoTarget => 0,
+            Target { mode: _, seq } => seq,
+        }
+    }
+
+    action open_workspace(self, m: Mode) -> State {
+        match self.tab {
+            Open { title, mode, expected_mode: _, last_seq } => {
+                if FIX_REUSE_TAB {
+                    require self.seq < MAX_SEQ;
+                    let next_seq = self.seq + 1;
+                    let next_title = if FIX_RENAME_ON_REUSE { m } else { title };
+                    Self {
+                        ..self,
+                        seq: next_seq,
+                        persisted_target: Target { mode: m, seq: next_seq },
+                        tab: Open { title: next_title, mode, expected_mode: m, last_seq },
+                    }
+                } else {
+                    require self.tab_count < 2;
+                    Self { ..self, tab_count: self.tab_count + 1 }
+                }
+            },
+            Closed => {
+                if FIX_INIT_SEQ {
+                    require self.seq < MAX_SEQ;
+                    let next_seq = self.seq + 1;
+                    Self {
+                        ..self,
+                        seq: next_seq,
+                        persisted_target: Target { mode: m, seq: next_seq },
+                        tab: Open { title: m, mode: m, expected_mode: m, last_seq: next_seq },
+                        tab_count: 1,
+                    }
+                } else {
+                    // Models C1: new tab starts with last_seq = 0 while stale persisted_target remains.
+                    Self {
+                        ..self,
+                        tab: Open { title: m, mode: m, expected_mode: m, last_seq: 0 },
+                        tab_count: 1,
+                    }
+                }
+            },
+        }
+    }
+
+    action sync_workspace_tab(self) -> State {
+        require let Open { title, mode: _, expected_mode, last_seq } = self.tab;
+        require let Target { mode: t_mode, seq: t_seq } = self.persisted_target;
+        require t_seq > last_seq;
+        Self {
+            ..self,
+            tab: Open { title, mode: t_mode, expected_mode, last_seq: t_seq },
+        }
+    }
+
+    action close_workspace_tab(self) -> State {
+        require let Open { title: _, mode: _, expected_mode: _, last_seq: _ } = self.tab;
+        // Persisted shared("termctl.workspaceTarget") survives tab close (Herdr contract).
+        Self { ..self, tab: Closed, tab_count: 0 }
+    }
+
+    action tab_publish_tick(self) -> State {
+        require let Open { title: _, mode: _, expected_mode: _, last_seq: _ } = self.tab;
+        require !FIX_DOCKED_ONLY;
+        Self { ..self, shared_stage: false }
+    }
+
+    action toggle_stage(self) -> State {
+        let next_stage = !self.docked_stage;
+        Self { ..self, docked_stage: next_stage, shared_stage: next_stage }
+    }
+
+    action open_board_form(self) -> State {
+        require !self.show_form;
+        if FIX_PIN_FORM {
+            Self { ..self, show_form: true, docked_lens: Factory, lens_pinned: true }
+        } else {
+            require self.effective_lens() == Factory;
+            Self { ..self, show_form: true }
+        }
+    }
+
+    action close_board_form(self) -> State {
+        require self.show_form;
+        Self { ..self, show_form: false }
+    }
+
+    action change_focus(self, r: FocusRole) -> State {
+        require r != self.focus;
+        Self { ..self, focus: r }
+    }
+
+    action click_force_release(self) -> State {
+        require self.live_claim;
+        if FIX_TWO_CLICK_FORCE {
+            require !self.confirm_release;
+            Self { ..self, confirm_release: true }
+        } else {
+            Self { ..self, live_claim: false, confirm_release: false, unconfirmed_force: true }
+        }
+    }
+
+    action confirm_force_release(self) -> State {
+        require self.live_claim && self.confirm_release;
+        Self { ..self, live_claim: false, confirm_release: false }
+    }
+
+    action cancel_force_release(self) -> State {
+        require self.confirm_release;
+        Self { ..self, confirm_release: false }
+    }
+
+    action reclaim(self) -> State {
+        require !self.live_claim;
+        Self { ..self, live_claim: true, confirm_release: false }
+    }
+
+    action next(self) -> State {
+        any {
+            any m: Mode { self.open_workspace(m) },
+            self.sync_workspace_tab(),
+            self.close_workspace_tab(),
+            self.tab_publish_tick(),
+            self.toggle_stage(),
+            self.open_board_form(),
+            self.close_board_form(),
+            any r: FocusRole { self.change_focus(r) },
+            self.click_force_release(),
+            self.confirm_force_release(),
+            self.cancel_force_release(),
+            self.reclaim(),
+        }
+    }
+
+    fn at_most_one_workspace_tab(self) -> Bool {
+        self.tab_count <= 1
+    }
+
+    // After any sync step runs, a tab's displayed mode must match its requested mode (C1).
+    fn new_tab_honors_own_mode(self) -> Bool {
+        match self.tab {
+            Closed => true,
+            Open { title: _, mode, expected_mode, last_seq } => {
+                // Only check once pending reuse target has been synced or when stale target hijacked a new tab.
+                if last_seq < State::target_seq(self.persisted_target) && expected_mode == match self.persisted_target {
+                    NoTarget => expected_mode,
+                    Target { mode: tm, seq: _ } => tm,
+                } {
+                    true
+                } else {
+                    mode == expected_mode
+                }
+            },
+        }
+    }
+
+    // Reused tab title in Herdr tab bar must match active workspace mode (C2).
+    fn tab_title_matches_mode(self) -> Bool {
+        match self.tab {
+            Closed => true,
+            Open { title, mode: _, expected_mode, last_seq: _ } => title == expected_mode,
+        }
+    }
+
+    // Full-tab copies must never overwrite docked sidebar's termctl.state (L1).
+    fn docked_owns_shared_state(self) -> Bool {
+        self.shared_stage == self.docked_stage
+    }
+
+    // Opening "+ Post Spec" must stay visible when pane focus changes (M6).
+    fn open_form_stays_visible(self) -> Bool {
+        !self.show_form || self.effective_lens() == Factory
+    }
+
+    // Revoking a live claim requires 2-click confirmation (H1).
+    fn force_release_requires_confirm(self) -> Bool {
+        !self.unconfirmed_force
+    }
+}
+
+model fixed {
+    const MAX_SEQ = 3;
+    const FIX_INIT_SEQ = true;
+    const FIX_RENAME_ON_REUSE = true;
+    const FIX_DOCKED_ONLY = true;
+    const FIX_PIN_FORM = true;
+    const FIX_TWO_CLICK_FORCE = true;
+    const FIX_REUSE_TAB = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::at_most_one_workspace_tab,
+        State::new_tab_honors_own_mode,
+        State::tab_title_matches_mode,
+        State::docked_owns_shared_state,
+        State::open_form_stays_visible,
+        State::force_release_requires_confirm,
+    ];
+    deadlock = false;
+    expect = ok;
+}
+
+model bug_stale_target {
+    ..fixed;
+    const FIX_INIT_SEQ = false;
+    expect = invariant(State::new_tab_honors_own_mode);
+}
+
+model bug_no_rename {
+    ..fixed;
+    const FIX_RENAME_ON_REUSE = false;
+    expect = invariant(State::tab_title_matches_mode);
+}
+
+model bug_tab_clobbers_state {
+    ..fixed;
+    const FIX_DOCKED_ONLY = false;
+    expect = invariant(State::docked_owns_shared_state);
+}
+
+model bug_unpinned_form {
+    ..fixed;
+    const FIX_PIN_FORM = false;
+    expect = invariant(State::open_form_stays_visible);
+}
+
+model bug_single_click_force {
+    ..fixed;
+    const FIX_TWO_CLICK_FORCE = false;
+    expect = invariant(State::force_release_requires_confirm);
+}
+
+model bug_duplicate_tab {
+    ..fixed;
+    const FIX_REUSE_TAB = false;
+    expect = invariant(State::at_most_one_workspace_tab);
+}
