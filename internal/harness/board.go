@@ -649,3 +649,46 @@ func (s *BoardStore) Release(id string, opts BoardReleaseOpts) (*BoardItem, erro
 	})
 	return item, nil
 }
+
+// PurgeDone counts (and deletes when dryRun is false) completed board items with no active claim
+// whose latest timestamp (UpdatedAt, else CreatedAt) is strictly positive and <= cutoff.
+func (s *BoardStore) PurgeDone(cutoff float64, dryRun bool) (int, error) {
+	if cutoff <= 0 {
+		return 0, nil
+	}
+	count := 0
+	scan := func(d *BoardData, mutate bool) {
+		if d == nil {
+			return
+		}
+		for id, it := range d.Items {
+			if it == nil || it.Status != "done" || it.Claim != nil {
+				continue
+			}
+			ts := it.UpdatedAt
+			if it.CreatedAt > ts {
+				ts = it.CreatedAt
+			}
+			if ts <= 0 || ts > cutoff {
+				continue
+			}
+			count++
+			if mutate {
+				delete(d.Items, id)
+			}
+		}
+	}
+	if dryRun {
+		d, err := s.Read()
+		if err != nil {
+			return 0, err
+		}
+		scan(d, false)
+		return count, nil
+	}
+	err := s.Update(func(d *BoardData, _ float64) error {
+		scan(d, true)
+		return nil
+	})
+	return count, err
+}

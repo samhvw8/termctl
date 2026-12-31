@@ -981,3 +981,46 @@ func ResolveDialogOperator(
 	}
 	return res, p, err
 }
+
+// PurgeResolved counts (and deletes when dryRun is false) answered or dismissed inbox asks
+// whose latest timestamp (UpdatedAt, else CreatedAt) is strictly positive and <= cutoff.
+func (s *InboxStore) PurgeResolved(cutoff float64, dryRun bool) (int, error) {
+	if cutoff <= 0 {
+		return 0, nil
+	}
+	count := 0
+	scan := func(d *InboxData, mutate bool) {
+		if d == nil {
+			return
+		}
+		for id, it := range d.Items {
+			if it == nil || (it.Status != "answered" && it.Status != "dismissed") {
+				continue
+			}
+			ts := it.UpdatedAt
+			if it.CreatedAt > ts {
+				ts = it.CreatedAt
+			}
+			if ts <= 0 || ts > cutoff {
+				continue
+			}
+			count++
+			if mutate {
+				delete(d.Items, id)
+			}
+		}
+	}
+	if dryRun {
+		d, err := s.Read()
+		if err != nil {
+			return 0, err
+		}
+		scan(d, false)
+		return count, nil
+	}
+	err := s.Update(func(d *InboxData, _ float64) error {
+		scan(d, true)
+		return nil
+	})
+	return count, err
+}

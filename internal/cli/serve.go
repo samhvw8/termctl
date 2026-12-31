@@ -136,8 +136,11 @@ func (a *App) serveCmd(rest []string, o *Options) error {
 		TrustProxyHeader: p.vals["--trust-proxy-header"],
 		RequireAuth:      p.bools["--require-auth"],
 		Project:          project,
-		Webhook:          wh,
-		OnOutboundWake:   wakeFn,
+		Webhook:            wh,
+		OnOutboundWake:     wakeFn,
+		AutoGCInterval:     harness.DefaultAutoGCInterval,
+		GCArchiveAfterFunc: a.gcArchiveAfter,
+		GCPurgeAfterFunc:   a.gcPurgeAfter,
 	}, cp)
 	if err != nil {
 		return err

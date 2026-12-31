@@ -7,6 +7,7 @@ import (
 
 	"github.com/samhvw8/termctl/internal/harness"
 	"github.com/samhvw8/termctl/internal/term"
+	"github.com/samhvw8/termctl/internal/termtest"
 )
 
 func TestPositionalTaskProgressAndDone(t *testing.T) {
@@ -168,6 +169,9 @@ func TestStateGCAndScopeActiveWorkers(t *testing.T) {
 		t.Fatalf("expected workers line in scope show: %q", out)
 	}
 
+	// Enable Factory for state gc (ControlPlane.RunGC discovers backends via Factory).
+	e.app.Factory = func(string, map[string]string) (term.Backend, error) { return e.b, nil }
+
 	// Dry run leaves state untouched.
 	code, out, stderr = e.run("state", "gc", "--dry-run", "--json")
 	if code != 0 {
@@ -243,5 +247,132 @@ func TestSendBusyLeadHintAndTelemetry(t *testing.T) {
 	code, txt, _ := e.run("telemetry")
 	if code != 0 || !strings.Contains(txt, "LeadBusyNoWorkers: 1") || !strings.Contains(txt, "Harnesses: omp=1") {
 		t.Fatalf("telemetry text missing new lines: %q", txt)
+	}
+}
+
+func TestArchiveCLIAndRetentionConfig(t *testing.T) {
+	e := newEnv(t)
+	e.app.Clock = &termtest.Clock{T: 1_700_000_000}
+	now := e.app.Clock.Now()
+	leadPane := e.b.Panes[1]
+	if err := harness.NewRegistry("").Update(func(d *harness.Data) error {
+		d.Leases["ldone"] = &harness.Lease{
+			ID: "ldone", Owner: e.b.Me.ID, Pane: leadPane.ID, Job: "tdone",
+			State: "active", Started: now - 3600,
+		}
+		d.Jobs["tdone"] = &harness.Job{
+			ID: "tdone", Lease: "ldone", Title: "done work", Status: "done", Started: now - 3600,
+		}
+		d.Leases["llost"] = &harness.Lease{
+			ID: "llost", Owner: e.b.Me.ID, Pane: "fake:gone", Job: "tlost",
+			State: "ended", Started: now - 3600, Ended: now - 3600,
+		}
+		d.Jobs["tlost"] = &harness.Job{
+			ID: "tlost", Lease: "llost", Title: "lost work", Status: "lost", Started: now - 3600, Ended: now - 3600,
+		}
+		d.Leases["lsc"] = &harness.Lease{
+			ID: "lsc", Owner: "fake:other-owner", Pane: leadPane.ID, Scope: "sforce",
+			State: "active", SubDepth: 1, Started: now - 3600,
+		}
+		d.Scopes["sforce"] = &harness.Scope{
+			ID: "sforce", Name: "other-lead", Project: "/other", Lease: "lsc", Created: now - 3600,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Config keys validate and persist.
+	if code, _, stderr := e.run("config", "set", "gc-archive-after", "14d"); code != 0 {
+		t.Fatalf("set gc-archive-after: %d %s", code, stderr)
+	}
+	if code, out, _ := e.run("config", "get", "gc-archive-after"); code != 0 || strings.TrimSpace(out) != "14d" {
+		t.Fatalf("get gc-archive-after: %d %q", code, out)
+	}
+	if code, _, _ := e.run("config", "set", "gc-purge-after", "off"); code != 0 {
+		t.Fatalf("set gc-purge-after off: %d", code)
+	}
+	if code, _, _ := e.run("config", "set", "gc-archive-after", "-5d"); code != 2 {
+		t.Fatalf("expected usage error on negative retention duration, got %d", code)
+	}
+
+	// task archive <id> works without closing the live pane.
+	code, out, stderr := e.run("task", "archive", "tdone")
+	if code != 0 || !strings.Contains(out, "archived task tdone") {
+		t.Fatalf("task archive tdone: %d out=%q err=%q", code, out, stderr)
+	}
+	if e.b.Has("close", leadPane.ID) {
+		t.Fatalf("task archive must not close live pane")
+	}
+
+	// state gc --archive-settled archives remaining terminal task (tlost) and prints summary.
+	code, out, stderr = e.run("state", "gc", "--archive-settled", "--archive-after", "7d", "--purge-after", "30d", "--json")
+	if code != 0 {
+		t.Fatalf("state gc --archive-settled: %d %s", code, stderr)
+	}
+	var res harness.GCResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.ArchivedJobs != 1 {
+		t.Fatalf("expected 1 archived job (tlost), got %+v", res)
+	}
+
+	// detach --force drops an active scope owned by someone else without closing the pane.
+	code, _, _ = e.run("detach", "other-lead")
+	if code == 0 {
+		t.Fatalf("expected non-force detach of foreign scope to fail")
+	}
+	code, out, stderr = e.run("detach", "other-lead", "--force")
+	if code != 0 || !strings.Contains(out, "detached other-lead") {
+		t.Fatalf("detach --force: %d out=%q err=%q", code, out, stderr)
+	}
+	d, _ := harness.NewRegistry("").Read()
+	if !d.Scopes["sforce"].Dropped || d.Scopes["sforce"].DroppedAt == 0 {
+		t.Fatalf("expected sforce dropped with DroppedAt set, got %+v", d.Scopes["sforce"])
+	}
+
+	// Headless / Sender == nil: scope archive, task archive --settled, and detach --force must succeed.
+	if err := harness.NewRegistry("").Update(func(d *harness.Data) error {
+		d.Leases["lhead"] = &harness.Lease{
+			ID: "lhead", Owner: "fake:gone", Pane: leadPane.ID, Scope: "shead",
+			State: "active", SubDepth: 1, Started: now - 3600,
+		}
+		d.Scopes["shead"] = &harness.Scope{
+			ID: "shead", Name: "head-lead", Project: "/other", Lease: "lhead", Created: now - 3600,
+		}
+		d.Leases["lhead2"] = &harness.Lease{
+			ID: "lhead2", Owner: "fake:gone", Pane: leadPane.ID, Scope: "shead2",
+			State: "active", SubDepth: 1, Started: now - 3600,
+		}
+		d.Scopes["shead2"] = &harness.Scope{
+			ID: "shead2", Name: "head-lead2", Project: "/other", Lease: "lhead2", Created: now - 3600,
+		}
+		d.Leases["lset"] = &harness.Lease{
+			ID: "lset", Owner: "fake:gone", Pane: leadPane.ID, Job: "tset",
+			State: "ended", Started: now - 100, Ended: now - 100,
+		}
+		d.Jobs["tset"] = &harness.Job{
+			ID: "tset", Lease: "lset", Title: "settled no backend", Status: "done", Started: now - 100, Ended: now - 100,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.app.OpenSender = func(*Options, term.Backend) (*term.Pane, error) { return nil, term.TargetErr("no sender pane") }
+	code, out, stderr = e.run("scope", "archive", "head-lead")
+	if code != 0 || !strings.Contains(out, "archived scope head-lead") {
+		t.Fatalf("scope archive: %d out=%q err=%q", code, out, stderr)
+	}
+	code, out, stderr = e.run("detach", "head-lead2", "--force")
+	if code != 0 || !strings.Contains(out, "detached head-lead2") {
+		t.Fatalf("headless detach --force: %d out=%q err=%q", code, out, stderr)
+	}
+	e.app.Factory = func(string, map[string]string) (term.Backend, error) {
+		return nil, term.BackendErr("no backend available")
+	}
+	code, out, stderr = e.run("task", "archive", "--settled")
+	if code != 0 || !strings.Contains(out, "archived 1 settled task(s)") {
+		t.Fatalf("headless task archive --settled: %d out=%q err=%q", code, out, stderr)
 	}
 }

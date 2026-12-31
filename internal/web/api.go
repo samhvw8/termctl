@@ -769,3 +769,81 @@ func (s *Server) handlePaneInterrupt(w http.ResponseWriter, r *http.Request, _ s
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
+
+func (s *Server) handleTaskArchive(w http.ResponseWriter, r *http.Request, _ string) {
+	id := r.PathValue("id")
+	var req struct {
+		Force bool `json:"force"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeTermError(w, err)
+		return
+	}
+	t, err := s.cp.ArchiveTask(id, req.Force)
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task": t})
+}
+
+func (s *Server) handleTasksArchiveSettled(w http.ResponseWriter, _ *http.Request, _ string) {
+	ids, err := s.cp.ArchiveAllSettledTasks()
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "archived": ids, "count": len(ids)})
+}
+
+func (s *Server) handleScopeArchive(w http.ResponseWriter, r *http.Request, _ string) {
+	id := r.PathValue("id")
+	sv, err := s.cp.ArchiveScope(id)
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "scope": sv})
+}
+
+func (s *Server) handleStateGC(w http.ResponseWriter, r *http.Request, _ string) {
+	var req struct {
+		DryRun         bool   `json:"dry_run"`
+		ArchiveAfter   string `json:"archive_after"`
+		PurgeAfter     string `json:"purge_after"`
+		ArchiveSettled bool   `json:"archive_settled"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeTermError(w, err)
+		return
+	}
+	archiveAfter := s.gcArchiveAfter()
+	if strings.TrimSpace(req.ArchiveAfter) != "" {
+		d, err := harness.ParseRetentionDuration(req.ArchiveAfter)
+		if err != nil {
+			writeTermError(w, err)
+			return
+		}
+		archiveAfter = d
+	}
+	purgeAfter := s.gcPurgeAfter()
+	if strings.TrimSpace(req.PurgeAfter) != "" {
+		d, err := harness.ParseRetentionDuration(req.PurgeAfter)
+		if err != nil {
+			writeTermError(w, err)
+			return
+		}
+		purgeAfter = d
+	}
+	res, err := s.cp.RunGC(harness.GCOptions{
+		DryRun:         req.DryRun,
+		ArchiveAfter:   archiveAfter,
+		PurgeAfter:     purgeAfter,
+		ArchiveSettled: req.ArchiveSettled,
+	})
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

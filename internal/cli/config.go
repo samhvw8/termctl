@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/samhvw8/termctl/internal/harness"
 	"github.com/samhvw8/termctl/internal/term"
@@ -132,6 +133,30 @@ var settings = []setting{
 		},
 		defaultVal: func() (string, string) {
 			return "", "unset"
+		}},
+	{key: "gc-archive-after", env: "TERMCTL_GC_ARCHIVE_AFTER",
+		about:       "how long finished tasks and unbound scopes stay visible before state gc auto-archives them",
+		values:      "duration (e.g. 24h, 7d, 2w, 1mo) | off",
+		options:     []string{"off", "24h", "7d", "14d", "30d"},
+		allowCustom: true,
+		check: func(v string) error {
+			_, err := harness.ParseRetentionDuration(v)
+			return err
+		},
+		defaultVal: func() (string, string) {
+			return "7d", "default"
+		}},
+	{key: "gc-purge-after", env: "TERMCTL_GC_PURGE_AFTER",
+		about:       "how long archived jobs, dropped scopes, ended leases, done board items, and resolved asks stay before state gc purges them",
+		values:      "duration (e.g. 7d, 30d, 90d) | off",
+		options:     []string{"off", "7d", "30d", "90d"},
+		allowCustom: true,
+		check: func(v string) error {
+			_, err := harness.ParseRetentionDuration(v)
+			return err
+		},
+		defaultVal: func() (string, string) {
+			return "30d", "default"
 		}},
 }
 
@@ -405,6 +430,30 @@ func batchWindowConfig() (float64, error) {
 		return harness.DefaultBatchWindow, nil
 	}
 	return harness.ParseBatchWindow(v)
+}
+
+func (a *App) gcArchiveAfter() time.Duration {
+	v, src, err := configValue("gc-archive-after")
+	if err != nil || src == "" || strings.TrimSpace(v) == "" {
+		return harness.DefaultGCArchiveAfter
+	}
+	d, err := harness.ParseRetentionDuration(v)
+	if err != nil {
+		return harness.DefaultGCArchiveAfter
+	}
+	return d
+}
+
+func (a *App) gcPurgeAfter() time.Duration {
+	v, src, err := configValue("gc-purge-after")
+	if err != nil || src == "" || strings.TrimSpace(v) == "" {
+		return harness.DefaultGCPurgeAfter
+	}
+	d, err := harness.ParseRetentionDuration(v)
+	if err != nil {
+		return harness.DefaultGCPurgeAfter
+	}
+	return d
 }
 
 func harnessMsgQueueConfig(prof *harness.Profile) (bool, error) {

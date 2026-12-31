@@ -52,10 +52,11 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   attach TARGET [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--mark TEXT] [--notify] [--force]
                                               attach an existing pane as a durable Scope (silent by default; 0 task slots);
                                               a rebind by --name keeps the scope's limits unless you give new ones
-  detach TARGET [--keep] [--notify]           end supervision of a scope or pane without closing it (drops unless --keep)
+  detach TARGET [--keep] [--notify] [--force]   end supervision of a scope or pane without closing it (drops unless --keep)
   report [--notify] TEXT...                   attached scope reports one line of progress, resetting its stall timer
   scope ls [--all] [--tree] [--json]          list scopes (--tree nests child tasks and sub-scopes)
   scope show (NAME | ID) [--json]             show one scope's details
+  scope archive (NAME | ID) [--json]          end a scope's lease and mark it dropped without closing its pane (no backend needed)
   close [--force] TARGET                      only panes made by spawn or task new; never your own; refuses active scopes
   interrupt [--key K] TARGET                  stop the current turn
   key [--force] TARGET KEY...                 press keys on a pane you started or attached: a menu, a picker,
@@ -100,6 +101,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
                                               --notify also tells the owner (no-op on a silent/deferred task)
   task accept ID [--close]                    the lead's verdict; only the owner can finish a task
   task review ID --blind --harness H [--model M] [--brief-file F]   a new session that never sees the worker's report
+  task archive (ID | --settled) [--force] [--json]   archive task record(s) without closing panes; --settled archives all finished tasks
   task close [--force] [--tree] ID            refused until the task is accepted, unless --force; --tree also closes the
                                               tasks under it (--tree --force: your own subtree, whatever the status)
   task adopt (ID | PANE) [--force]            you become the owner: of a task (its sub-tasks stay under it), or of a pane with
@@ -129,13 +131,15 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   herdr-mod <install|layout|status> [options] install mods, generate personal layout from main.json, or check drift status
   telemetry [--days N] [--limit N] [--json] [--reset]   summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
-  state gc [--dry-run] [--json]               mark stale active leases (dead panes >60s old) and their open jobs lost
+  state gc [--dry-run] [--json] [--archive-after DUR] [--purge-after DUR] [--archive-settled]
+                                              mark dead leases/jobs/coordinators lost (>60s), auto-archive old settled items (default 7d),
+                                              and purge old archived/completed records (default 30d)
   profile ls [--json]                         list harness profiles (embedded built-ins + ~/.config/termctl/harnesses/*.toml)
   profile show NAME [--json]                  show one harness profile's resolved settings
   profile test NAME (--pane P | --file F) [--json]   run a profile's parsers against a live pane or screen capture file
   config [--json] [--all | keys | get KEY | set KEY VALUE | unset KEY | harness [NAME] ... | edit [NAME]]
                                               settings in ~/.config/termctl/config (TERMCTL_CONFIG moves it), shared with termctl.
-                                              Supports global keys (spawn-backend, batch-window, notify-cmd, web-url) and per-harness
+                                              Supports global keys (spawn-backend, batch-window, notify-cmd, web-url, gc-archive-after, gc-purge-after) and per-harness
                                               keys harness.<name>.(msg-queue|deliver-when-busy|batch-window); agy defaults to
                                               msg-queue=off, deliver-when-busy=on. config edit [NAME] opens the interactive TUI.
 
@@ -551,7 +555,7 @@ func (a *App) harness(argv []string) error {
 		return a.telemetryCmd(rest, o)
 	case "state":
 		if len(rest) >= 1 && rest[0] == "gc" {
-			p, err := parseArgs(rest[1:], []string{"--dry-run", "--json"}, nil, -1)
+			p, err := parseArgs(rest[1:], []string{"--dry-run", "--json", "--archive-settled"}, []string{"--archive-after", "--purge-after"}, -1)
 			if err != nil {
 				return err
 			}
@@ -559,17 +563,30 @@ func (a *App) harness(argv []string) error {
 				return err
 			}
 			if len(p.pos) != 0 {
-				return term.UsageErr("usage: state gc [--dry-run] [--json]")
+				return term.UsageErr("usage: state gc [--dry-run] [--json] [--archive-after DUR] [--purge-after DUR] [--archive-settled]")
 			}
-			b, err := a.OpenBackend(o, "")
-			if err != nil {
-				return err
+			archiveAfter := a.gcArchiveAfter()
+			if raw, ok := p.vals["--archive-after"]; ok && strings.TrimSpace(raw) != "" {
+				archiveAfter, err = harness.ParseRetentionDuration(raw)
+				if err != nil {
+					return err
+				}
 			}
-			tasks, err := a.openTasks(o, b)
-			if err != nil {
-				return err
+			purgeAfter := a.gcPurgeAfter()
+			if raw, ok := p.vals["--purge-after"]; ok && strings.TrimSpace(raw) != "" {
+				purgeAfter, err = harness.ParseRetentionDuration(raw)
+				if err != nil {
+					return err
+				}
 			}
-			res, err := tasks.GC(p.bools["--dry-run"])
+			opts := harness.GCOptions{
+				DryRun:         p.bools["--dry-run"],
+				ArchiveAfter:   archiveAfter,
+				PurgeAfter:     purgeAfter,
+				ArchiveSettled: p.bools["--archive-settled"],
+			}
+			cp := a.controlPlaneWithLive(o, false)
+			res, err := cp.RunGC(opts)
 			if err != nil {
 				return err
 			}
@@ -578,15 +595,11 @@ func (a *App) harness(argv []string) error {
 				fmt.Fprintln(a.Out, string(data))
 				return nil
 			}
-			mode := "pruned"
-			if res.DryRun {
-				mode = "would prune"
-			}
-			fmt.Fprintf(a.Out, "state gc (%s): %s %d lease(s), %d job(s)\n", res.Backend, mode, res.PrunedLeases, res.PrunedJobs)
+			fmt.Fprintln(a.Out, res.FormatGCSummary())
 			return nil
 		}
 		if len(rest) != 1 || rest[0] != "clean" {
-			return term.UsageErr("usage: state clean | state gc [--dry-run] [--json]")
+			return term.UsageErr("usage: state clean | state gc [--dry-run] [--json] [--archive-after DUR] [--purge-after DUR] [--archive-settled]")
 		}
 		if err := harness.CleanState(os.Getenv("TERMCTL_STATE_DIR")); err != nil {
 			return err
@@ -1363,7 +1376,7 @@ func (a *App) lookCmd(cmd string, rest []string, o *Options) error {
 
 func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 	if len(rest) == 0 {
-		return term.UsageErr("usage: task new|ls|show|send|wait|done|progress|accept|review|close|adopt")
+		return term.UsageErr("usage: task new|ls|show|send|wait|done|progress|accept|review|archive|close|adopt")
 	}
 	cmd, rest := rest[0], rest[1:]
 	if cmd == "answer" || cmd == "deny" {
@@ -1388,6 +1401,8 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 		vals = []string{"--status", "--summary", "--summary-file"}
 	case "progress":
 		bools, vals = []string{"--notify"}, []string{"--summary"}
+	case "archive":
+		bools = []string{"--settled", "--force", "--json"}
 	case "close":
 		bools = []string{"--force", "--tree"}
 	case "adopt":
@@ -1416,6 +1431,39 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 		if o, err = spawnOptions(o); err != nil {
 			return err
 		}
+	}
+	if cmd == "archive" {
+		reg := harness.NewRegistry("")
+		if p.bools["--settled"] {
+			if len(p.pos) != 0 {
+				return term.UsageErr("usage: task archive --settled [--json]")
+			}
+			ids, err := harness.ArchiveAllSettledTasks(reg, a.Clock)
+			if err != nil {
+				return err
+			}
+			if p.bools["--json"] {
+				data, _ := json.MarshalIndent(map[string]any{"archived": ids, "count": len(ids)}, "", "  ")
+				fmt.Fprintln(a.Out, string(data))
+				return nil
+			}
+			fmt.Fprintf(a.Out, "archived %d settled task(s)\n", len(ids))
+			return nil
+		}
+		if len(p.pos) != 1 {
+			return term.UsageErr("task archive needs a task id or --settled")
+		}
+		t, err := harness.ArchiveTask(reg, a.Clock, p.pos[0], p.bools["--force"])
+		if err != nil {
+			return err
+		}
+		if p.bools["--json"] {
+			data, _ := json.MarshalIndent(t, "", "  ")
+			fmt.Fprintln(a.Out, string(data))
+			return nil
+		}
+		fmt.Fprintf(a.Out, "archived task %s (%s)\n", t.ID, t.Status)
+		return nil
 	}
 	b, err := a.OpenBackend(o, p.vals["--reuse"])
 	if err != nil {

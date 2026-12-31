@@ -3,6 +3,7 @@ package web
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -613,5 +614,106 @@ func TestHerdrBoardLifecycleSnapshotAndLastClaim(t *testing.T) {
 	}
 	if len(snapAll.Board) != 1 || snapAll.Board[0].Status != "done" || snapAll.Board[0].LastClaim == nil || snapAll.Board[0].LastClaim.Owner != "hc:t1" {
 		t.Fatalf("expected board=all to include done item with last_claim, got %+v", snapAll.Board)
+	}
+}
+
+func TestArchiveAndGCEndpointsAndAutoGC(t *testing.T) {
+	t.Parallel()
+	cp, b, p := testControlPlane(t)
+	cp.Clock = &termtest.Clock{T: 1_700_000_000}
+	now := cp.Clock.Now()
+	day := float64(24 * time.Hour / time.Second)
+	if err := cp.Registry().Update(func(d *harness.Data) error {
+		d.Leases["l1"] = &harness.Lease{ID: "l1", Owner: p.ID, Pane: p.ID, Job: "t1", State: "active", Started: now - 10*day, Ended: now - 10*day}
+		d.Jobs["t1"] = &harness.Job{ID: "t1", Lease: "l1", Title: "old done", Status: "done", Started: now - 10*day, Ended: now - 10*day}
+		d.Leases["l2"] = &harness.Lease{ID: "l2", Owner: p.ID, Pane: p.ID, Job: "t2", State: "active", Started: now - 100}
+		d.Jobs["t2"] = &harness.Job{ID: "t2", Lease: "l2", Title: "fresh done", Status: "done", Started: now - 100}
+		d.Leases["l3"] = &harness.Lease{ID: "l3", Owner: p.ID, Pane: p.ID, Job: "t3", State: "ended", Started: now - 100, Ended: now - 100}
+		d.Jobs["t3"] = &harness.Job{ID: "t3", Lease: "l3", Title: "fresh lost", Status: "lost", Started: now - 100, Ended: now - 100}
+		d.Leases["ls"] = &harness.Lease{ID: "ls", Owner: p.ID, Pane: p.ID, Scope: "s1", State: "active", Started: now - 100}
+		d.Scopes["s1"] = &harness.Scope{ID: "s1", Name: "api-lead", Project: "/repo/demo", Lease: "ls", Created: now - 100}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	archDur := 7 * 24 * time.Hour
+	srv, err := NewServer(Config{
+		Listen:             "127.0.0.1:0",
+		Token:              "tok-gc",
+		AutoGCInterval:     25 * time.Millisecond,
+		GCArchiveAfterFunc: func() time.Duration { return archDur },
+		GCPurgeAfterFunc:   func() time.Duration { return 30 * 24 * time.Hour },
+	}, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	addrCh := make(chan string, 1)
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		_ = srv.ListenAndServe(ctx, func(addr string) { addrCh <- addr })
+	}()
+	defer func() {
+		cancel()
+		<-doneCh
+	}()
+	baseURL := "http://" + <-addrCh
+
+	// Wait briefly for AutoGC to archive t1 (10d old) while leaving t2/t3 open.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		d, err := cp.Registry().Read()
+		if err == nil && d.Jobs["t1"] != nil && d.Jobs["t1"].Closed {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	d, err := cp.Registry().Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Jobs["t1"].Closed {
+		t.Fatalf("expected AutoGC to archive 10d-old done task t1")
+	}
+	if d.Jobs["t2"].Closed || d.Jobs["t3"].Closed {
+		t.Fatalf("expected AutoGC to keep fresh tasks t2/t3 open")
+	}
+
+	doPost := func(path, body string) (int, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", baseURL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok-gc")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, raw
+	}
+
+	if code, raw := doPost("/api/tasks/t2/archive", `{}`); code != http.StatusOK {
+		t.Fatalf("archive t2: %d %s", code, raw)
+	}
+	if code, raw := doPost("/api/tasks/archive-settled", `{}`); code != http.StatusOK {
+		t.Fatalf("archive-settled: %d %s", code, raw)
+	}
+	if code, raw := doPost("/api/scopes/s1/archive", `{}`); code != http.StatusOK {
+		t.Fatalf("archive scope s1: %d %s", code, raw)
+	}
+	if code, raw := doPost("/api/state/gc", `{"dry_run":true}`); code != http.StatusOK {
+		t.Fatalf("state gc dry_run: %d %s", code, raw)
+	}
+	d, _ = cp.Registry().Read()
+	if !d.Jobs["t2"].Closed || !d.Jobs["t3"].Closed || !d.Scopes["s1"].Dropped {
+		t.Fatalf("expected t2, t3 closed and s1 dropped, got t2=%v t3=%v s1=%v",
+			d.Jobs["t2"].Closed, d.Jobs["t3"].Closed, d.Scopes["s1"].Dropped)
+	}
+	if b.Has("close", p.ID) {
+		t.Fatalf("API archive/GC must never close live panes")
 	}
 }

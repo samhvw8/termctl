@@ -715,13 +715,20 @@ type DetachOpts struct {
 	Target string
 	Keep   bool
 	Notify bool
+	Force  bool
 }
 
 // Detach ends the caller's active Scope lease on a scope or pane without closing the pane.
 func (t *Tasks) Detach(o DetachOpts) (*ScopeView, error) {
-	me, err := t.owner()
-	if err != nil {
-		return nil, err
+	var me *term.Pane
+	var err error
+	if o.Force {
+		me, _ = t.owner()
+	} else {
+		me, err = t.owner()
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := t.Reconcile(); err != nil {
 		return nil, err
@@ -733,7 +740,10 @@ func (t *Tasks) Detach(o DetachOpts) (*ScopeView, error) {
 
 	var s *Scope
 	var l *Lease
-	callerProj := filepath.Clean(ProjectOf(me))
+	callerProj := ""
+	if me != nil {
+		callerProj = filepath.Clean(ProjectOf(me))
+	}
 	if sc, serr := t.findScope(d, o.Target); serr == nil {
 		s = sc
 		if s.Lease != "" {
@@ -764,7 +774,7 @@ func (t *Tasks) Detach(o DetachOpts) (*ScopeView, error) {
 
 	// Unbound scope case.
 	if l == nil || l.State != "active" {
-		if filepath.Clean(s.Project) != callerProj {
+		if !o.Force && filepath.Clean(s.Project) != callerProj {
 			return nil, term.TargetErr("scope %s (%s) is unbound and belongs to project %s, not %s", s.Name, s.ID, s.Project, callerProj)
 		}
 		if o.Keep {
@@ -778,6 +788,7 @@ func (t *Tasks) Detach(o DetachOpts) (*ScopeView, error) {
 			}
 			sc.Lease = ""
 			sc.Dropped = true
+			sc.DroppedAt = t.clock().Now()
 			view = d.ScopeView(sc.ID)
 			return nil
 		}); err != nil {
@@ -787,7 +798,7 @@ func (t *Tasks) Detach(o DetachOpts) (*ScopeView, error) {
 		return view, nil
 	}
 
-	if !t.owns(l) {
+	if !o.Force && !t.owns(l) {
 		return nil, term.TargetErr("only the lead of scope %s (%s) can detach it", s.Name, s.ID)
 	}
 
@@ -819,6 +830,9 @@ func (t *Tasks) Detach(o DetachOpts) (*ScopeView, error) {
 		cl.Dialog = nil
 		sc.Lease = ""
 		sc.Dropped = !o.Keep
+		if sc.Dropped {
+			sc.DroppedAt = now
+		}
 		outScope, outLease = *sc, *cl
 		view = d.ScopeView(sc.ID)
 		return nil
@@ -827,7 +841,7 @@ func (t *Tasks) Detach(o DetachOpts) (*ScopeView, error) {
 		return nil, err
 	}
 
-	if o.Notify && p != nil {
+	if o.Notify && p != nil && me != nil {
 		text := fmt.Sprintf("Detached from scope %s (%s); you no longer report to %s.", outScope.Name, outScope.ID, me.Address())
 		if sent, merr := t.scopeOps(b, me, &outScope, &outLease).Msg(p, text, MsgOpts{}); merr != nil && !sent.Typed {
 			Warn(fmt.Sprintf("could not notify %s of detach: %v", p.Address(), merr))

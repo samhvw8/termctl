@@ -418,22 +418,25 @@ type ScopeSummary struct {
 	Badge        string  `json:"badge,omitempty"`
 	LastProgress string  `json:"last_progress,omitempty"`
 	IdleSince    float64 `json:"idle_since,omitempty"`
+	Created      float64 `json:"created,omitempty"`
 	HasDialog    bool    `json:"has_dialog,omitempty"`
 }
 
 // TaskSummary describes one open (non-closed) task for control-plane tree views.
 type TaskSummary struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
-	Owner     string `json:"owner,omitempty"`
-	Pane      string `json:"pane,omitempty"`
-	Parent    string `json:"parent,omitempty"`
-	Scope     string `json:"scope,omitempty"`
-	Harness   string `json:"harness,omitempty"`
-	SubDepth  int    `json:"sub_depth,omitempty"`
-	Summary   string `json:"summary,omitempty"`
-	HasDialog bool   `json:"has_dialog,omitempty"`
+	ID        string  `json:"id"`
+	Title     string  `json:"title"`
+	Status    string  `json:"status"`
+	Owner     string  `json:"owner,omitempty"`
+	Pane      string  `json:"pane,omitempty"`
+	Parent    string  `json:"parent,omitempty"`
+	Scope     string  `json:"scope,omitempty"`
+	Harness   string  `json:"harness,omitempty"`
+	SubDepth  int     `json:"sub_depth,omitempty"`
+	Summary   string  `json:"summary,omitempty"`
+	Started   float64 `json:"started,omitempty"`
+	Ended     float64 `json:"ended,omitempty"`
+	HasDialog bool    `json:"has_dialog,omitempty"`
 }
 
 // ChannelHealth summarizes outbound chat-bridge queue health.
@@ -568,6 +571,7 @@ func summarizeRegistry(d *Data) ([]*Coordinator, []ScopeSummary, []TaskSummary) 
 			Note:    parseNoteFromAbout(s.About),
 			Project: s.Project,
 			Badge:   s.Badge,
+			Created: s.Created,
 			State:   "dropped",
 		}
 		if l := d.Leases[s.Lease]; l != nil {
@@ -596,6 +600,8 @@ func summarizeRegistry(d *Data) ([]*Coordinator, []ScopeSummary, []TaskSummary) 
 			Title:   j.Title,
 			Status:  j.Status,
 			Summary: j.Summary,
+			Started: j.Started,
+			Ended:   j.Ended,
 		}
 		if l := d.Leases[j.Lease]; l != nil {
 			ts.Owner = l.Owner
@@ -604,6 +610,9 @@ func summarizeRegistry(d *Data) ([]*Coordinator, []ScopeSummary, []TaskSummary) 
 			ts.Harness = l.Harness
 			ts.SubDepth = l.SubDepth
 			ts.HasDialog = l.Dialog != nil
+			if ts.Ended == 0 && l.Ended > 0 {
+				ts.Ended = l.Ended
+			}
 			if l.Parent != "" {
 				if pl := d.Leases[l.Parent]; pl != nil {
 					ts.Parent = pl.Job
@@ -972,4 +981,100 @@ func (c *ControlPlane) InterruptPane(paneID, backend string, ref map[string]stri
 	}
 	_, _, err = ops.Interrupt(p, "")
 	return err
+}
+
+// ArchiveTask archives a single task record without closing its pane.
+func (c *ControlPlane) ArchiveTask(id string, force bool) (*Task, error) {
+	return ArchiveTask(c.Registry(), c.Clock, id, force)
+}
+
+// ArchiveAllSettledTasks archives all non-closed terminal tasks without closing any pane.
+func (c *ControlPlane) ArchiveAllSettledTasks() ([]string, error) {
+	return ArchiveAllSettledTasks(c.Registry(), c.Clock)
+}
+
+// ArchiveScope ends a scope's active lease (if any) and marks it dropped without closing its pane.
+func (c *ControlPlane) ArchiveScope(target string) (*ScopeView, error) {
+	return ArchiveScope(c.Registry(), c.Clock, target)
+}
+
+func (c *ControlPlane) discoverLiveSets() ([]BackendLiveSet, string) {
+	var backends []term.Backend
+	if c.Factory != nil {
+		if b, err := c.Factory("", nil); err == nil && b != nil {
+			backends = append(backends, b)
+		}
+	} else if c.ValidateIsolation() == nil {
+		names := term.BackendNames
+		if c.Backend != "" {
+			names = []string{c.Backend}
+		}
+		for _, name := range names {
+			if name == "ghostty" {
+				continue
+			}
+			sock := ""
+			if name == "tmux" {
+				sock = c.Socket
+			}
+			b, err := term.Make(name, sock, "")
+			if err != nil || !b.Available() {
+				continue
+			}
+			backends = append(backends, b)
+		}
+	}
+	var sets []BackendLiveSet
+	var labels []string
+	for _, b := range backends {
+		panes, err := b.ListPanes()
+		if err != nil {
+			// Skip unreachable backends so live panes are never wrongly marked lost.
+			continue
+		}
+		live := make(map[string]bool, len(panes))
+		for _, p := range panes {
+			live[p.ID] = true
+		}
+		name := b.Name()
+		sets = append(sets, BackendLiveSet{
+			Name:   name,
+			Prefix: name + ":",
+			Ref:    b.ServerRef(),
+			Live:   live,
+		})
+		labels = append(labels, name)
+	}
+	label := "retention"
+	if len(labels) > 0 {
+		label = strings.Join(labels, "+")
+	}
+	return sets, label
+}
+
+// RunGC executes the 3-stage GC pass across registry, board, and inbox stores.
+func (c *ControlPlane) RunGC(opts GCOptions) (*GCResult, error) {
+	var sets []BackendLiveSet
+	label := "retention"
+	if !opts.SkipLiveCheck {
+		sets, label = c.discoverLiveSets()
+	}
+	res, err := runRegistryGC(c.Registry(), c.Clock, label, sets, opts)
+	if err != nil {
+		return nil, err
+	}
+	if opts.PurgeAfter > 0 {
+		cutoff := c.now() - opts.PurgeAfter.Seconds()
+		purgedBoard, berr := c.Board().PurgeDone(cutoff, opts.DryRun)
+		if berr != nil {
+			return res, berr
+		}
+		purgedInbox, ierr := c.Inbox().PurgeResolved(cutoff, opts.DryRun)
+		if ierr != nil {
+			return res, ierr
+		}
+		res.PurgedBoard = purgedBoard
+		res.PurgedInbox = purgedInbox
+	}
+	return res, nil
 }

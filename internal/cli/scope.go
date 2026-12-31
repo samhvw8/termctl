@@ -79,7 +79,7 @@ func (a *App) attachCmd(rest []string, o *Options) error {
 }
 
 func (a *App) detachCmd(rest []string, o *Options) error {
-	p, err := parseArgs(rest, []string{"--keep", "--notify"}, nil, -1)
+	p, err := parseArgs(rest, []string{"--keep", "--notify", "--force"}, nil, -1)
 	if err != nil {
 		return err
 	}
@@ -87,20 +87,27 @@ func (a *App) detachCmd(rest []string, o *Options) error {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return term.UsageErr("usage: detach <scope|pane|lease> [--keep] [--notify]")
+		return term.UsageErr("usage: detach <scope|pane|lease> [--keep] [--notify] [--force]")
 	}
 	b, err := a.OpenBackend(o, p.pos[0])
 	if err != nil {
 		return err
 	}
-	tasks, err := a.openTasks(o, b)
-	if err != nil {
-		return err
+	var tasks *harness.Tasks
+	if p.bools["--force"] {
+		sender, _ := a.OpenSender(o, b)
+		tasks = a.tasksFor(o, b, sender)
+	} else {
+		tasks, err = a.openTasks(o, b)
+		if err != nil {
+			return err
+		}
 	}
 	sv, err := tasks.Detach(harness.DetachOpts{
 		Target: p.pos[0],
 		Keep:   p.bools["--keep"],
 		Notify: p.bools["--notify"],
+		Force:  p.bools["--force"],
 	})
 	if err != nil {
 		return err
@@ -182,7 +189,7 @@ func (a *App) reportCmd(rest, tail []string, dashed bool, o *Options) error {
 
 func (a *App) scopeCmd(rest []string, o *Options) error {
 	if len(rest) == 0 {
-		return term.UsageErr("usage: scope ls|show")
+		return term.UsageErr("usage: scope ls|show|archive")
 	}
 	cmd, rest := rest[0], rest[1:]
 	switch cmd {
@@ -265,6 +272,28 @@ func (a *App) scopeCmd(rest []string, o *Options) error {
 		}
 		a.printScopeShow(sv)
 		return nil
+	case "archive":
+		p, err := parseArgs(rest, []string{"--json"}, nil, -1)
+		if err != nil {
+			return err
+		}
+		if err := applyOptions(p, o); err != nil {
+			return err
+		}
+		if len(p.pos) != 1 {
+			return term.UsageErr("usage: scope archive <name|sID> [--json]")
+		}
+		sv, err := harness.ArchiveScope(harness.NewRegistry(""), a.Clock, p.pos[0])
+		if err != nil {
+			return err
+		}
+		if p.bools["--json"] {
+			data, _ := json.MarshalIndent(sv, "", "  ")
+			fmt.Fprintln(a.Out, string(data))
+			return nil
+		}
+		fmt.Fprintf(a.Out, "archived scope %s (%s)\n", sv.Name, sv.ID)
+		return nil
 	default:
 		hint := ""
 		switch cmd {
@@ -273,7 +302,7 @@ func (a *App) scopeCmd(rest []string, o *Options) error {
 		case "detach":
 			hint = "; did you mean 'harness-ops detach <scope>'?"
 		}
-		return term.UsageErr("unknown scope command '%s' (use ls or show)%s", cmd, hint)
+		return term.UsageErr("unknown scope command '%s' (use ls, show, or archive)%s", cmd, hint)
 	}
 }
 

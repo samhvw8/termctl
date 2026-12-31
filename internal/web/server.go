@@ -57,9 +57,12 @@ type Config struct {
 	Token            string
 	TrustProxyHeader string
 	RequireAuth      bool
-	Project          string
-	Webhook          WebhookForwarder
-	OnOutboundWake   func()
+	Project            string
+	Webhook            WebhookForwarder
+	OnOutboundWake     func()
+	AutoGCInterval     time.Duration        // 0 disables background retention GC
+	GCArchiveAfterFunc func() time.Duration // nil uses harness.DefaultGCArchiveAfter; returning 0 disables auto-archive
+	GCPurgeAfterFunc   func() time.Duration // nil uses harness.DefaultGCPurgeAfter; returning 0 disables purge
 }
 
 // Server serves the mobile-first Web Inbox UI and JSON/SSE API over a ControlPlane.
@@ -129,6 +132,18 @@ func (s *Server) ListenAndServe(ctx context.Context, onBound func(addr string)) 
 	if onBound != nil {
 		onBound(ln.Addr().String())
 	}
+	gcCtx, gcCancel := context.WithCancel(ctx)
+	var autoGCDone chan struct{}
+	if s.cfg.AutoGCInterval > 0 {
+		autoGCDone = make(chan struct{})
+		go s.runAutoGC(gcCtx, autoGCDone)
+	}
+	defer func() {
+		gcCancel()
+		if autoGCDone != nil {
+			<-autoGCDone
+		}
+	}()
 	srv := &http.Server{
 		Handler:           s.mux,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -198,6 +213,10 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/notes/read", s.guardRoute("GET /api/notes/read", s.handleNoteRead))
 	s.mux.Handle("POST /api/board", s.guardRoute("POST /api/board", s.handleBoardPost))
 	s.mux.Handle("POST /api/board/{id}/release", s.guardRoute("POST /api/board/{id}/release", s.handleBoardRelease))
+	s.mux.Handle("POST /api/tasks/archive-settled", s.guardRoute("POST /api/tasks/archive-settled", s.handleTasksArchiveSettled))
+	s.mux.Handle("POST /api/tasks/{id}/archive", s.guardRoute("POST /api/tasks/{id}/archive", s.handleTaskArchive))
+	s.mux.Handle("POST /api/scopes/{id}/archive", s.guardRoute("POST /api/scopes/{id}/archive", s.handleScopeArchive))
+	s.mux.Handle("POST /api/state/gc", s.guardRoute("POST /api/state/gc", s.handleStateGC))
 	s.mux.Handle("GET /api/panes/{backend}/{id}/read", s.guardRoute("GET /api/panes/{backend}/{id}/read", s.handlePaneRead))
 	s.mux.Handle("GET /api/panes/{backend}/{id}/image", s.guardRoute("GET /api/panes/{backend}/{id}/image", s.handlePaneImage))
 	s.mux.Handle("POST /api/panes/{backend}/{id}/send", s.guardRoute("POST /api/panes/{backend}/{id}/send", s.handlePaneSend))
@@ -218,6 +237,58 @@ func (s *Server) routes() {
 
 func (s *Server) authEnabled() bool {
 	return strings.TrimSpace(s.cfg.Token) != "" || strings.TrimSpace(s.cfg.TrustProxyHeader) != ""
+}
+
+func (s *Server) gcArchiveAfter() time.Duration {
+	if s.cfg.GCArchiveAfterFunc != nil {
+		return s.cfg.GCArchiveAfterFunc()
+	}
+	return harness.DefaultGCArchiveAfter
+}
+
+func (s *Server) gcPurgeAfter() time.Duration {
+	if s.cfg.GCPurgeAfterFunc != nil {
+		return s.cfg.GCPurgeAfterFunc()
+	}
+	return harness.DefaultGCPurgeAfter
+}
+
+func (s *Server) runAutoGC(ctx context.Context, done chan struct{}) {
+	defer close(done)
+	delay := 15 * time.Second
+	if s.cfg.AutoGCInterval < delay {
+		delay = s.cfg.AutoGCInterval
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	run := func() {
+		arch := s.gcArchiveAfter()
+		purge := s.gcPurgeAfter()
+		if arch <= 0 && purge <= 0 {
+			return
+		}
+		_, _ = s.cp.RunGC(harness.GCOptions{
+			SkipLiveCheck: true,
+			ArchiveAfter:  arch,
+			PurgeAfter:    purge,
+		})
+	}
+	run()
+	ticker := time.NewTicker(s.cfg.AutoGCInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
 }
 
 func (s *Server) authenticate(r *http.Request) (string, bool) {

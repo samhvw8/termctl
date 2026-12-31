@@ -195,6 +195,7 @@ type Scope struct {
 	StallAfter float64 `json:"stall_after,omitempty"`
 	Badge      string  `json:"badge,omitempty"` // kept for a rebind: the new pane shows it again
 	Dropped    bool    `json:"dropped,omitempty"`
+	DroppedAt  float64 `json:"dropped_at,omitempty"`
 	Created    float64 `json:"created"`
 	Unknown    Unknown `json:"-"`
 }
