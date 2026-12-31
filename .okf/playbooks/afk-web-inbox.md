@@ -31,6 +31,23 @@ harness-ops hook config   # print embedded hooks.json for Claude Code / hordo
 - `termctl-inbox` automatically adapts its sidebar lens (`Ops` / `Router` / `Factory` / `Pulse`, auto-detected with manual pin + `Auto` reset) and opens full-width workspaces (`Ops Deck`, `Router Cockpit`, `Factory Board`, `Pulse`) on demand via `tab.new`; `termctl-pane` displays clickable Factory claim pills (`CLAIM <id> · <ttl>`) alongside coordinator and scope badges.
 - `termctl-inbox` automatically checks `<stateRoot>/serve.json` and starts a singleton loopback SSE server (`harness-ops serve ensure --json`) when needed.[^herdr-mod]
 
+# Archive & Retention GC
+
+Archive finished tasks and inactive scopes without closing any live pane, and keep registries tidy automatically:
+
+```sh
+harness-ops task archive <id>             # archive one finished task (add --force for running; no backend needed)
+harness-ops task archive --settled        # archive all done/lost tasks (keeps failed/exited visible until dismissed or 7d GC)
+harness-ops scope archive <name|sID>      # end a scope's lease and mark it dropped without closing its pane (no backend needed)
+harness-ops detach <scope> --force        # drop any active or foreign scope without closing its pane (works with Sender == nil)
+harness-ops state gc --dry-run            # preview 3-stage GC across all live backends (dead >60s, archive >7d, purge >30d)
+harness-ops state gc --archive-settled    # also archive all currently settled (done/lost) tasks & unbound scopes
+harness-ops config set gc-archive-after 7d
+harness-ops config set gc-purge-after 30d # accepts h, d, w, mo, or off (picked up live by serve)
+```
+
+`harness-ops serve` reads `gc-archive-after` / `gc-purge-after` live and runs Stages 2 & 3 automatically every `6h` inside the existing daemon (no extra cron or service). In Herdr (`Ops` sidebar and `Ops Deck`), settled (`done`/`lost`) tasks fold under `▸ FINISHED (N)` with `Archive all` + `Cancel` and per-task `Archive` buttons, unclosed `failed`/`exited` tasks stay visible with 1-click `Archive`, inactive scopes fold under `▸ INACTIVE LEADS (N)`, active scope cards show `Detach` (2-click confirm + `Cancel`), and `GC` triggers `POST /api/state/gc`.
+
 # 2. Herdr Mobile via kept `hc` pane
 
 Start `harness-ops ui` inside a kept `hc` terminal so it survives window closes and fits Herdr Mobile's narrow terminal view:

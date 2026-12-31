@@ -1,6 +1,10 @@
 # Update Log
 
+## 2027-01-01
+* 00:23 **Update**: Apply Carbon review fixes: d.Created/Notices retention, exact dry-run parity, headless scope/task archive, ControlPlane.RunGC CLI, live serve GC config + clean shutdown, journal entries, FINISHED/INACTIVE LEADS UI, failed/exited visibility, folder-first short iTerm2 pane cards, and Router consistency
+
 ## 2026-12-31
+* 23:25 **Update**: Add non-destructive Archive (task archive, detach --force, /api/tasks/*/archive, /api/scopes/*/archive), 3-stage age-based GC (7d auto-archive, 30d integrity-preserving purge, gc-archive-after/gc-purge-after config, 6h auto-GC in serve), and Herdr collapsible ARCHIVE (N) + GC button + clamped pane status badges (architecture/factory-and-inbox.md, playbooks/afk-web-inbox.md)
 * 23:02 **Update**: Remove Java TLC step from verify:tla, bump everystate to 0.4.14, and pin spock@0.21.0 in mise.toml (architecture/formal-verification.md, index.md)
 * 22:58 **Update**: Extend BoardAndInboxProtocol.tla + Trace 3 conformance for LastClaim/Reopen and add formal/spock/HerdrWorkspaceSync.spock (1 fixed + 6 mutant models) wired into mise run verify:spock (architecture/formal-verification.md)
 * 22:08 **Update**: Fix all 20 Claude review findings on Herdr B+A upgrade (LastClaim, board=all, force-release confirm, WORKER claim pills, items_stretch scrolling, actionErr separation, tab reuse, partitionScopeTasks, UX polish) (architecture/factory-and-inbox.md)
