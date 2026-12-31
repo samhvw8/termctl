@@ -76,8 +76,12 @@ export default class TermctlInbox extends View {
 
     this.boardFilter = "all"; // "all" | "open" | "claimed" | "verify" | "needs-human" | "failed" | "done"
     this.showArchivedBoard = false;
+    this.showArchivedTasks = false;
     this.showDroppedScopes = false;
     this.confirmReleaseId = null;
+    this.confirmArchiveScopeId = null;
+    this.confirmArchiveAllTasks = false;
+    this.gcNotice = null;
     this.panelWidth = 0;
     this.showOtherPanes = false;
     this.stageMode = false;
@@ -878,6 +882,12 @@ export default class TermctlInbox extends View {
     this.coordinators = Array.isArray(snap.coordinators) ? snap.coordinators : [];
     this.scopes = Array.isArray(snap.scopes) ? snap.scopes : [];
     this.tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
+    if (this.confirmArchiveScopeId && !this.scopes.some((s) => s && s.id === this.confirmArchiveScopeId)) {
+      this.confirmArchiveScopeId = null;
+    }
+    if (this.tasks.length === 0) {
+      this.confirmArchiveAllTasks = false;
+    }
     if (this.stageMode && this.coordinators.length === 0) {
       this.exitStageLayout();
     }
@@ -956,7 +966,7 @@ export default class TermctlInbox extends View {
     const scopesByPane = {};
     const scopeByPane = {};
     for (const s of this.scopes) {
-      if (s && s.pane && s.state !== "dropped") {
+      if (s && s.pane && s.state === "active") {
         const entry = { name: s.name, badge: s.badge || "", sub_depth: s.sub_depth || 0, state: s.state || "", owner: s.owner || "" };
         scopesByPane[s.pane] = entry;
         scopeByPane[s.pane] = entry;
@@ -973,13 +983,13 @@ export default class TermctlInbox extends View {
       if (tk.has_dialog || tk.status === "blocked") {
         blockedCount++;
       }
-      if (tk.pane) {
+      if (tk.pane && tk.status !== "done" && tk.status !== "lost") {
         taskByPane[tk.pane] = { id: tk.id, title: tk.title || "", status: tk.status || "", owner: tk.owner || "" };
       }
     }
     const totalPending = this.inbox.filter((x) => x.status === "pending").length;
     for (const s of this.scopes) {
-      if (s && s.state !== "dropped" && s.has_dialog && !s.pane) blockedCount++;
+      if (s && s.state === "active" && s.has_dialog && !s.pane) blockedCount++;
     }
     const claimByPane = buildClaimByPane(this.board, this.tasks, this.inbox);
     const leadCoord = this.leadCoordinator();
@@ -1076,11 +1086,13 @@ export default class TermctlInbox extends View {
     });
   }
 
-  async runAct(cx, { apiPath, method = "POST", body = null, cliFallback = null }) {
+  async runAct(cx, { apiPath, method = "POST", body = null, cliFallback = null, onSuccess = null }) {
     let ok = false;
+    let payload = null;
+    let stdout = "";
     try {
       if (this.serverInfo && this.serverInfo.url && apiPath) {
-        await this.apiFetch(apiPath, {
+        payload = await this.apiFetch(apiPath, {
           method,
           body: body ? JSON.stringify(body) : undefined,
         });
@@ -1091,6 +1103,7 @@ export default class TermctlInbox extends View {
         if (res.code !== 0) {
           this.actionErr = res.stderr || res.stdout || `exit ${res.code}`;
         } else {
+          stdout = (res.stdout || "").trim();
           this.actionErr = null;
           ok = true;
         }
@@ -1101,8 +1114,44 @@ export default class TermctlInbox extends View {
       this.actionErr = String(e && e.message ? e.message : e);
       this.trackTelemetry("herdr.action_error", { cmd: apiPath || (cliFallback && cliFallback[0]) || "act", ok: false });
     }
+    if (ok && typeof onSuccess === "function") {
+      try {
+        onSuccess(payload, stdout);
+      } catch (_) {
+        // Ignore callback formatting errors so snapshot refresh still runs.
+      }
+    }
     await this.refreshSnapshot(cx, this.needFleet());
     return ok;
+  }
+
+  runGC(cx) {
+    this.confirmArchiveScopeId = null;
+    this.confirmArchiveAllTasks = false;
+    this.act(cx, {
+      apiPath: "/api/state/gc",
+      body: {},
+      cliFallback: ["state", "gc"],
+      onSuccess: (data, stdout) => {
+        if (data && typeof data === "object") {
+          const lost = (data.pruned_leases || 0) + (data.pruned_jobs || 0) + (data.pruned_coordinators || 0);
+          const archived = (data.archived_jobs || 0) + (data.archived_scopes || 0);
+          const purged =
+            (data.purged_jobs || 0) +
+            (data.purged_leases || 0) +
+            (data.purged_scopes || 0) +
+            (data.purged_board || 0) +
+            (data.purged_inbox || 0);
+          const parts = [];
+          if (lost > 0) parts.push(`${lost} lost`);
+          if (archived > 0) parts.push(`${archived} archived`);
+          if (purged > 0) parts.push(`${purged} purged`);
+          this.gcNotice = parts.length > 0 ? `GC: ${parts.join(", ")}` : "GC: nothing stale to clean";
+        } else {
+          this.gcNotice = stdout || "GC finished";
+        }
+      },
+    });
   }
 
   act(cx, opts) {

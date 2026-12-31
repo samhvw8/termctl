@@ -14,6 +14,9 @@ import {
   pill,
   boardStatusColor,
   paneStatusColor,
+  shortPaneStatus,
+  paneDisplayTitle,
+  shortPaneId,
   partitionScopeTasks,
 } from "./helpers.js";
 
@@ -1132,13 +1135,15 @@ export function renderPaneRow(v, t, cx, fp, opts = {}) {
   const isHc = fp.id && fp.id.startsWith("hc:");
   const isCoord = v.coordinators.some((c) => c.pane === fp.id);
   const claim = v.claimByPaneMap()[fp.id] || null;
-  const label = fp.label || fp.title || fp.harness;
+  const label = paneDisplayTitle(fp);
   const showCoordToggle = opts.showCoordToggle !== false;
   const offline = !(v.serverInfo && v.serverInfo.url);
   const keyPrefix = opts.keyPrefix || "";
   const gold = t.ansi3 || t.working || t.accent;
   const stColor = claim ? boardStatusColor(claim.status, t) : t.muted;
-  const railColor = paneStatusColor(fp.status, t);
+  const st = shortPaneStatus(fp.status);
+  const railColor = paneStatusColor(st.badge, t);
+  const statusFg = st.badge === "blocked" ? (t.red || t.blocked || t.accent) : st.badge === "working" ? gold : st.badge === "done" ? (t.done || t.ansi2 || t.muted) : t.muted;
   const claimPrefix = claim
     ? claim.liveClaim
       ? "CLAIM"
@@ -1180,13 +1185,16 @@ export function renderPaneRow(v, t, cx, fp, opts = {}) {
             .when(Boolean(claim), (el) =>
               el.child(pill(`${keyPrefix}clm-${fp.id}`, claimText, stColor, withAlpha(stColor, "24", t.background), 9, true))
             )
-            .child(div().flex_none().px(5).py(1).rounded(4).bg(t.background).text_size(9.5).text_color(fp.status === "blocked" ? (t.red || t.blocked || t.accent) : fp.status === "working" ? gold : t.muted).child(fp.status || "idle"))
+            .child(div().flex_none().px(5).py(1).rounded(4).bg(t.background).text_size(9.5).text_color(statusFg).child(st.badge))
+        )
+        .when(Boolean(st.detail), (el) =>
+          el.child(div().min_w(0).truncate().text_size(10).text_color(t.muted).child(st.detail))
         )
         .child(
           h_flex()
             .gap(4)
             .items_center()
-            .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child(`${fp.id}${fp.folder ? ` · ${shortPath(fp.folder)}` : ""}`))
+            .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child([fp.folder ? shortPath(fp.folder) : "", shortPaneId(fp.id)].filter(Boolean).join(" · ")))
             .when(isHc, (el) =>
               el
                 .child(btn(t, `ff-${keyPrefix}${fp.id}`, "Focus", false, () => v.focusPaneTarget(fp.id)))

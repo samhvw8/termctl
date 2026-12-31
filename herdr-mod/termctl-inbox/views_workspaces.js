@@ -13,6 +13,7 @@ import {
   resolveClaimPane,
   partitionScopeTasks,
   sortPanesByUrgency,
+  shortAge,
 } from "./helpers.js";
 import {
   renderNoteCard,
@@ -48,7 +49,9 @@ function pendingByPaneLookup(inbox) {
 
 function renderScopeCard(v, t, cx, s, childTasks, paneById, claimedPane, keyPrefix = "") {
   const isHc = s.pane && s.pane.startsWith("hc:");
-  const isDropped = s.state === "dropped";
+  const isActive = s.state === "active";
+  const isInactive = !isActive;
+  const armed = isActive && v.confirmArchiveScopeId === s.id;
   const fp = paneById[s.pane] || { id: s.pane, harness: s.harness || "agent", title: s.name, folder: s.project };
   return v_flex()
     .gap(4)
@@ -59,7 +62,7 @@ function renderScopeCard(v, t, cx, s, childTasks, paneById, claimedPane, keyPref
         .rounded(7)
         .bg(t.raised)
         .border_1()
-        .border_color(s.has_dialog ? (t.red || t.blocked || t.accent) : isDropped ? t.border : t.input)
+        .border_color(s.has_dialog ? (t.red || t.blocked || t.accent) : isInactive ? t.border : t.input)
         .child(
           h_flex()
             .gap(5)
@@ -71,12 +74,12 @@ function renderScopeCard(v, t, cx, s, childTasks, paneById, claimedPane, keyPref
                 .py(1)
                 .rounded(4)
                 .bg(t.background)
-                .text_color(isDropped ? t.dim : t.accent)
+                .text_color(isInactive ? t.dim : t.accent)
                 .text_size(9.5)
                 .font_semibold()
                 .child(s.badge || (s.sub_depth >= 1 ? "LEAD" : "SCOPE"))
             )
-            .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_medium().text_color(isDropped ? t.muted : t.foreground).child(`${s.name} · ${s.harness || "agent"}`))
+            .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_medium().text_color(isInactive ? t.muted : t.foreground).child(`${s.name} · ${s.harness || "agent"}`))
             .child(div().flex_none().text_size(10).text_color(t.dim).child(s.state))
         )
         .when(Boolean(s.last_progress), (el) => el.child(div().truncate().text_size(10.5).text_color(t.muted).child(s.last_progress)))
@@ -94,6 +97,38 @@ function renderScopeCard(v, t, cx, s, childTasks, paneById, claimedPane, keyPref
             .when(Boolean(s.pane), (el) =>
               el.child(btn(t, `${keyPrefix}sc-r-${s.id}`, "Screen", false, (cx) => v.openPanePreview(cx, fp)))
             )
+            .child(
+              btn(
+                t,
+                `${keyPrefix}sc-a-${s.id}`,
+                armed ? "Confirm Detach" : isActive ? "Detach" : "Archive",
+                armed ? "danger" : false,
+                (cx) => {
+                  if (isActive && v.confirmArchiveScopeId !== s.id) {
+                    v.confirmArchiveScopeId = s.id;
+                    cx.notify();
+                    return;
+                  }
+                  v.confirmArchiveScopeId = null;
+                  v.act(cx, {
+                    apiPath: `/api/scopes/${encodeURIComponent(s.id)}/archive`,
+                    body: {},
+                    cliFallback: ["scope", "archive", s.id],
+                    onSuccess: () => {
+                      v.gcNotice = isActive ? `Detached scope ${s.name}` : `Archived scope ${s.name}`;
+                    },
+                  });
+                }
+              )
+            )
+            .when(armed, (el) =>
+              el.child(
+                btn(t, `${keyPrefix}sc-c-${s.id}`, "Cancel", false, (cx) => {
+                  v.confirmArchiveScopeId = null;
+                  cx.notify();
+                })
+              )
+            )
         )
     )
     .when(childTasks.length > 0, (el) =>
@@ -102,6 +137,8 @@ function renderScopeCard(v, t, cx, s, childTasks, paneById, claimedPane, keyPref
           childTasks.map((tk) => {
             if (tk.pane && claimedPane) claimedPane.add(tk.pane);
             const isTkHc = tk.pane && tk.pane.startsWith("hc:");
+            const isCrash = tk.status === "failed" || tk.status === "exited";
+            const statusColor = tk.status === "failed" ? (t.red || t.blocked || t.accent) : tk.status === "exited" ? (t.ansi3 || t.working || t.accent) : t.dim;
             return h_flex()
               .id(`${keyPrefix}tk-${s.id}-${tk.id}`)
               .px(7)
@@ -111,16 +148,143 @@ function renderScopeCard(v, t, cx, s, childTasks, paneById, claimedPane, keyPref
               .rounded(5)
               .bg(t.background)
               .border_1()
-              .border_color(tk.has_dialog ? (t.red || t.blocked || t.accent) : t.border)
+              .border_color(tk.has_dialog || tk.status === "failed" ? (t.red || t.blocked || t.accent) : t.border)
               .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.foreground).child(`${tk.id}: ${tk.title}`))
-              .child(div().flex_none().text_size(9.5).text_color(t.dim).child(tk.status))
+              .child(div().flex_none().text_size(9.5).text_color(statusColor).child(tk.status))
               .when(isTkHc, (e2) =>
                 e2
                   .child(btn(t, `${keyPrefix}tk-f-${s.id}-${tk.id}`, "Focus", false, () => v.focusPaneTarget(tk.pane)))
                   .child(btn(t, `${keyPrefix}tk-p-${s.id}-${tk.id}`, "Peek", false, () => v.peekPaneTarget(tk.pane)))
+              )
+              .when(isCrash, (e2) =>
+                e2.child(
+                  btn(t, `${keyPrefix}tk-a-${s.id}-${tk.id}`, "Archive", false, (cx) =>
+                    v.act(cx, {
+                      apiPath: `/api/tasks/${encodeURIComponent(tk.id)}/archive`,
+                      body: {},
+                      cliFallback: ["task", "archive", tk.id],
+                      onSuccess: () => {
+                        v.gcNotice = `Archived task ${tk.id}`;
+                      },
+                    })
+                  )
+                )
               );
           })
         )
+      )
+    );
+}
+
+function renderGcNotice(v, t, keyPrefix) {
+  if (!v.gcNotice) return null;
+  return h_flex()
+    .id(`${keyPrefix}gc-notice`)
+    .px(8)
+    .py(5)
+    .gap(6)
+    .items_center()
+    .rounded(6)
+    .bg(t.raised)
+    .border_1()
+    .border_color(t.input)
+    .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.muted).child(v.gcNotice))
+    .child(
+      btn(t, `${keyPrefix}gc-notice-x`, "×", false, (cx) => {
+        v.gcNotice = null;
+        cx.notify();
+      })
+    );
+}
+
+function renderArchivedTasksSection(v, t, cx, archivedTasks, keyPrefix) {
+  if (!archivedTasks || archivedTasks.length === 0) return null;
+  const confirmAll = Boolean(v.confirmArchiveAllTasks);
+  return v_flex()
+    .gap(5)
+    .child(
+      h_flex()
+        .items_center()
+        .gap(5)
+        .child(
+          div()
+            .id(`${keyPrefix}toggle-archived-tasks`)
+            .flex_1()
+            .min_w(0)
+            .cursor_pointer()
+            .on_click((_e, cx) => {
+              v.showArchivedTasks = !v.showArchivedTasks;
+              cx.notify();
+            })
+            .text_size(10)
+            .font_semibold()
+            .text_color(t.dim)
+            .child(`${v.showArchivedTasks ? "▾" : "▸"} FINISHED (${archivedTasks.length})`)
+        )
+        .child(
+          btn(
+            t,
+            `${keyPrefix}archive-all-btn`,
+            confirmAll ? `Confirm (${archivedTasks.length})` : "Archive all",
+            confirmAll ? "danger" : false,
+            (cx) => {
+              if (!v.confirmArchiveAllTasks) {
+                v.confirmArchiveAllTasks = true;
+                cx.notify();
+                return;
+              }
+              v.confirmArchiveAllTasks = false;
+              v.act(cx, {
+                apiPath: "/api/tasks/archive-settled",
+                body: {},
+                cliFallback: ["task", "archive", "--settled"],
+                onSuccess: (data, stdout) => {
+                  const count = data && typeof data.count === "number" ? data.count : archivedTasks.length;
+                  v.gcNotice = data ? `Archived ${count} finished task(s) · history in 'task ls --all'` : (stdout || "Archived finished tasks");
+                },
+              });
+            }
+          )
+        )
+        .when(confirmAll, (el) =>
+          el.child(
+            btn(t, `${keyPrefix}archive-all-cancel`, "Cancel", false, (cx) => {
+              v.confirmArchiveAllTasks = false;
+              cx.notify();
+            })
+          )
+        )
+    )
+    .when(v.showArchivedTasks, (el) =>
+      el.children(
+        archivedTasks.map((tk) => {
+          const age = shortAge(tk.ended || tk.started);
+          return h_flex()
+            .id(`${keyPrefix}atk-${tk.id}`)
+            .px(8)
+            .py(5)
+            .gap(5)
+            .items_center()
+            .rounded(6)
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border)
+            .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.muted).child(`${tk.id}: ${tk.title}`))
+            .when(Boolean(age), (e2) => e2.child(div().flex_none().text_size(9.5).text_color(t.dim).child(age)))
+            .child(div().flex_none().text_size(9.5).text_color(t.dim).child(tk.status))
+            .child(
+              btn(t, `${keyPrefix}atk-a-${tk.id}`, "Archive", false, (cx) =>
+                v.act(cx, {
+                  apiPath: `/api/tasks/${encodeURIComponent(tk.id)}/archive`,
+                  body: {},
+                  cliFallback: ["task", "archive", tk.id],
+                  onSuccess: () => {
+                    v.gcNotice = `Archived task ${tk.id}`;
+                  },
+                })
+              )
+            );
+        })
       )
     );
 }
@@ -144,7 +308,7 @@ function renderDroppedScopesSection(v, t, cx, droppedScopes, tasksByScopeId, pan
             .text_size(10)
             .font_semibold()
             .text_color(t.dim)
-            .child(`${v.showDroppedScopes ? "▾" : "▸"} DROPPED LEADS (${droppedScopes.length})`)
+            .child(`${v.showDroppedScopes ? "▾" : "▸"} INACTIVE LEADS (${droppedScopes.length})`)
         )
     )
     .when(v.showDroppedScopes, (el) =>
@@ -171,7 +335,7 @@ function renderCoordNode(v, t, cx, c, paneById, claimedPane, claimedScopeIds, vi
   const isStageHere = v.stageMode && v.stagePane === c.pane;
   const parentCoord = c.parent ? v.coordinators.find((x) => x && x.pane === c.parent) : null;
   const childCoords = v.coordinators.filter((x) => x && x.pane !== c.pane && x.parent === c.pane && !visited.has(x.pane));
-  const childScopes = v.scopes.filter((s) => s && s.state !== "dropped" && s.owner === c.pane && !claimedScopeIds.has(s.id));
+  const childScopes = v.scopes.filter((s) => s && s.state === "active" && s.owner === c.pane && !claimedScopeIds.has(s.id));
   for (const s of childScopes) {
     claimedScopeIds.add(s.id);
     if (s.pane) claimedPane.add(s.pane);
@@ -611,9 +775,11 @@ export function renderOpsSidebar(v, t, cx) {
   const allPanes = sortPanesByUrgency(v.mergedFleet(), claimByPane, pendingByPane);
   const paneById = {};
   for (const p of allPanes) paneById[p.id] = p;
-  const { activeScopes, droppedScopes, tasksByScopeId, orphanTasks } = partitionScopeTasks(v.scopes, v.tasks);
+  const { activeScopes, droppedScopes, tasksByScopeId, orphanTasks, archivedTasks } = partitionScopeTasks(v.scopes, v.tasks);
   const hasActiveScopesOrTasks = activeScopes.length > 0 || orphanTasks.length > 0;
   const noteCard = renderNoteCard(v, t);
+  const gcNoticeEl = renderGcNotice(v, t, "ops-");
+  const archivedEl = renderArchivedTasksSection(v, t, cx, archivedTasks, "ops-ar-");
   const offline = !(v.serverInfo && v.serverInfo.url);
   const { focusedHc } = v.focusedPaneContext();
   const targetFolder = (allPanes.find((p) => p.id === focusedHc)?.folder) || "";
@@ -622,6 +788,7 @@ export function renderOpsSidebar(v, t, cx) {
 
   return v_flex()
     .gap(8)
+    .when(Boolean(gcNoticeEl), (el) => el.child(gcNoticeEl))
     .when(Boolean(noteCard), (el) => el.child(noteCard))
     .when(hasActiveScopesOrTasks, (el) =>
       el.child(
@@ -634,6 +801,8 @@ export function renderOpsSidebar(v, t, cx) {
           .children(
             orphanTasks.map((tk) => {
               const isTkHc = tk.pane && tk.pane.startsWith("hc:");
+              const isCrash = tk.status === "failed" || tk.status === "exited";
+              const statusColor = tk.status === "failed" ? (t.red || t.blocked || t.accent) : tk.status === "exited" ? (t.ansi3 || t.working || t.accent) : t.dim;
               return h_flex()
                 .id(`ops-otk-${tk.id}`)
                 .px(8)
@@ -643,18 +812,33 @@ export function renderOpsSidebar(v, t, cx) {
                 .rounded(6)
                 .bg(t.raised)
                 .border_1()
-                .border_color(tk.has_dialog ? (t.red || t.blocked || t.accent) : t.border)
+                .border_color(tk.has_dialog || tk.status === "failed" ? (t.red || t.blocked || t.accent) : t.border)
                 .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.foreground).child(`${tk.id}: ${tk.title}`))
-                .child(div().flex_none().text_size(9.5).text_color(t.dim).child(tk.status))
+                .child(div().flex_none().text_size(9.5).text_color(statusColor).child(tk.status))
                 .when(isTkHc, (e2) =>
                   e2
                     .child(btn(t, `ops-otk-f-${tk.id}`, "Focus", false, () => v.focusPaneTarget(tk.pane)))
                     .child(btn(t, `ops-otk-p-${tk.id}`, "Peek", false, () => v.peekPaneTarget(tk.pane)))
+                )
+                .when(isCrash, (e2) =>
+                  e2.child(
+                    btn(t, `ops-otk-a-${tk.id}`, "Archive", false, (cx) =>
+                      v.act(cx, {
+                        apiPath: `/api/tasks/${encodeURIComponent(tk.id)}/archive`,
+                        body: {},
+                        cliFallback: ["task", "archive", tk.id],
+                        onSuccess: () => {
+                          v.gcNotice = `Archived task ${tk.id}`;
+                        },
+                      })
+                    )
+                  )
                 );
             })
           )
       )
     )
+    .when(Boolean(archivedEl), (el) => el.child(archivedEl))
     .when(Boolean(droppedEl), (el) => el.child(droppedEl))
     .child(
       v_flex()
@@ -670,6 +854,7 @@ export function renderOpsSidebar(v, t, cx) {
         .gap(5)
         .items_center()
         .child(btn(t, "ops-open-deck", "↗ Open Ops Deck", false, () => v.openWorkspaceTab("ops")))
+        .child(btn(t, "ops-gc-btn", "GC", false, (cx) => v.runGC(cx)))
         .child(div().flex_1())
         .when(v.coordinators.length === 0 && Boolean(focusedHc), (el) =>
           el.child(
@@ -835,7 +1020,9 @@ function renderOpsWorkspace(v, t, cx) {
   const paneById = {};
   for (const p of allPanes) paneById[p.id] = p;
   const noteCard = renderNoteCard(v, t);
-  const { activeScopes, droppedScopes, tasksByScopeId, orphanTasks } = partitionScopeTasks(v.scopes, v.tasks);
+  const gcNoticeEl = renderGcNotice(v, t, "opsw-");
+  const { activeScopes, droppedScopes, tasksByScopeId, orphanTasks, archivedTasks } = partitionScopeTasks(v.scopes, v.tasks);
+  const archivedEl = renderArchivedTasksSection(v, t, cx, archivedTasks, "opsw-ar-");
   const droppedEl = renderDroppedScopesSection(v, t, cx, droppedScopes, tasksByScopeId, paneById, null, "opsw-dr-");
 
   return h_flex()
@@ -854,18 +1041,27 @@ function renderOpsWorkspace(v, t, cx) {
           v_flex()
             .gap(10)
             .child(renderFocusedContextCard(v, t, cx, { wide: true, idPrefix: "ops-ws-fc-" }))
+            .when(Boolean(gcNoticeEl), (el) => el.child(gcNoticeEl))
             .when(Boolean(noteCard), (el) => el.child(noteCard))
             .when(activeScopes.length > 0 || orphanTasks.length > 0, (el) =>
               el.child(
                 v_flex()
                   .gap(6)
-                  .child(div().text_size(10.5).font_semibold().text_color(t.muted).child(`ACTIVE SCOPES & TASKS (${activeScopes.length + orphanTasks.length})`))
+                  .child(
+                    h_flex()
+                      .items_center()
+                      .gap(6)
+                      .child(div().flex_1().text_size(10.5).font_semibold().text_color(t.muted).child(`ACTIVE SCOPES & TASKS (${activeScopes.length + orphanTasks.length})`))
+                      .child(btn(t, "opsw-gc-btn", "GC", false, (cx) => v.runGC(cx)))
+                  )
                   .children(
                     activeScopes.map((s) => renderScopeCard(v, t, cx, s, tasksByScopeId[s.id] || [], paneById, null, "opsw-"))
                   )
                   .children(
-                    orphanTasks.map((tk) =>
-                      h_flex()
+                    orphanTasks.map((tk) => {
+                      const isCrash = tk.status === "failed" || tk.status === "exited";
+                      const statusColor = tk.status === "failed" ? (t.red || t.blocked || t.accent) : tk.status === "exited" ? (t.ansi3 || t.working || t.accent) : t.dim;
+                      return h_flex()
                         .id(`opsw-otk-${tk.id}`)
                         .px(8)
                         .py(6)
@@ -874,20 +1070,43 @@ function renderOpsWorkspace(v, t, cx) {
                         .rounded(6)
                         .bg(t.raised)
                         .border_1()
-                        .border_color(t.border)
+                        .border_color(tk.has_dialog || tk.status === "failed" ? (t.red || t.blocked || t.accent) : t.border)
                         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.foreground).child(`${tk.id}: ${tk.title}`))
-                        .child(div().flex_none().text_size(10).text_color(t.dim).child(tk.status))
+                        .child(div().flex_none().text_size(10).text_color(statusColor).child(tk.status))
                         .when(Boolean(tk.pane && tk.pane.startsWith("hc:")), (e2) =>
                           e2
                             .child(btn(t, `opsw-otk-f-${tk.id}`, "Focus", false, () => v.focusPaneTarget(tk.pane)))
                             .child(btn(t, `opsw-otk-p-${tk.id}`, "Peek", false, () => v.peekPaneTarget(tk.pane)))
                         )
-                    )
+                        .when(isCrash, (e2) =>
+                          e2.child(
+                            btn(t, `opsw-otk-a-${tk.id}`, "Archive", false, (cx) =>
+                              v.act(cx, {
+                                apiPath: `/api/tasks/${encodeURIComponent(tk.id)}/archive`,
+                                body: {},
+                                cliFallback: ["task", "archive", tk.id],
+                                onSuccess: () => {
+                                  v.gcNotice = `Archived task ${tk.id}`;
+                                },
+                              })
+                            )
+                          )
+                        );
+                    })
                   )
               )
             )
+            .when(Boolean(archivedEl), (el) => el.child(archivedEl))
             .when(Boolean(droppedEl), (el) => el.child(droppedEl))
-            .child(div().text_size(10.5).font_semibold().text_color(t.dim).child(`ALL PANES (${allPanes.length})`))
+            .child(
+              h_flex()
+                .items_center()
+                .gap(6)
+                .child(div().flex_1().text_size(10.5).font_semibold().text_color(t.dim).child(`ALL PANES (${allPanes.length})`))
+                .when(activeScopes.length === 0 && orphanTasks.length === 0, (el) =>
+                  el.child(btn(t, "opsw-gc-btn-alt", "GC", false, (cx) => v.runGC(cx)))
+                )
+            )
             .when(allPanes.length === 0, (el) => el.child(div().p(12).text_size(11.5).text_color(t.dim).child("No active panes reported yet.")))
             .children(renderTwoColPanes(v, t, cx, allPanes, "opsw-p-"))
         )

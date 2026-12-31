@@ -224,6 +224,82 @@ export function buildClaimByPane(board, tasks, inbox) {
   return byPane;
 }
 
+export function isTaskSettled(tk) {
+  return Boolean(tk && !tk.has_dialog && (tk.status === "done" || tk.status === "lost"));
+}
+
+export function isTaskTerminal(tk) {
+  return Boolean(
+    tk &&
+      !tk.has_dialog &&
+      (tk.status === "done" || tk.status === "lost" || tk.status === "exited" || tk.status === "failed")
+  );
+}
+
+const GENERIC_PANE_TITLES = new Set(["default", "zsh", "bash", "sh", "fish", "shell", "terminal"]);
+
+export function paneDisplayTitle(fp) {
+  if (!fp) return "pane";
+  const label = (fp.label || "").trim();
+  if (label) return label;
+  const title = (fp.title || "").trim();
+  const harness = (fp.harness || "").trim().toLowerCase();
+  if (title && !GENERIC_PANE_TITLES.has(title.toLowerCase()) && title.toLowerCase() !== harness) {
+    return title;
+  }
+  if (fp.folder) {
+    const base = shortPath(fp.folder).replace(/\/+$/, "").split("/").pop();
+    if (base && base !== "~") return base;
+  }
+  return title || fp.harness || shortPaneId(fp.id);
+}
+
+export function shortPaneId(id) {
+  if (!id || typeof id !== "string") return "";
+  if (id.startsWith("iterm2:")) {
+    const rest = id.slice(7);
+    if (rest.length > 12) return `iterm2:${rest.slice(0, 8)}`;
+  }
+  return id;
+}
+
+export function shortAge(epochSec) {
+  if (!epochSec || typeof epochSec !== "number" || epochSec <= 0) return "";
+  const secs = Math.max(0, Math.round(Date.now() / 1000 - epochSec));
+  if (secs < 60) return "now";
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h`;
+  const days = Math.floor(secs / 86400);
+  if (days < 14) return `${days}d`;
+  if (days < 60) return `${Math.floor(days / 7)}w`;
+  return `${Math.floor(days / 30)}mo`;
+}
+
+export function shortPaneStatus(status) {
+  const raw = typeof status === "string" ? status.trim() : "";
+  if (!raw) return { badge: "idle", detail: "" };
+  const colonIdx = raw.indexOf(":");
+  if (colonIdx > 0) {
+    const head = raw.slice(0, colonIdx).trim();
+    const rest = raw.slice(colonIdx + 1).trim();
+    if (head && head.length <= 14 && !/\s/.test(head)) {
+      return { badge: head, detail: rest };
+    }
+  }
+  const spaceIdx = raw.search(/\s/);
+  if (spaceIdx > 0 && raw.length > 14) {
+    const head = raw.slice(0, spaceIdx).replace(/:$/, "").trim();
+    const rest = raw.slice(spaceIdx + 1).trim();
+    if (head && head.length <= 14) {
+      return { badge: head, detail: rest };
+    }
+  }
+  if (raw.length > 14) {
+    return { badge: raw.slice(0, 12), detail: raw };
+  }
+  return { badge: raw, detail: "" };
+}
+
 export function partitionScopeTasks(scopes, tasks) {
   const allScopes = Array.isArray(scopes) ? scopes.filter(Boolean) : [];
   const allTasks = Array.isArray(tasks) ? tasks.filter(Boolean) : [];
@@ -231,19 +307,39 @@ export function partitionScopeTasks(scopes, tasks) {
   const droppedScopes = [];
   const tasksByScopeId = {};
   const assignedTaskIds = new Set();
+  const archivedTasks = [];
 
   for (const s of allScopes) {
-    if (s.state === "dropped") droppedScopes.push(s);
-    else activeScopes.push(s);
-    const matched = allTasks.filter((tk) => tk.scope === s.id || (s.pane && tk.owner === s.pane));
-    tasksByScopeId[s.id] = matched;
-    for (const tk of matched) {
-      if (tk.id) assignedTaskIds.add(tk.id);
-    }
+    if (s.state === "active") activeScopes.push(s);
+    else droppedScopes.push(s);
+    tasksByScopeId[s.id] = [];
   }
 
-  const orphanTasks = allTasks.filter((tk) => !tk.id || !assignedTaskIds.has(tk.id));
-  return { activeScopes, droppedScopes, tasksByScopeId, orphanTasks };
+  for (const tk of allTasks) {
+    if (isTaskSettled(tk)) {
+      archivedTasks.push(tk);
+      if (tk.id) assignedTaskIds.add(tk.id);
+      continue;
+    }
+    let matched = false;
+    for (const s of allScopes) {
+      if (tk.scope === s.id || (s.pane && tk.owner === s.pane)) {
+        tasksByScopeId[s.id].push(tk);
+        matched = true;
+      }
+    }
+    if (matched && tk.id) assignedTaskIds.add(tk.id);
+  }
+
+  archivedTasks.sort((a, b) => {
+    const ta = a.ended || a.started || 0;
+    const tb = b.ended || b.started || 0;
+    if (tb !== ta) return tb - ta;
+    return (a.id || "").localeCompare(b.id || "");
+  });
+
+  const orphanTasks = allTasks.filter((tk) => !isTaskSettled(tk) && (!tk.id || !assignedTaskIds.has(tk.id)));
+  return { activeScopes, droppedScopes, tasksByScopeId, orphanTasks, archivedTasks };
 }
 
 export function boardStatusCounts(board) {
@@ -290,7 +386,7 @@ export function boardStatusCounts(board) {
 
 export function detectRecommendedLens({ focusedHc, coordinators, scopes, board, claimByPane }) {
   const coords = Array.isArray(coordinators) ? coordinators : [];
-  const activeScopes = Array.isArray(scopes) ? scopes.filter((s) => s && s.state !== "dropped") : [];
+  const activeScopes = Array.isArray(scopes) ? scopes.filter((s) => s && s.state === "active") : [];
   const claims = claimByPane || {};
   const counts = boardStatusCounts(board);
 
@@ -304,7 +400,7 @@ export function detectRecommendedLens({ focusedHc, coordinators, scopes, board, 
 export function sortPanesByUrgency(panesList, claimByPane, pendingByPane) {
   const rank = (p) => {
     const hasPending = pendingByPane && pendingByPane[p.id] > 0;
-    const st = p.status || "idle";
+    const st = shortPaneStatus(p.status).badge;
     if (st === "blocked" || hasPending) return 0;
     if (st === "working") return 1;
     if (claimByPane && claimByPane[p.id]) return 2;
@@ -319,9 +415,10 @@ export function sortPanesByUrgency(panesList, claimByPane, pendingByPane) {
 }
 
 export function paneStatusColor(status, t) {
-  if (status === "blocked") return t.red || t.blocked || t.accent;
-  if (status === "working") return t.ansi3 || t.working || t.accent;
-  if (status === "done") return t.done || t.ansi2 || t.accent;
+  const badge = shortPaneStatus(status).badge;
+  if (badge === "blocked") return t.red || t.blocked || t.accent;
+  if (badge === "working") return t.ansi3 || t.working || t.accent;
+  if (badge === "done") return t.done || t.ansi2 || t.accent;
   return t.border || t.dim;
 }
 
