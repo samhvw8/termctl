@@ -196,3 +196,75 @@ func TestBoardPropertyMutualExclusionAndLiveness(t *testing.T) {
 		t.Fatalf("liveness violated: %d claims still live after TTL", len(claimed))
 	}
 }
+
+func TestBoardLastClaimLifecycle(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "state")
+	clk := &termtest.Clock{T: 1000}
+	bs := NewBoardStore(root, clk)
+
+	it, err := bs.Post(BoardPostOpts{
+		Title:   "Ship last_claim",
+		Oracle:  "go test ./...",
+		Paths:   []string{"internal/harness/board.go"},
+		Risk:    "medium",
+		Project: "/repo/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bs.Claim(it.ID, BoardClaimOpts{Owner: "hc:t1", OwnerName: "worker-1", TaskID: "t123456"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Releasing without owner or force must fail on live claim.
+	if _, err := bs.Release(it.ID, BoardReleaseOpts{Status: "open", Force: false}); err == nil {
+		t.Fatal("expected refusal releasing live claim without owner or force")
+	}
+
+	// Force release to open clears both Claim and LastClaim.
+	it, err = bs.Release(it.ID, BoardReleaseOpts{Status: "open", Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Claim != nil || it.LastClaim != nil {
+		t.Fatalf("expected Claim and LastClaim nil on open, got claim=%+v last=%+v", it.Claim, it.LastClaim)
+	}
+
+	// Re-claim and release to verify preserves LastClaim while clearing Claim.
+	if _, err := bs.Claim(it.ID, BoardClaimOpts{Owner: "hc:t1", OwnerName: "worker-1", TaskID: "t123456"}); err != nil {
+		t.Fatal(err)
+	}
+	it, err = bs.Release(it.ID, BoardReleaseOpts{Owner: "hc:t1", Status: "verify", Summary: "tests green"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Claim != nil || it.LastClaim == nil || it.LastClaim.Owner != "hc:t1" || it.LastClaim.TaskID != "t123456" {
+		t.Fatalf("expected Claim=nil and LastClaim={hc:t1,t123456}, got claim=%+v last=%+v", it.Claim, it.LastClaim)
+	}
+
+	// Transitioning verify -> done keeps LastClaim.
+	it, err = bs.Release(it.ID, BoardReleaseOpts{Status: "done", Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Claim != nil || it.LastClaim == nil || it.LastClaim.Owner != "hc:t1" {
+		t.Fatalf("expected LastClaim kept on done, got claim=%+v last=%+v", it.Claim, it.LastClaim)
+	}
+
+	// Re-claim from failed clears stale LastClaim while live Claim takes over.
+	it, err = bs.Release(it.ID, BoardReleaseOpts{Status: "open", Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Claim != nil || it.LastClaim != nil {
+		t.Fatalf("expected Claim and LastClaim nil after reopen, got claim=%+v last=%+v", it.Claim, it.LastClaim)
+	}
+	it, err = bs.Claim(it.ID, BoardClaimOpts{Owner: "hc:t2", OwnerName: "worker-2", TaskID: "t654321"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.LastClaim != nil || it.Claim == nil || it.Claim.Owner != "hc:t2" {
+		t.Fatalf("expected LastClaim cleared on re-claim, got claim=%+v last=%+v", it.Claim, it.LastClaim)
+	}
+}

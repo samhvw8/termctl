@@ -490,3 +490,128 @@ func TestEmptyInboxAndBoardEmitEmptySnapshotArrays(t *testing.T) {
 		t.Fatalf("expected non-null fleet array when fleet=1, got: %s", rawAfter)
 	}
 }
+
+func TestHerdrBoardLifecycleSnapshotAndLastClaim(t *testing.T) {
+	t.Parallel()
+	cp, _, _ := testControlPlane(t)
+	srv, err := NewServer(Config{Listen: "127.0.0.1:0", Token: "tok-board"}, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	doReq := func(method, path, body string) (int, []byte) {
+		t.Helper()
+		var r io.Reader
+		if body != "" {
+			r = strings.NewReader(body)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, r)
+		req.Header.Set("Authorization", "Bearer tok-board")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, raw
+	}
+
+	// 1. POST /api/board with exact mod payload.
+	code, raw := doReq("POST", "/api/board", `{"title":"Add last_claim","oracle":"go test ./...","paths":["internal/harness/board.go"],"risk":"medium","spec":"keep last worker","project":"/repo/demo"}`)
+	if code != http.StatusCreated {
+		t.Fatalf("post board: status=%d body=%s", code, raw)
+	}
+	var posted harness.BoardItem
+	if err := json.Unmarshal(raw, &posted); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Claim as hc:t1.
+	if _, err := cp.Board().Claim(posted.ID, harness.BoardClaimOpts{Owner: "hc:t1", OwnerName: "worker-1", TaskID: "t123456"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Releasing a live claim with force:false must return 409 Conflict.
+	code, raw = doReq("POST", "/api/board/"+posted.ID+"/release", `{"status":"open","force":false}`)
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 for force:false release on live claim, got status=%d body=%s", code, raw)
+	}
+
+	// 4. Releasing with force:true returns 200 and clears Claim & LastClaim.
+	code, raw = doReq("POST", "/api/board/"+posted.ID+"/release", `{"status":"open","force":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("force release: status=%d body=%s", code, raw)
+	}
+	var reopened harness.BoardItem
+	if err := json.Unmarshal(raw, &reopened); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Status != "open" || reopened.Claim != nil || reopened.LastClaim != nil {
+		t.Fatalf("expected open with nil claim/last_claim, got %+v", reopened)
+	}
+
+	// 5. Re-claim and release to verify -> preserves last_claim.
+	if _, err := cp.Board().Claim(posted.ID, harness.BoardClaimOpts{Owner: "hc:t1", OwnerName: "worker-1", TaskID: "t123456"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cp.Board().Release(posted.ID, harness.BoardReleaseOpts{Owner: "hc:t1", Status: "verify", Summary: "ready", Evidence: "pass"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Also add an answered ask to verify board=all keeps inbox pending-only.
+	answeredAsk, err := cp.Inbox().Ask(harness.AskOpts{Title: "Old ask", Project: "/repo/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cp.DismissAsk(answeredAsk.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 6. GET /api/snapshot?fleet=0&board=all returns verify item with last_claim and empty inbox.
+	code, raw = doReq("GET", "/api/snapshot?fleet=0&board=all", "")
+	if code != http.StatusOK {
+		t.Fatalf("snapshot board=all: status=%d body=%s", code, raw)
+	}
+	var snap harness.ControlSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Board) != 1 || snap.Board[0].Claim != nil || snap.Board[0].LastClaim == nil || snap.Board[0].LastClaim.Owner != "hc:t1" {
+		t.Fatalf("expected verify item with last_claim hc:t1, got %+v", snap.Board)
+	}
+	if len(snap.Inbox) != 0 {
+		t.Fatalf("expected board=all to keep inbox pending-only, got %d inbox items", len(snap.Inbox))
+	}
+
+	// 7. Mark done.
+	code, raw = doReq("POST", "/api/board/"+posted.ID+"/release", `{"status":"done","force":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("mark done: status=%d body=%s", code, raw)
+	}
+
+	// 8. Default snapshot omits done; board=all includes done with last_claim.
+	_, rawDefault := doReq("GET", "/api/snapshot?fleet=0", "")
+	var snapDefault harness.ControlSnapshot
+	if err := json.Unmarshal(rawDefault, &snapDefault); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapDefault.Board) != 0 {
+		t.Fatalf("expected default snapshot to omit done item, got %+v", snapDefault.Board)
+	}
+	_, rawAll := doReq("GET", "/api/snapshot?fleet=0&board=all", "")
+	var snapAll harness.ControlSnapshot
+	if err := json.Unmarshal(rawAll, &snapAll); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapAll.Board) != 1 || snapAll.Board[0].Status != "done" || snapAll.Board[0].LastClaim == nil || snapAll.Board[0].LastClaim.Owner != "hc:t1" {
+		t.Fatalf("expected board=all to include done item with last_claim, got %+v", snapAll.Board)
+	}
+}

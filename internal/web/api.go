@@ -63,6 +63,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, _ string) {
 	q := r.URL.Query()
 	includeAll := q.Get("all") == "1" || q.Get("all") == "true"
+	includeDoneBoard := includeAll || strings.EqualFold(strings.TrimSpace(q.Get("board")), "all")
 	includeFleet := true
 	if f := strings.ToLower(strings.TrimSpace(q.Get("fleet"))); f == "0" || f == "false" {
 		includeFleet = false
@@ -74,7 +75,7 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, _ string
 	snap, err := s.cp.SnapshotWithOpts(harness.SnapshotOpts{
 		Project:          project,
 		IncludeAllInbox:  includeAll,
-		IncludeDoneBoard: includeAll,
+		IncludeDoneBoard: includeDoneBoard,
 		IncludeFleet:     includeFleet,
 	})
 	if err != nil {

@@ -31,6 +31,7 @@ type BoardItem struct {
 	Priority  int         `json:"priority,omitempty"`
 	Status    string      `json:"status"` // open, claimed, verify, needs-human, done, failed
 	Claim     *BoardClaim `json:"claim,omitempty"`
+	LastClaim *BoardClaim `json:"last_claim,omitempty"`
 	Summary   string      `json:"summary,omitempty"`
 	Evidence  string      `json:"evidence,omitempty"`
 	AskID     string      `json:"ask_id,omitempty"`
@@ -185,6 +186,7 @@ func expireClaims(d *BoardData, now float64) bool {
 		if it.Status == "claimed" && it.Claim != nil && now >= it.Claim.ExpiresAt {
 			it.Status = "open"
 			it.Claim = nil
+			it.LastClaim = nil
 			it.UpdatedAt = now
 			changed = true
 		}
@@ -518,6 +520,7 @@ func (s *BoardStore) Claim(id string, opts BoardClaimOpts) (*BoardItem, error) {
 			it.Attempts++
 		}
 		it.Status = "claimed"
+		it.LastClaim = nil
 		it.Claim = &BoardClaim{
 			Owner:     owner,
 			OwnerName: strings.TrimSpace(opts.OwnerName),
@@ -608,6 +611,15 @@ func (s *BoardStore) Release(id string, opts BoardReleaseOpts) (*BoardItem, erro
 				return term.Errf(term.CodeGuard, "board %s is claimed by %s; specify --owner %s or --force", id, it.Claim.Owner, it.Claim.Owner)
 			}
 			return term.Errf(term.CodeGuard, "board %s is claimed by %s, not %s (use --force to override)", id, it.Claim.Owner, owner)
+		}
+		if status == "open" {
+			it.LastClaim = nil
+		} else if it.Claim != nil {
+			cp := *it.Claim
+			if it.Claim.Paths != nil {
+				cp.Paths = append([]string(nil), it.Claim.Paths...)
+			}
+			it.LastClaim = &cp
 		}
 		it.Status = status
 		it.Claim = nil
