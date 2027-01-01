@@ -22,6 +22,7 @@ import {
   run,
 } from "herdr";
 import { parseEndpoint, openSSE } from "./sse.js";
+import { arrangeFocusedTab } from "./arrange.js";
 import {
   shortPath,
   isHttpUrl,
@@ -87,6 +88,7 @@ export default class TermctlInbox extends View {
     this.stageMode = false;
     this.stageZoomedPane = null;
     this.stagePane = null;
+    this.tabArrangeIdx = {};
     this.pulse = null;
     this.pulseLoading = false;
 
@@ -673,6 +675,18 @@ export default class TermctlInbox extends View {
               this.focusPaneTarget(first.pane);
             }
           }
+        } else if (cmd.startsWith("arrange-")) {
+          const mode = cmd.slice("arrange-".length);
+          const pendingByPane = new Set();
+          if (Array.isArray(this.inbox)) {
+            for (const it of this.inbox) {
+              if (it && it.status === "pending" && it.pane) pendingByPane.add(it.pane);
+            }
+          }
+          await arrangeFocusedTab(cx, mode, {
+            tabState: this.tabArrangeIdx,
+            pendingAsksByPane: pendingByPane,
+          });
         } else if (cmd === "focus") {
           // Focusable mod marker; keep view ready.
         }

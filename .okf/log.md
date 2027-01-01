@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2027-01-01
+* 23:56 **Update**: Add Herdr Cmd+Shift+P palette and ctrl-cmd-l auto-arrange commands in termctl-inbox/arrange.js (architecture/factory-and-inbox.md, playbooks/afk-web-inbox.md)
 * 23:40 **Update**: Add automatic caller role promotion (`AutoLead`, `Coordinator.Auto`), `auto-role` opt-out (`TERMCTL_AUTO_ROLE`, `.termctl.toml`, `config space`, global `auto-role`), and fix all 12 Carbon review findings (reused pane ID / Herdr `core_id` isolation, TOML section round-trip, peer/mixed-ancestor/`--reuse` guards, symlink/root/comment parsing, phantom notes, zero-churn `errSkipWrite`) (architecture/tasks.md)
 * 00:23 **Update**: Apply Carbon review fixes: d.Created/Notices retention, exact dry-run parity, headless scope/task archive, ControlPlane.RunGC CLI, live serve GC config + clean shutdown, journal entries, FINISHED/INACTIVE LEADS UI, failed/exited visibility, folder-first short iTerm2 pane cards, and Router consistency
 

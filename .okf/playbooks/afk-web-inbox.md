@@ -30,6 +30,7 @@ harness-ops hook config   # print embedded hooks.json for Claude Code / hordo
 - `herdr-mod status` reports read-only drift (`up to date`, `out of date — main.json updated`, or `installed (custom)`).
 - `termctl-inbox` automatically adapts its sidebar lens (`Ops` / `Router` / `Factory` / `Pulse`, auto-detected with manual pin + `Auto` reset) and opens full-width workspaces (`Ops Deck`, `Router Cockpit`, `Factory Board`, `Pulse`) on demand via `tab.new`; `termctl-pane` displays clickable Factory claim pills (`CLAIM <id> · <ttl>`) alongside coordinator and scope badges.
 - `termctl-inbox` automatically checks `<stateRoot>/serve.json` and starts a singleton loopback SSE server (`harness-ops serve ensure --json`) when needed.[^herdr-mod]
+- **Herdr auto-arrange (`Cmd+Shift+P` & hotkey):** `termctl-inbox/mod.json` registers `palette` commands (`termctl-inbox.arrange-cycle`, `arrange-main-left`, `arrange-main-top`, `arrange-tiled`, `arrange-focus-left`, `arrange-columns`, `arrange-rows`, `arrange-prioritize`, `toggle-stage`, `open-router`) implemented in `termctl-inbox/arrange.js` via `terminal.park` + `terminal.keep` with `cx.sleep` polling and stranded-terminal recovery. Bind in `~/.config/herdr-app/keys.json` under `"global"`, e.g. `"ctrl-cmd-l": "termctl-inbox.arrange-cycle"`.
 
 # Archive & Retention GC
 

@@ -26,6 +26,7 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 		"termctl-inbox/main.js",
 		"termctl-inbox/sse.js",
 		"termctl-inbox/helpers.js",
+		"termctl-inbox/arrange.js",
 		"termctl-inbox/views_shared.js",
 		"termctl-inbox/views_workspaces.js",
 		"termctl-inbox/mod.json",
@@ -35,6 +36,36 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
 			t.Fatalf("expected installed file %s: %v", rel, err)
 		}
+	}
+	// Verify mod.json parses cleanly and declares palette arrange commands.
+	modRaw, err := os.ReadFile(filepath.Join(dir, "termctl-inbox", "mod.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modMeta struct {
+		Palette []struct {
+			Title   string `json:"title"`
+			Command string `json:"command"`
+		} `json:"palette"`
+	}
+	if err := json.Unmarshal(modRaw, &modMeta); err != nil {
+		t.Fatalf("termctl-inbox/mod.json invalid JSON: %v", err)
+	}
+	foundCycle := false
+	for _, pe := range modMeta.Palette {
+		if pe.Command == "termctl-inbox.arrange-cycle" {
+			foundCycle = true
+		}
+	}
+	if !foundCycle {
+		t.Fatalf("termctl-inbox/mod.json missing termctl-inbox.arrange-cycle palette entry: %+v", modMeta.Palette)
+	}
+	arrangeRaw, err := os.ReadFile(filepath.Join(dir, "termctl-inbox", "arrange.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(arrangeRaw), "setTimeout") {
+		t.Fatal("arrange.js must not use setTimeout in Herdr GPUI runtime; use cx.sleep")
 	}
 
 	out.Reset()

@@ -128,6 +128,12 @@ harness-ops hook config   # print embedded hooks.json for Claude Code or hordo
 
 `herdr-mod layout` reads your own `~/.config/herdr-app/layouts/main.json` read-only and writes a personal `layouts/termctl.json` with `termctl-pane` headers and `termctl-inbox` docked on the right (`360px`). It refuses to overwrite Herdr's shipped layouts (`main`, `terminals`, `win98`) and backs up edited files to `.bak-<unix>` when run with `--force`. `herdr-mod status` checks drift against `main.json` without touching it.
 
+`termctl-inbox` also registers **Command Palette (`Cmd+Shift+P`)** actions (`Termctl: Auto-Arrange Tab (Cycle Layout)`, `Main Left`, `Main Top`, `Tiled Grid`, `Focus Left (70/30)`, `Columns`, `Rows`, `Prioritize Active/Blocked`, `Toggle Stage Mode`, `Open Router Cockpit`) backed by `arrange.js` (`terminal.park` + `terminal.keep` with stranded-terminal recovery). Bind a hotkey in `~/.config/herdr-app/keys.json`:
+
+```json
+"ctrl-cmd-l": "termctl-inbox.arrange-cycle"
+```
+
 Run one global router and any number of workspace sub-coordinators:
 
 ```sh

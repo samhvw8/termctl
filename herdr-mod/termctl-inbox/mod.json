@@ -1,5 +1,67 @@
 {
   "place": "right",
   "size": 360,
-  "title": "termctl Inbox"
+  "title": "termctl Inbox",
+  "palette": [
+    {
+      "title": "Termctl: Auto-Arrange Tab (Cycle Layout)",
+      "command": "termctl-inbox.arrange-cycle",
+      "group": "Termctl",
+      "words": "arrange layout beauty beautiful auto tile main-left main-top focus grid"
+    },
+    {
+      "title": "Termctl: Arrange Tab — Main Left",
+      "command": "termctl-inbox.arrange-main-left",
+      "group": "Termctl",
+      "words": "arrange layout main-left split"
+    },
+    {
+      "title": "Termctl: Arrange Tab — Main Top",
+      "command": "termctl-inbox.arrange-main-top",
+      "group": "Termctl",
+      "words": "arrange layout main-top split"
+    },
+    {
+      "title": "Termctl: Arrange Tab — Tiled Grid",
+      "command": "termctl-inbox.arrange-tiled",
+      "group": "Termctl",
+      "words": "arrange layout tiled grid even"
+    },
+    {
+      "title": "Termctl: Arrange Tab — Focus Left (70/30)",
+      "command": "termctl-inbox.arrange-focus-left",
+      "group": "Termctl",
+      "words": "arrange layout focus left wide"
+    },
+    {
+      "title": "Termctl: Arrange Tab — Columns",
+      "command": "termctl-inbox.arrange-columns",
+      "group": "Termctl",
+      "words": "arrange layout columns vertical"
+    },
+    {
+      "title": "Termctl: Arrange Tab — Rows",
+      "command": "termctl-inbox.arrange-rows",
+      "group": "Termctl",
+      "words": "arrange layout rows horizontal"
+    },
+    {
+      "title": "Termctl: Arrange Tab — Prioritize Active/Blocked",
+      "command": "termctl-inbox.arrange-prioritize",
+      "group": "Termctl",
+      "words": "arrange layout prioritize blocked active focus urgent"
+    },
+    {
+      "title": "Termctl: Toggle Stage Mode",
+      "command": "termctl-inbox.toggle-stage",
+      "group": "Termctl",
+      "words": "stage zoom coordinator focus"
+    },
+    {
+      "title": "Termctl: Open Router Cockpit",
+      "command": "termctl-inbox.open-router",
+      "group": "Termctl",
+      "words": "router cockpit mission control overview"
+    }
+  ]
 }
