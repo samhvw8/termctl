@@ -136,13 +136,32 @@ harness-ops coordinator on --name api --parent hc:t1t
 harness-ops coordinator status --all
 ```
 
-The `harness-ops hook` command reads only your pane ID from the environment and `~/.local/state/termctl/registry.json` (zero IPC). It injects a different reminder per panel:
+The `harness-ops hook` command reads only your pane ID from the environment and `~/.local/state/termctl/registry.json` (zero IPC). Calling or spawning downward via `harness-ops` (`task new`/`review`, `spawn` without `--transfer`, `attach`, `task adopt`, `task send`, `msg`/`send`) automatically promotes the caller pane so hooks apply immediately without running `coordinator on` (worker -> Area Lead, lead -> Sub-Coordinator, sub-coordinator -> Lead Router; never downgrades, skips leaf workers and upward replies). It injects a different reminder per panel:
 
 - **Lead router** (`lead: true`): live routing directory of active sub-coordinators and area leads across projects.
 - **Sub-coordinator** (`lead: false`): child coordinators, owned leads, and `Reports to:` when `parent` is set.
-- **Area lead** (`sub_depth >= 1`): coordination rules and `report --notify` back to its owner.
+- **Area lead** (`sub_depth >= 1` or auto-promoted `AutoLead`): coordination rules and `report --notify` back to its owner (standalone auto-leads recover with `harness-ops resume .` and omit `harness-ops report`).
 - **Managed worker** (`sub_depth == 0` with active owner): restore reminder on session start or compaction only, silent on normal prompts.
 - **Normal pane**: silent (exit 0, zero tokens).
+
+Opt out of auto-promotion and auto/implicit role hooks (explicit `coordinator on` and supervised `sub_depth >= 1` leases remain active) in precedence order:
+
+```sh
+# 1. Env var (e.g. mise.toml [env])
+TERMCTL_AUTO_ROLE=off
+
+# 2. Workspace local TOML (.termctl.toml, walks up to .git inclusive, stops before $HOME)
+harness-ops config space . set auto-role off --local
+
+# 3. Per-space entry in ~/.config/termctl/config (or [space."<dir>"] TOML section)
+harness-ops config space . set auto-role off
+
+# 4. Global default
+harness-ops config set auto-role off
+
+# Clear current session role (coordinator + auto-lead)
+harness-ops coordinator off
+```
 
 Inspect local command and hook friction anytime with `harness-ops telemetry` (writes sanitized metadata only to `~/.cache/termctl/telemetry.jsonl`, zero message text or secrets, disable with `TERMCTL_TELEMETRY=0`).
 
@@ -197,7 +216,7 @@ harness-ops move|pull|swap|arrange|expand ...   # as termctl; a moved pane keeps
 harness-ops read [-n 40] [--squeeze] [--image [--gray] [--px N]] <target>   # the screen as text, or the path of a PNG
 harness-ops mark (<target> | self) (TEXT... | --clear)   # mark a pane's job (alias: badge); --mark on spawn/attach/task new
 harness-ops which|name|whoami                # as agent-ops; send = msg
-harness-ops config [--json] [--all | keys | get KEY | set KEY VALUE | unset KEY | harness [NAME] ... | edit [NAME]]   # global & per-harness settings (agy defaults: msg-queue=off, deliver-when-busy=on); interactive TUI via edit; termctl config is the same
+harness-ops config [--json] [--all | keys | get KEY | set KEY VALUE | unset KEY | harness [NAME] ... | space [DIR] ... | edit [NAME]]   # global, per-harness (agy: msg-queue=off, deliver-when-busy=on), and per-space auto-role settings; interactive TUI via edit; termctl config is the same
 harness-ops profile ls [--json]                              # list embedded + external TOML harness profiles
 harness-ops profile show <name> [--json]                     # show resolved profile configuration
 harness-ops profile test <name> (--pane P | --file F) [--json]   # test input, busy, dialog and trust parsers on a screen

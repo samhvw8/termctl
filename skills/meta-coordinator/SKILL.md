@@ -83,7 +83,8 @@ worker's life.
   agents.
 
 **Meta-coordinator routing discipline:**
-- Always register a workspace meta-coordinator with `harness-ops coordinator on` (so zero-IPC hooks keep reminding it after turns and compactions).
+- Register a workspace meta-coordinator explicitly with `harness-ops coordinator on` when you want a named note/context or Lead Router flag. Otherwise `harness-ops` auto-promotes callers on delegation/calls so zero-IPC hooks auto-apply (worker -> Area Lead, lead -> Sub-Coordinator, sub-coordinator -> Lead Router; never downgrades, skips leaf workers and upward replies).
+- Opt out of auto-promotion and auto/implicit role hooks via `TERMCTL_AUTO_ROLE=off` (e.g. `mise.toml` `[env]`), workspace `.termctl.toml` (`auto_role = false`), `harness-ops config space . set auto-role off` (`--local` writes `.termctl.toml`), global `harness-ops config set auto-role off`, or per-session `harness-ops coordinator off` (clears both coordinator and auto-lead roles).
 - Frame messages to leads as **delegation briefs** (*"assign/spawn a worker for X"*), **not** inline execution orders (*"build X / run Y"*).
 - Keep the meta-coordinator and lead notes under `~80–100` lines as a live snapshot, **not** an append-only log.
 

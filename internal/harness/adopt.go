@@ -379,6 +379,8 @@ func (t *Tasks) adoptTask(me *term.Pane, x *Job, xl *Lease, b term.Backend, p *t
 			d.Notices = keep
 		}
 		out, outJob, outLease = d.TaskView(c.ID), *c, *cl
+		clearAutoRoleOnPane(d, cl.Pane, cl.Ref)
+		applyAutoPromote(d, me, t.callerRef(), cl.Pane, cl.Ref, cl.SubDepth, true, t.clock().Now(), t.getenv())
 		return nil
 	})
 	if err != nil {
@@ -479,6 +481,11 @@ func (t *Tasks) adoptPane(me *term.Pane, b term.Backend, p *term.Pane, force boo
 		t.fail(id, err)
 		return nil, err
 	}
+	_ = t.Reg.Update(func(d *Data) error {
+		clearAutoRoleOnPane(d, l.Pane, l.Ref)
+		return nil
+	})
+	t.AutoPromoteForSubDepth(l.Pane, l.Ref, l.SubDepth)
 	if oldOwner != "" && t.ownerAlive(oldOwner, oldRef) {
 		adoptText := fmt.Sprintf("pane %s, which you started, was adopted by %s as task %s", p.Address(), me.Address(), id)
 		if prevScopeID != "" {

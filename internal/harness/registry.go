@@ -225,10 +225,22 @@ type Coordinator struct {
 	Ref     map[string]string `json:"ref,omitempty"`
 	Name    string            `json:"name,omitempty"`
 	Lead    bool              `json:"lead,omitempty"`
+	Auto    bool              `json:"auto,omitempty"`
 	Parent  string            `json:"parent,omitempty"`
 	Project string            `json:"project,omitempty"`
 	Note    string            `json:"note,omitempty"`
 	Context string            `json:"context,omitempty"`
+	Started float64           `json:"started"`
+	Unknown Unknown           `json:"-"`
+}
+
+// AutoLead marks a pane that auto-promoted to area lead by calling or spawning a worker
+// so hooks keep reminding it to delegate until turned off or pruned by GC.
+type AutoLead struct {
+	Pane    string            `json:"pane"`
+	Ref     map[string]string `json:"ref,omitempty"`
+	Name    string            `json:"name,omitempty"`
+	Project string            `json:"project,omitempty"`
 	Started float64           `json:"started"`
 	Unknown Unknown           `json:"-"`
 }
@@ -243,6 +255,7 @@ type Data struct {
 	Jobs         map[string]*Job         `json:"jobs"`
 	Scopes       map[string]*Scope       `json:"scopes"`
 	Coordinators map[string]*Coordinator `json:"coordinators,omitempty"`
+	Leads        map[string]*AutoLead    `json:"leads,omitempty"`
 	Notices      []*Notice               `json:"notices"`
 	Unknown      Unknown                 `json:"-"`
 }
@@ -362,6 +375,17 @@ func (x Coordinator) MarshalJSON() ([]byte, error) {
 	return encodeKeeping(plain(x), x.Unknown)
 }
 
+func (x *AutoLead) UnmarshalJSON(b []byte) (err error) {
+	type plain AutoLead
+	x.Unknown, err = decodeKeeping(b, (*plain)(x))
+	return err
+}
+
+func (x AutoLead) MarshalJSON() ([]byte, error) {
+	type plain AutoLead
+	return encodeKeeping(plain(x), x.Unknown)
+}
+
 func (x *Notice) UnmarshalJSON(b []byte) (err error) {
 	type plain Notice
 	x.Unknown, err = decodeKeeping(b, (*plain)(x))
@@ -445,7 +469,7 @@ const registryVersion = 3
 
 func emptyData() *Data {
 	return &Data{Version: registryVersion, Created: map[string]*CreatedPane{}, Leases: map[string]*Lease{}, Jobs: map[string]*Job{},
-		Scopes: map[string]*Scope{}, Coordinators: map[string]*Coordinator{}, Notices: []*Notice{}}
+		Scopes: map[string]*Scope{}, Coordinators: map[string]*Coordinator{}, Leads: map[string]*AutoLead{}, Notices: []*Notice{}}
 }
 
 // Registry is one JSON file, atomic writes, and one exclusive lock around each update.
@@ -514,6 +538,9 @@ func (r *Registry) decode(raw []byte, readErr error) (*Data, error) {
 	if d.Coordinators == nil {
 		d.Coordinators = map[string]*Coordinator{}
 	}
+	if d.Leads == nil {
+		d.Leads = map[string]*AutoLead{}
+	}
 	if d.Notices == nil {
 		d.Notices = []*Notice{}
 	}
@@ -539,7 +566,11 @@ var LockTimeout = 20 * time.Second
 
 const lockRetry = 20 * time.Millisecond
 
+// errSkipWrite is returned inside Registry.Update to exit cleanly without rewriting registry.json.
+var errSkipWrite = errors.New("skip registry write")
+
 // Update holds the lock, runs fn on the data, and writes it back only if fn succeeds.
+// Returning errSkipWrite skips backup/write and returns nil.
 func (r *Registry) Update(fn func(*Data) error) error {
 	return withFlock(r.Root, "registry.lock", "task registry", func() error {
 		raw, readErr := os.ReadFile(r.Path)
@@ -548,6 +579,9 @@ func (r *Registry) Update(fn func(*Data) error) error {
 			return err
 		}
 		if err := fn(d); err != nil {
+			if errors.Is(err, errSkipWrite) {
+				return nil
+			}
 			return err
 		}
 		if err := r.backupOld(raw); err != nil {

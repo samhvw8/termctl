@@ -113,3 +113,126 @@ func TestCoordinatorAndHookEndToEnd(t *testing.T) {
 		t.Fatalf("after board release: code=%d out=%q stderr=%q", code, out, stderr)
 	}
 }
+
+func TestAutoPromoteAndOptOutEndToEnd(t *testing.T) {
+	r := newRig(t)
+	caller, _ := r.lead()
+	stateDir := filepath.Join(r.tmp, "state")
+	cfgPath := filepath.Join(r.tmp, "config")
+	r.extraEnv = []string{"TERMCTL_CONFIG=" + cfgPath}
+
+	runHookAs := func(pane, event, stdin string, extra ...string) (int, string, string) {
+		t.Helper()
+		cmd := exec.Command(filepath.Join(binDir, "harness-ops"), "hook", event)
+		cmd.Stdin = strings.NewReader(stdin)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "ITERM_SESSION_ID=") && !strings.HasPrefix(kv, "REX_") && (!strings.HasPrefix(kv, "TMUX") || strings.HasPrefix(kv, "TMUX_TMPDIR=")) {
+				cmd.Env = append(cmd.Env, kv)
+			}
+		}
+		pid := strings.TrimSpace(r.tmux("display-message", "-p", "#{pid}"))
+		cmd.Env = append(cmd.Env, fmt.Sprintf("TMUX=%s,%s,0", r.socketPath, pid), "TMUX_PANE="+pane, "TERMCTL_STATE_DIR="+stateDir, "TERMCTL_CONFIG="+cfgPath)
+		cmd.Env = append(cmd.Env, extra...)
+		err := cmd.Run()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return code, out.String(), errb.String()
+	}
+
+	// 1. Fresh pane is silent.
+	if code, out, stderr := runHookAs(caller, "prompt", `{"session_id":"e2e-ap-1"}`); code != 0 || out != "" {
+		t.Fatalf("fresh caller should be silent: code=%d out=%q err=%q", code, out, stderr)
+	}
+
+	// 2. Spawning a worker via task new auto-promotes caller to Area Lead.
+	workerLog := filepath.Join(r.tmp, "ap-worker.log")
+	code, out, stderr := r.ops(caller, "task", "new", "generic", "--title", "ap-fix", "--brief", "do work", "--cwd", r.tmp, "--command", fakeCmd(workerLog), "--timeout", "60")
+	if code != 0 {
+		t.Fatalf("task new: code=%d out=%q err=%q", code, out, stderr)
+	}
+	tid := strings.Fields(out)[0]
+	code, showOut, stderr := r.ops(caller, "task", "show", "--json", tid)
+	if code != 0 {
+		t.Fatalf("task show: code=%d out=%q err=%q", code, showOut, stderr)
+	}
+	var workerPane string
+	for _, line := range strings.Split(showOut, "\n") {
+		if strings.Contains(line, `"pane"`) {
+			_, rest, _ := strings.Cut(line, ":")
+			workerPane = strings.TrimPrefix(strings.Trim(strings.TrimSpace(rest), `",`), "tmux:")
+			break
+		}
+	}
+	if workerPane == "" {
+		t.Fatalf("could not parse worker pane from %s", showOut)
+	}
+	if code, hOut, hErr := runHookAs(caller, "prompt", `{"session_id":"e2e-ap-1"}`); code != 0 || !strings.Contains(hOut, "[area-lead:") {
+		t.Fatalf("expected [area-lead:] after task new: code=%d out=%q err=%q", code, hOut, hErr)
+	}
+	if code, stOut, stErr := r.ops(caller, "coordinator", "status"); code != 0 || !strings.Contains(stOut, "auto-lead: on") {
+		t.Fatalf("expected auto-lead: on in status: code=%d out=%q err=%q", code, stOut, stErr)
+	}
+
+	// 3. Worker replying via msg to caller does NOT get promoted.
+	if code, _, mErr := r.ops(workerPane, "msg", "tmux:"+caller, "status update"); code != 0 {
+		t.Fatalf("worker msg up: code=%d err=%q", code, mErr)
+	}
+	if code, hOut, hErr := runHookAs(workerPane, "prompt", `{"session_id":"e2e-ap-w"}`); code != 0 || hOut != "" {
+		t.Fatalf("worker replying up must stay silent: code=%d out=%q err=%q", code, hOut, hErr)
+	}
+
+	// 4. Attaching a lead (--sub-depth 1) upgrades caller to Sub-Coordinator.
+	leadLog := filepath.Join(r.tmp, "ap-lead.log")
+	subLead := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "sub-lead", "--", ompCmd(leadLog))
+	waitFor(t, "sub-lead prompt", func() bool { return strings.Contains(r.tmux("capture-pane", "-p", "-t", subLead), "╰─") })
+	if code, out, stderr := r.ops(caller, "attach", "tmux:"+subLead, "--name", "seg-a", "--sub-depth", "1"); code != 0 {
+		t.Fatalf("attach --sub-depth 1: code=%d out=%q err=%q", code, out, stderr)
+	}
+	if code, hOut, hErr := runHookAs(caller, "prompt", `{"session_id":"e2e-ap-1"}`); code != 0 || !strings.Contains(hOut, "[meta-coordinator:") {
+		t.Fatalf("expected [meta-coordinator:] after attach --sub-depth 1: code=%d out=%q err=%q", code, hOut, hErr)
+	}
+
+	// 5. Another fresh pane messaging the Sub-Coordinator becomes Lead Router.
+	topLog := filepath.Join(r.tmp, "ap-top.log")
+	topPane := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "top-router", "--", ompCmd(topLog))
+	waitFor(t, "top-router prompt", func() bool { return strings.Contains(r.tmux("capture-pane", "-p", "-t", topPane), "╰─") })
+	if code, _, mErr := r.ops(topPane, "msg", "tmux:"+caller, "route this"); code != 0 {
+		t.Fatalf("top msg sub-coord: code=%d err=%q", code, mErr)
+	}
+	if code, hOut, hErr := runHookAs(topPane, "prompt", `{"session_id":"e2e-ap-top"}`); code != 0 || !strings.Contains(hOut, "[lead-router]") {
+		t.Fatalf("expected [lead-router] after messaging sub-coord: code=%d out=%q err=%q", code, hOut, hErr)
+	}
+
+	// 6. coordinator off clears the role.
+	if code, _, stderr := r.ops(topPane, "coordinator", "off"); code != 0 {
+		t.Fatalf("coordinator off: code=%d err=%q", code, stderr)
+	}
+	if code, hOut, hErr := runHookAs(topPane, "prompt", `{"session_id":"e2e-ap-top"}`); code != 0 || hOut != "" {
+		t.Fatalf("expected silent after coordinator off: code=%d out=%q err=%q", code, hOut, hErr)
+	}
+
+	// 7. Opt-out via TERMCTL_AUTO_ROLE=off and config space set auto-role off.
+	optOutPane := r.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "opt-out", "--", ompCmd(filepath.Join(r.tmp, "opt.log")))
+	waitFor(t, "opt-out prompt", func() bool { return strings.Contains(r.tmux("capture-pane", "-p", "-t", optOutPane), "╰─") })
+	r.extraEnv = []string{"TERMCTL_CONFIG=" + cfgPath, "TERMCTL_AUTO_ROLE=off"}
+	if code, out, stderr := r.ops(optOutPane, "task", "new", "generic", "--title", "no-promote", "--brief", "work", "--cwd", r.tmp, "--command", fakeCmd(filepath.Join(r.tmp, "np.log")), "--timeout", "60"); code != 0 {
+		t.Fatalf("opt-out task new: code=%d out=%q err=%q", code, out, stderr)
+	}
+	if code, hOut, hErr := runHookAs(optOutPane, "prompt", `{"session_id":"e2e-ap-opt"}`, "TERMCTL_AUTO_ROLE=off"); code != 0 || hOut != "" {
+		t.Fatalf("TERMCTL_AUTO_ROLE=off must silence auto-role hook: code=%d out=%q err=%q", code, hOut, hErr)
+	}
+
+	r.extraEnv = []string{"TERMCTL_CONFIG=" + cfgPath}
+	if code, out, stderr := r.ops(optOutPane, "config", "space", r.tmp, "set", "auto-role", "off"); code != 0 {
+		t.Fatalf("config space set off: code=%d out=%q err=%q", code, out, stderr)
+	}
+	if code, hOut, hErr := runHookAs(optOutPane, "prompt", fmt.Sprintf(`{"session_id":"e2e-ap-opt","cwd":%q}`, r.tmp)); code != 0 || hOut != "" {
+		t.Fatalf("config space off must silence auto-role hook: code=%d out=%q err=%q", code, hOut, hErr)
+	}
+}

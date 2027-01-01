@@ -500,6 +500,8 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 			}
 			updated = true
 			outScope, outLease = *s, *cur
+			clearAutoRoleOnPane(d, cur.Pane, cur.Ref)
+			applyAutoPromote(d, me, t.callerRef(), cur.Pane, cur.Ref, cur.SubDepth, true, now, t.getenv())
 			view = d.ScopeView(s.ID)
 			return nil
 		}
@@ -569,6 +571,8 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 					s.StallAfter = o.Stall
 				}
 				outScope, outLease = *s, *cur
+				clearAutoRoleOnPane(d, cur.Pane, cur.Ref)
+				applyAutoPromote(d, me, t.callerRef(), cur.Pane, cur.Ref, cur.SubDepth, true, now, t.getenv())
 				view = d.ScopeView(s.ID)
 				return nil
 			}
@@ -664,6 +668,8 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 		s.Lease = l.ID
 		s.Dropped = false
 		outScope, outLease = *s, *l
+		clearAutoRoleOnPane(d, l.Pane, l.Ref)
+		applyAutoPromote(d, me, t.callerRef(), l.Pane, l.Ref, l.SubDepth, true, now, t.getenv())
 		view = d.ScopeView(s.ID)
 		return nil
 	})

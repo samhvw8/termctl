@@ -32,7 +32,7 @@ harness-ops pull <target>              # into your tab (move --to self)
 harness-ops swap <a> <b>               # trade the places of two panes
 harness-ops arrange [<tab>] --layout even|rows|columns|tiled|main-left|main-top [--main <pane>]
 harness-ops whoami
-harness-ops config [get|set|unset KEY [VALUE]]   # settings and where each comes from (spawn-backend)
+harness-ops config [get|set|unset KEY [VALUE] | space [DIR] ...]   # settings (spawn-backend, auto-role, per-space overrides / .termctl.toml)
 harness-ops profile (ls | show <name> | test <name> (--pane P | --file F)) [--json]   # built-in & external TOML profiles
 harness-ops task new <harness> --title T (--brief "..." | --brief-file F) --cwd D [--reuse <target>] [--command CMD] [--max N] [--timeout S]
                  [--sub-depth K] [--tree-max M] [--defer [--wait-ack S]] [--mark M]   # K levels it may start below it (default 0: a leaf)

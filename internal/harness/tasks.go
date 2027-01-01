@@ -128,6 +128,7 @@ type Tasks struct {
 	BatchWindowForFunc  func(harnessName string) float64 // optional live per-harness batch-window reader
 	DeliverWhenBusyFunc func(harnessName string) bool    // optional live per-harness deliver-when-busy reader
 	BatchEnabledFunc    func() bool                      // optional live check: true if global or any harness batch-window != 0
+	Getenv              func(string) string              // optional env reader for tests
 
 	memo            *paneMemo // one pane list per backend server while a watch round runs
 	viewMu          sync.Mutex
@@ -143,6 +144,13 @@ type Tasks struct {
 	// fake stream (termtest.Stream.Handled) knows its event was taken in.
 	streamHandled func(term.StatusEvent)
 	sleeps        int
+}
+
+func (t *Tasks) getenv() func(string) string {
+	if t != nil && t.Getenv != nil {
+		return t.Getenv
+	}
+	return os.Getenv
 }
 
 func (t *Tasks) batchWindow() float64 {
@@ -1085,7 +1093,16 @@ func (t *Tasks) start(ops *Ops, owner *term.Pane, o NewOpts, j *Job, l *Lease, b
 	if err := submit(pane, prompt(id, owner, brief, path, foot), prof); err != nil {
 		return err
 	}
-	return t.Reg.Update(func(d *Data) error { d.Leases[lid].Launched = true; return nil })
+	return t.Reg.Update(func(d *Data) error {
+		cl := d.Leases[lid]
+		if cl == nil {
+			return nil
+		}
+		cl.Launched = true
+		clearAutoRoleOnPane(d, cl.Pane, cl.Ref)
+		applyAutoPromote(d, owner, t.callerRef(), cl.Pane, cl.Ref, cl.SubDepth, true, t.clock().Now(), t.getenv())
+		return nil
+	})
 }
 
 // exitHook is the command the pane's shell runs when the harness ends. It must reach the same registry.
@@ -1194,6 +1211,7 @@ func (t *Tasks) Spawn(harness, where, cwd string, opts SpawnOpts) (*term.Pane, e
 				}
 				d.Leases[l.ID] = l
 				t.record(d, p, harness, opts.Label, cwd, ref, l.ID)
+				applyAutoPromote(d, t.Sender, t.callerRef(), p.ID, ref, 0, true, now, t.getenv())
 				return nil
 			})
 		}
@@ -1494,6 +1512,7 @@ func (t *Tasks) Send(id, text string, force bool) error {
 	if err != nil && !sent.Typed {
 		return err
 	}
+	t.AutoPromoteForSubDepth(l.Pane, l.Ref, l.SubDepth)
 	// Typed but not confirmed (exit 5) may still arrive: open the round anyway, or the worker's
 	// task done for it would be refused as already reported.
 	t.WarnUncalibratedLead()

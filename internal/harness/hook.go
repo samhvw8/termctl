@@ -63,6 +63,7 @@ const (
 
 type hookRole struct {
 	kind           hookRoleKind
+	standalone     bool
 	name           string
 	project        string
 	note           string
@@ -148,15 +149,35 @@ func RunHook(event string, raw []byte, opts HookOpts) (string, error) {
 		// Fail-open so a hook never blocks a user session.
 		return "", nil
 	}
-	boardData, _ := NewBoardStore(root, funcClock{now: now}).Read()
-	role := resolveHookRole(d, boardData, paneID, envRef)
-	if role.kind == hookRoleNone {
-		return "", nil
-	}
-
 	var in HookInput
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 {
 		_ = json.Unmarshal(trimmed, &in)
+	}
+	hookDir := strings.TrimSpace(in.Cwd)
+	if hookDir == "" && d != nil {
+		if c := d.Coordinators[paneID]; c != nil && envMatchesRef(c.Ref, envRef) && strings.TrimSpace(c.Project) != "" {
+			hookDir = c.Project
+		} else if ld := d.Leads[paneID]; ld != nil && envMatchesRef(ld.Ref, envRef) && strings.TrimSpace(ld.Project) != "" {
+			hookDir = ld.Project
+		} else {
+			for _, l := range d.Leases {
+				if l != nil && l.State == "active" && l.Owner == paneID && envMatchesRef(l.OwnerRef, envRef) && strings.TrimSpace(l.Project) != "" {
+					hookDir = l.Project
+					break
+				}
+			}
+		}
+	}
+	if hookDir == "" {
+		if wd, werr := os.Getwd(); werr == nil {
+			hookDir = wd
+		}
+	}
+	autoRoleOn := AutoRoleEnabled(hookDir, getenv)
+	boardData, _ := NewBoardStore(root, funcClock{now: now}).Read()
+	role := resolveHookRole(d, boardData, paneID, envRef, autoRoleOn)
+	if role.kind == hookRoleNone {
+		return "", nil
 	}
 	sessionID := in.SessionID
 	if sessionID == "" {
@@ -214,6 +235,9 @@ func canonicalHookEvent(event string) (string, bool) {
 }
 
 func envMatchesRef(stored, envRef map[string]string) bool {
+	if stored["core_id"] != "" && envRef["core_id"] != "" {
+		return stored["core_id"] == envRef["core_id"]
+	}
 	if envRef["pid"] != "" && stored["pid"] != "" {
 		return stored["pid"] == envRef["pid"]
 	}
@@ -342,7 +366,11 @@ func resolveActiveBoardClaims(board *BoardData, paneID, taskID, scopeName string
 	return claims
 }
 
-func resolveHookRole(d *Data, board *BoardData, paneID string, envRef map[string]string) hookRole {
+func resolveHookRole(d *Data, board *BoardData, paneID string, envRef map[string]string, autoRoleOn ...bool) hookRole {
+	autoEnabled := true
+	if len(autoRoleOn) > 0 {
+		autoEnabled = autoRoleOn[0]
+	}
 	if d == nil && board == nil {
 		return hookRole{}
 	}
@@ -378,7 +406,8 @@ func resolveHookRole(d *Data, board *BoardData, paneID string, envRef map[string
 	ownedScopes := make([]string, 0)
 	allActiveScopes := make([]string, 0)
 	scopeNamesByOwner := make(map[string][]string)
-	hasLeadScope := false
+	hasLeadChild := false
+	hasOwnedActiveWorker := false
 	for _, s := range d.Scopes {
 		if s == nil || s.Dropped || s.Lease == "" {
 			continue
@@ -398,7 +427,34 @@ func resolveHookRole(d *Data, board *BoardData, paneID string, envRef map[string
 		if l.Owner == paneID && envMatchesRef(l.OwnerRef, envRef) {
 			ownedScopes = append(ownedScopes, sName)
 			if l.SubDepth >= 1 {
-				hasLeadScope = true
+				hasLeadChild = true
+			} else {
+				hasOwnedActiveWorker = true
+			}
+		}
+	}
+	for _, l := range d.Leases {
+		if l == nil || l.State != "active" || l.Owner != paneID || !envMatchesRef(l.OwnerRef, envRef) {
+			continue
+		}
+		if l.Scope != "" {
+			continue // handled above with Dropped check
+		}
+		if l.Job != "" {
+			j := d.Jobs[l.Job]
+			if j == nil || j.Closed {
+				continue
+			}
+			if l.SubDepth >= 1 {
+				hasLeadChild = true
+			} else {
+				hasOwnedActiveWorker = true
+			}
+		} else {
+			if l.SubDepth >= 1 {
+				hasLeadChild = true
+			} else {
+				hasOwnedActiveWorker = true
 			}
 		}
 	}
@@ -450,8 +506,9 @@ func resolveHookRole(d *Data, board *BoardData, paneID string, envRef map[string
 		return out
 	}
 
-	// 1. Explicit coordinator (Lead Router or Sub-Coordinator).
-	if c := d.Coordinators[paneID]; c != nil && envMatchesRef(c.Ref, envRef) {
+	// 1. Explicit coordinator (Lead Router or Sub-Coordinator); auto-promoted ones respect auto-role opt-out
+	// and never override an active supervised lease with SubDepth <= 1 (e.g. a reused leaf worker pane).
+	if c := d.Coordinators[paneID]; c != nil && envMatchesRef(c.Ref, envRef) && (!c.Auto || (autoEnabled && (heldLease == nil || heldLease.SubDepth >= 2))) {
 		if c.Lead {
 			return hookRole{
 				kind:        hookRoleLeadRouter,
@@ -481,8 +538,8 @@ func resolveHookRole(d *Data, board *BoardData, paneID string, envRef map[string
 			boardClaims:    claims,
 		}
 	}
-	// 2. Implicit sub-coordinator: not itself leased, owns >= 1 active SubDepth>=1 scope or child coordinator.
-	if heldLease == nil && (hasLeadScope || len(directChildCoords) > 0) {
+	// 2. Implicit sub-coordinator: not itself leased, owns >= 1 active SubDepth>=1 child or child coordinator.
+	if autoEnabled && heldLease == nil && (hasLeadChild || len(directChildCoords) > 0) {
 		return hookRole{
 			kind:        hookRoleSubCoordinator,
 			subCoords:   formatCoords(directChildCoords),
@@ -521,6 +578,30 @@ func resolveHookRole(d *Data, board *BoardData, paneID string, envRef map[string
 			reportsToLabel: formatOwnerLabel(d, heldLease.Owner),
 			openTasks:      openTasks,
 			boardClaims:    claims,
+		}
+	}
+	// 3b. Auto/implicit standalone area lead: not itself leased, auto-promoted or owns active SubDepth==0 worker(s).
+	if autoEnabled && heldLease == nil {
+		ld := d.Leads[paneID]
+		autoMatched := ld != nil && envMatchesRef(ld.Ref, envRef)
+		if autoMatched || hasOwnedActiveWorker {
+			name := ""
+			if autoMatched {
+				name = strings.TrimSpace(ld.Name)
+				if name == "" {
+					name = shortProjectLabel(ld.Project)
+				}
+			}
+			if name == "" {
+				name = "lead"
+			}
+			return hookRole{
+				kind:        hookRoleAreaLead,
+				standalone:  true,
+				name:        name,
+				openTasks:   openTasks,
+				boardClaims: claims,
+			}
 		}
 	}
 	// 4. Managed leaf worker: active lease with SubDepth == 0 and active Owner (restore-only unless holding a board claim).
@@ -671,15 +752,20 @@ func renderFullRestore(r hookRole, isAgy bool) string {
 		if isAgy {
 			b.WriteString("In agy: native swarm (`SwarmWait`) still blocks incoming `harness-ops` messages on this pane, so use `harness-ops` workers (`task new` / `attach`) for any >2 min work when the coordinator may message you; keep native swarm only for quick isolated bursts when no upstream traffic is expected.\n")
 		}
-		if r.note != "" {
-			fmt.Fprintf(&b, "Recover: load skill meta-coordinator (## Coordinators), read %s, then run `harness-ops resume %s`.\n", r.note, r.name)
+		if r.standalone {
+			b.WriteString("Recover: load skill meta-coordinator (## Coordinators), then run `harness-ops resume .`.\n")
+			b.WriteString("Report milestones and blockers directly to the user. Run `harness-ops coordinator off` to disable auto-lead reminders.\n")
 		} else {
-			fmt.Fprintf(&b, "Recover: load skill meta-coordinator (## Coordinators), then run `harness-ops resume %s`.\n", r.name)
-		}
-		if r.reportsToLabel != "" {
-			fmt.Fprintf(&b, "Reports to: %s. Report milestones with `harness-ops report \"<summary>\" --notify`.\n", r.reportsToLabel)
-		} else {
-			b.WriteString("Report milestones with `harness-ops report \"<summary>\" --notify`.\n")
+			if r.note != "" {
+				fmt.Fprintf(&b, "Recover: load skill meta-coordinator (## Coordinators), read %s, then run `harness-ops resume %s`.\n", r.note, r.name)
+			} else {
+				fmt.Fprintf(&b, "Recover: load skill meta-coordinator (## Coordinators), then run `harness-ops resume %s`.\n", r.name)
+			}
+			if r.reportsToLabel != "" {
+				fmt.Fprintf(&b, "Reports to: %s. Report milestones with `harness-ops report \"<summary>\" --notify`.\n", r.reportsToLabel)
+			} else {
+				b.WriteString("Report milestones with `harness-ops report \"<summary>\" --notify`.\n")
+			}
 		}
 		if len(r.openTasks) > 0 {
 			fmt.Fprintf(&b, "Open tasks: %s\n", strings.Join(r.openTasks, "; "))
@@ -758,6 +844,9 @@ func renderCompactAnchor(r hookRole, isAgy bool) string {
 		}
 		return fmt.Sprintf("%s Delegate multi-step, editing, or waiting work with delegation briefs (leads/workers%s; never task wait). Only do fast reads/checks/routing yourself (skill: meta-coordinator).%s%s", tag, swarmHint, notePart, extra)
 	case hookRoleAreaLead:
+		if r.standalone {
+			return fmt.Sprintf("[area-lead:%s] Stay free for incoming msgs: delegate edits/builds/tests/reviews/>2m work to workers (task new short-term, spawn+attach long-term%s; never task wait; skill: meta-coordinator). Only fast reads/routing inline.", r.name, swarmHint)
+		}
 		reportPart := "Report milestones with harness-ops report \"...\" --notify."
 		if r.reportsToLabel != "" {
 			reportPart = fmt.Sprintf("Report milestones to %s with harness-ops report \"...\" --notify.", r.reportsToLabel)

@@ -47,9 +47,11 @@ type GCResult struct {
 	PrunedLeases       int      `json:"pruned_leases"`
 	PrunedJobs         int      `json:"pruned_jobs"`
 	PrunedCoordinators int      `json:"pruned_coordinators,omitempty"`
+	PrunedLeads        int      `json:"pruned_leads,omitempty"`
 	LeaseIDs           []string `json:"lease_ids,omitempty"`
 	JobIDs             []string `json:"job_ids,omitempty"`
 	CoordinatorPanes   []string `json:"coordinator_panes,omitempty"`
+	LeadPanes          []string `json:"lead_panes,omitempty"`
 	ArchivedJobs       int      `json:"archived_jobs,omitempty"`
 	ArchivedJobIDs     []string `json:"archived_job_ids,omitempty"`
 	ArchivedScopes     int      `json:"archived_scopes,omitempty"`
@@ -296,14 +298,24 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 						}
 					}
 				}
+				isStaleRole := func(pane string, ref map[string]string) bool {
+					if !strings.HasPrefix(pane, bs.Prefix) {
+						return false
+					}
+					if ref["core_id"] != "" && bs.Ref["core_id"] != "" {
+						return ref["core_id"] == bs.Ref["core_id"] && !bs.Live[pane]
+					}
+					if ref["socket_path"] != "" && bs.Ref["socket_path"] != "" && ref["socket_path"] == bs.Ref["socket_path"] &&
+						ref["pid"] != "" && bs.Ref["pid"] != "" && ref["pid"] != bs.Ref["pid"] {
+						return true // restarted server on same socket reused/abandoned PID
+					}
+					return envMatchesRef(ref, bs.Ref) && !bs.Live[pane]
+				}
 				for pane, co := range d.Coordinators {
 					if co == nil {
 						continue
 					}
-					if !strings.HasPrefix(co.Pane, bs.Prefix) || !envMatchesRef(co.Ref, bs.Ref) {
-						continue
-					}
-					if bs.Live[co.Pane] {
+					if !isStaleRole(co.Pane, co.Ref) {
 						continue
 					}
 					if now-co.Started <= gcGraceSeconds {
@@ -312,6 +324,20 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 					res.PrunedCoordinators++
 					res.CoordinatorPanes = append(res.CoordinatorPanes, pane)
 					delete(d.Coordinators, pane)
+				}
+				for pane, ld := range d.Leads {
+					if ld == nil {
+						continue
+					}
+					if !isStaleRole(ld.Pane, ld.Ref) {
+						continue
+					}
+					if now-ld.Started <= gcGraceSeconds {
+						continue
+					}
+					res.PrunedLeads++
+					res.LeadPanes = append(res.LeadPanes, pane)
+					delete(d.Leads, pane)
 				}
 				for pane, cp := range d.Created {
 					if cp == nil {
@@ -561,6 +587,7 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 	sort.Strings(res.LeaseIDs)
 	sort.Strings(res.JobIDs)
 	sort.Strings(res.CoordinatorPanes)
+	sort.Strings(res.LeadPanes)
 	sort.Strings(res.ArchivedJobIDs)
 	sort.Strings(res.ArchivedScopeIDs)
 	return res, nil
@@ -782,6 +809,9 @@ func (r *GCResult) FormatGCSummary() string {
 	msg := fmt.Sprintf("state gc (%s): %s %d lease(s), %d job(s)", r.Backend, mode, r.PrunedLeases, r.PrunedJobs)
 	if r.PrunedCoordinators > 0 {
 		msg += fmt.Sprintf(", %d coord(s)", r.PrunedCoordinators)
+	}
+	if r.PrunedLeads > 0 {
+		msg += fmt.Sprintf(", %d lead(s)", r.PrunedLeads)
 	}
 	if r.ArchivedJobs > 0 || r.ArchivedScopes > 0 {
 		verb := "archived"

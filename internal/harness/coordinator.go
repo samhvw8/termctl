@@ -13,6 +13,7 @@ import (
 type CoordinatorOpts struct {
 	Name    string
 	Lead    *bool
+	Auto    bool
 	Parent  *string
 	Note    string
 	Context string
@@ -101,6 +102,9 @@ func applyCoordinatorUpdate(d *Data, paneID string, ref map[string]string, opts 
 	}
 
 	prev := d.Coordinators[paneID]
+	if prev != nil && len(prev.Ref) > 0 && len(ref) > 0 && !sameServer(prev.Ref, ref) {
+		prev = nil
+	}
 	wasActive := prev != nil
 	started := now
 	var unknown Unknown
@@ -110,6 +114,7 @@ func applyCoordinatorUpdate(d *Data, paneID string, ref map[string]string, opts 
 	name := strings.TrimSpace(opts.Name)
 	ctx := strings.TrimSpace(opts.Context)
 	lead := false
+	auto := false
 	parent := ""
 
 	if prev != nil {
@@ -136,7 +141,13 @@ func applyCoordinatorUpdate(d *Data, paneID string, ref map[string]string, opts 
 			ctx = prev.Context
 		}
 		lead = prev.Lead
+		auto = prev.Auto
 		parent = strings.TrimSpace(prev.Parent)
+	}
+	if opts.Auto {
+		auto = prev == nil || prev.Auto
+	} else {
+		auto = false
 	}
 	if len(ref) > 0 {
 		mergedRef = copyRef(ref)
@@ -157,7 +168,7 @@ func applyCoordinatorUpdate(d *Data, paneID string, ref map[string]string, opts 
 	if name == "" {
 		name = defaultCoordinatorName(proj)
 	}
-	if note == "" && proj != "" {
+	if note == "" && proj != "" && !auto {
 		note = DefaultCoordinatorNote(proj)
 	}
 	if lead {
@@ -172,6 +183,7 @@ func applyCoordinatorUpdate(d *Data, paneID string, ref map[string]string, opts 
 		Ref:     mergedRef,
 		Name:    name,
 		Lead:    lead,
+		Auto:    auto,
 		Parent:  parent,
 		Project: proj,
 		Note:    note,
@@ -180,6 +192,7 @@ func applyCoordinatorUpdate(d *Data, paneID string, ref map[string]string, opts 
 		Unknown: unknown,
 	}
 	d.Coordinators[paneID] = c
+	delete(d.Leads, paneID)
 	cp := *c
 	cp.Ref = copyRef(c.Ref)
 	return &cp, wasActive, nil
@@ -236,6 +249,13 @@ func (t *Tasks) CoordinatorOff() (bool, error) {
 			delete(d.Coordinators, me.ID)
 			clearCoordinatorParent(d.Coordinators, me.ID)
 		}
+		if prev := d.Leads[me.ID]; prev != nil {
+			wasActive = true
+			if prev.Project != "" {
+				project = prev.Project
+			}
+			delete(d.Leads, me.ID)
+		}
 		return nil
 	}); err != nil {
 		return false, err
@@ -278,6 +298,11 @@ func (t *Tasks) CoordinatorStatus(all bool) ([]*Coordinator, error) {
 		return nil, nil
 	}
 	if c := d.Coordinators[paneID]; c != nil {
+		if t.Backend != nil || len(t.SenderRef) > 0 {
+			if !sameServer(c.Ref, t.callerRef()) {
+				return nil, nil
+			}
+		}
 		return []*Coordinator{c}, nil
 	}
 	return nil, nil
@@ -292,4 +317,264 @@ func copyRef(ref map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// SameServer exposes server-ref matching (core_id first for Herdr, else pid) to CLI callers.
+func SameServer(stored, current map[string]string) bool {
+	return sameServer(stored, current)
+}
+
+// clearAutoRoleOnPane removes any auto-promoted Lead or Coordinator record for paneID on ref
+// when binding a new supervised worker/lead lease to that pane.
+func clearAutoRoleOnPane(d *Data, paneID string, ref map[string]string) {
+	if d == nil || paneID == "" {
+		return
+	}
+	if ld := d.Leads[paneID]; ld != nil && sameServer(ld.Ref, ref) {
+		delete(d.Leads, paneID)
+	}
+	if c := d.Coordinators[paneID]; c != nil && c.Auto && sameServer(c.Ref, ref) {
+		delete(d.Coordinators, paneID)
+		clearCoordinatorParent(d.Coordinators, paneID)
+	}
+}
+
+func isCallerAncestor(d *Data, heldLease *Lease, callerPane, targetPane string) bool {
+	if targetPane == "" {
+		return false
+	}
+	type node struct {
+		pane string
+		ref  map[string]string
+	}
+	visited := map[string]bool{callerPane: true}
+	queue := []node{{pane: callerPane}}
+	if heldLease != nil {
+		owner := strings.TrimSpace(heldLease.Owner)
+		if owner == targetPane {
+			return true
+		}
+		if owner != "" && !visited[owner] {
+			visited[owner] = true
+			queue = append(queue, node{pane: owner, ref: heldLease.OwnerRef})
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if l := activeLeaseForPane(d, cur.pane, cur.ref); l != nil {
+			owner := strings.TrimSpace(l.Owner)
+			if owner == targetPane {
+				return true
+			}
+			if owner != "" && !visited[owner] {
+				visited[owner] = true
+				queue = append(queue, node{pane: owner, ref: l.OwnerRef})
+			}
+		}
+		if c := d.Coordinators[cur.pane]; c != nil && (len(cur.ref) == 0 || sameServer(c.Ref, cur.ref)) {
+			parent := strings.TrimSpace(c.Parent)
+			if parent == targetPane {
+				return true
+			}
+			if parent != "" && !visited[parent] {
+				visited[parent] = true
+				queue = append(queue, node{pane: parent})
+			}
+		}
+	}
+	return false
+}
+
+// applyAutoPromote monotonically promotes caller's pane role in d based on the target it
+// activated, spawned, attached, adopted, or messaged via harness-ops.
+// Returns true if d was modified.
+func applyAutoPromote(d *Data, caller *term.Pane, callerRef map[string]string, targetPane string, targetRef map[string]string, targetSubDepth int, hasTargetSubDepth bool, now float64, getenv func(string) string) bool {
+	if d == nil || caller == nil || caller.ID == "" || targetPane == caller.ID {
+		return false
+	}
+	if !AutoRoleEnabled(ProjectOf(caller), getenv) {
+		return false
+	}
+	heldLease := activeLeaseForPane(d, caller.ID, callerRef)
+	// Managed leaf workers are never promoted.
+	if heldLease != nil && heldLease.SubDepth == 0 {
+		return false
+	}
+	// Upward messages/reports to any ancestor never promote caller.
+	if isCallerAncestor(d, heldLease, caller.ID, targetPane) {
+		return false
+	}
+	// Messaging the global Lead Router never promotes caller or steals Lead: true.
+	if targetPane != "" {
+		if tc := d.Coordinators[targetPane]; tc != nil && sameServer(tc.Ref, targetRef) && tc.Lead {
+			if !hasTargetSubDepth {
+				return false
+			}
+		}
+	}
+
+	targetIsSubCoord := false
+	targetIsLead := false
+	if hasTargetSubDepth {
+		// Explicit lease sub-depth wins over any stale role record on the target pane (e.g. --reuse).
+		targetIsLead = targetSubDepth >= 1
+	} else if targetPane != "" {
+		if tc := d.Coordinators[targetPane]; tc != nil && sameServer(tc.Ref, targetRef) && !tc.Lead {
+			targetIsSubCoord = true
+		}
+		if !targetIsSubCoord {
+			if tl := activeLeaseForPane(d, targetPane, targetRef); tl != nil && tl.SubDepth >= 1 {
+				active := true
+				if tl.Scope != "" {
+					if s := d.Scopes[tl.Scope]; s == nil || s.Dropped {
+						active = false
+					}
+				}
+				if tl.Job != "" {
+					if j := d.Jobs[tl.Job]; j == nil || j.Closed {
+						active = false
+					}
+				}
+				if active {
+					targetIsLead = true
+				}
+			}
+			if !targetIsLead {
+				if ld := d.Leads[targetPane]; ld != nil && sameServer(ld.Ref, targetRef) {
+					targetIsLead = true
+				}
+			}
+		}
+	}
+
+	// Treat existing records from a different server/PID as absent on a reused pane ID.
+	existingCoord := d.Coordinators[caller.ID]
+	if existingCoord != nil && len(existingCoord.Ref) > 0 && len(callerRef) > 0 && !sameServer(existingCoord.Ref, callerRef) {
+		existingCoord = nil
+	}
+	existingLead := d.Leads[caller.ID]
+	if existingLead != nil && len(existingLead.Ref) > 0 && len(callerRef) > 0 && !sameServer(existingLead.Ref, callerRef) {
+		existingLead = nil
+	}
+
+	proj := ProjectOf(caller)
+	if targetIsSubCoord {
+		if heldLease != nil && heldLease.SubDepth < 2 {
+			return false
+		}
+		hasParent := (existingCoord != nil && strings.TrimSpace(existingCoord.Parent) != "") || heldLease != nil
+		otherLead := false
+		for id, c := range d.Coordinators {
+			if id != caller.ID && c != nil && c.Lead {
+				if c.Auto && !AutoRoleEnabled(c.Project, getenv) {
+					continue
+				}
+				otherLead = true
+				break
+			}
+		}
+		if !hasParent && !otherLead {
+			if existingCoord != nil && existingCoord.Lead {
+				return false
+			}
+			lead := true
+			if _, _, err := applyCoordinatorUpdate(d, caller.ID, callerRef, CoordinatorOpts{Lead: &lead, Auto: true, Project: proj}, now); err != nil {
+				return false
+			}
+			return true
+		}
+		if existingCoord != nil {
+			return false
+		}
+		if _, _, err := applyCoordinatorUpdate(d, caller.ID, callerRef, CoordinatorOpts{Auto: true, Project: proj}, now); err != nil {
+			return false
+		}
+		return true
+	}
+
+	if targetIsLead {
+		if heldLease != nil && heldLease.SubDepth < 2 {
+			return false
+		}
+		if existingCoord != nil {
+			return false
+		}
+		if _, _, err := applyCoordinatorUpdate(d, caller.ID, callerRef, CoordinatorOpts{Auto: true, Project: proj}, now); err != nil {
+			return false
+		}
+		return true
+	}
+
+	// Target is a worker.
+	if existingCoord != nil {
+		return false
+	}
+	if heldLease != nil && heldLease.SubDepth >= 1 {
+		return false
+	}
+	if d.Leads == nil {
+		d.Leads = map[string]*AutoLead{}
+	}
+	if existingLead != nil {
+		if len(existingLead.Ref) == 0 && len(callerRef) > 0 {
+			existingLead.Ref = copyRef(callerRef)
+			return true
+		}
+		return false
+	}
+	d.Leads[caller.ID] = &AutoLead{
+		Pane:    caller.ID,
+		Ref:     copyRef(callerRef),
+		Name:    defaultCoordinatorName(proj),
+		Project: proj,
+		Started: now,
+	}
+	return true
+}
+
+// AutoPromoteForTarget best-effort promotes the caller pane after messaging or calling target.
+func (t *Tasks) AutoPromoteForTarget(b term.Backend, target *term.Pane) {
+	if t == nil || t.Reg == nil || t.Sender == nil || target == nil || target.ID == "" {
+		return
+	}
+	var targetRef map[string]string
+	if b != nil {
+		targetRef = b.ServerRef()
+	}
+	t.autoPromote(target.ID, targetRef, 0, false)
+}
+
+// AutoPromoteForTargetRef best-effort promotes the caller pane using an already-fetched target ServerRef.
+func (t *Tasks) AutoPromoteForTargetRef(targetPane string, targetRef map[string]string) {
+	if t == nil || t.Reg == nil || t.Sender == nil || targetPane == "" {
+		return
+	}
+	t.autoPromote(targetPane, targetRef, 0, false)
+}
+
+// AutoPromoteForSubDepth best-effort promotes the caller pane for a target with a known SubDepth.
+func (t *Tasks) AutoPromoteForSubDepth(targetPane string, targetRef map[string]string, subDepth int) {
+	if t == nil || t.Reg == nil || t.Sender == nil || targetPane == "" {
+		return
+	}
+	t.autoPromote(targetPane, targetRef, subDepth, true)
+}
+
+func (t *Tasks) autoPromote(targetPane string, targetRef map[string]string, subDepth int, hasSubDepth bool) {
+	if t.Sender.ID == targetPane {
+		return
+	}
+	getenv := t.getenv()
+	if !AutoRoleEnabled(ProjectOf(t.Sender), getenv) {
+		return
+	}
+	callerRef := copyRef(t.callerRef())
+	now := t.clock().Now()
+	_ = t.Reg.Update(func(d *Data) error {
+		if !applyAutoPromote(d, t.Sender, callerRef, targetPane, targetRef, subDepth, hasSubDepth, now, getenv) {
+			return errSkipWrite
+		}
+		return nil
+	})
 }

@@ -187,6 +187,9 @@ func (c *ControlPlane) DeliverInboundChannel(in InboundEvent) (*ChannelThread, b
 		if d, rerr := c.Registry().Read(); rerr == nil {
 			for _, co := range d.Coordinators {
 				if co != nil && co.Lead && co.Pane != "" {
+					if co.Auto && !AutoRoleEnabled(co.Project, os.Getenv) {
+						continue
+					}
 					paneTarget = co.Pane
 					break
 				}
@@ -801,6 +804,10 @@ func (c *ControlPlane) SetCoordinatorWithOpts(opts SetCoordinatorOpts) (*Coordin
 				wasActive = true
 				delete(d.Coordinators, paneID)
 				clearCoordinatorParent(d.Coordinators, paneID)
+			}
+			if prev := d.Leads[paneID]; prev != nil {
+				wasActive = true
+				delete(d.Leads, paneID)
 			}
 			return nil
 		}

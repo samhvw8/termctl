@@ -39,24 +39,37 @@ type harnessSettingSpec struct {
 }
 
 func normalizeOnOff(v string) string {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "on", "true":
-		return "on"
-	case "off", "false":
-		return "off"
-	default:
-		return strings.TrimSpace(v)
+	if val, _, ok := harness.ParseOnOffBool(v); ok {
+		return val
 	}
+	return strings.TrimSpace(v)
 }
 
 func checkOnOff(key string) func(string) error {
 	return func(v string) error {
-		switch strings.ToLower(strings.TrimSpace(v)) {
-		case "on", "off", "true", "false":
+		if _, _, ok := harness.ParseOnOffBool(v); ok {
 			return nil
-		default:
-			return term.UsageErr("%s must be on or off (also accepts true/false), got %q", key, v)
 		}
+		return term.UsageErr("%s must be on or off (also accepts true/false/1/0), got %q", key, v)
+	}
+}
+
+func normalizeInheritOnOff(v string) string {
+	if strings.EqualFold(strings.TrimSpace(v), "inherit") {
+		return "inherit"
+	}
+	return normalizeOnOff(v)
+}
+
+func checkInheritOnOff(key string) func(string) error {
+	return func(v string) error {
+		if strings.EqualFold(strings.TrimSpace(v), "inherit") {
+			return nil
+		}
+		if _, _, ok := harness.ParseOnOffBool(v); ok {
+			return nil
+		}
+		return term.UsageErr("%s must be inherit, on, or off (also accepts true/false/1/0), got %q", key, v)
 	}
 }
 
@@ -157,6 +170,15 @@ var settings = []setting{
 		},
 		defaultVal: func() (string, string) {
 			return "30d", "default"
+		}},
+	{key: "auto-role", env: "TERMCTL_AUTO_ROLE",
+		about:     "auto-promote caller pane to lead/coordinator/router when calling or spawning agents via harness-ops",
+		values:    "on | off",
+		options:   []string{"on", "off"},
+		normalize: normalizeOnOff,
+		check:     checkOnOff("auto-role"),
+		defaultVal: func() (string, string) {
+			return "on", "default"
 		}},
 }
 
@@ -291,11 +313,35 @@ func findSetting(key string) (setting, error) {
 		}
 		return makeHarnessSetting(hName, prof, hs), nil
 	}
+	if sDir, subKey, ok := harness.ParseSpaceKey(key); ok {
+		if subKey == "" || (subKey != "auto-role" && subKey != "auto_role") {
+			return setting{}, term.UsageErr("invalid space config key %q (want space.<dir>.auto-role)", key)
+		}
+		if strings.TrimSpace(sDir) == "" {
+			return setting{}, term.UsageErr("invalid space config key %q: empty directory", key)
+		}
+		fullKey := "space." + harness.NormalizeSpaceDir(sDir) + ".auto-role"
+		return setting{
+			key:       fullKey,
+			env:       "TERMCTL_AUTO_ROLE",
+			about:     "per-space auto-role override for " + sDir + " (matches directory and subdirectories; longest prefix wins)",
+			values:    "inherit | on | off",
+			options:   []string{"inherit", "on", "off"},
+			normalize: normalizeInheritOnOff,
+			check:     checkInheritOnOff(fullKey),
+			defaultVal: func() (string, string) {
+				return "inherit", "default"
+			},
+		}, nil
+	}
+	if key == "auto_role" {
+		return findSetting("auto-role")
+	}
 	var keys []string
 	for _, s := range settings {
 		keys = append(keys, s.key)
 	}
-	return setting{}, term.UsageErr("unknown config key '%s'. Known: %s (and harness.<name>.<key>)", key, strings.Join(keys, ", "))
+	return setting{}, term.UsageErr("unknown config key '%s'. Known: %s (and harness.<name>.<key>, space.<dir>.auto-role)", key, strings.Join(keys, ", "))
 }
 
 // configPath is $TERMCTL_CONFIG, else $XDG_CONFIG_HOME/termctl/config, else ~/.config/termctl/config.
@@ -320,16 +366,28 @@ func readConfig(path string) (map[string]string, error) {
 		return nil, term.UsageErr("config %s: %v", path, err)
 	}
 	vals := map[string]string{}
+	curSection := "global"
+	curSpaceDir := ""
 	sc := bufio.NewScanner(strings.NewReader(string(data)))
 	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := harness.StripInlineComment(sc.Text())
+		if line == "" {
 			continue
 		}
-		k, v, ok := strings.Cut(line, "=")
-		k, v = strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), "\"'")
+		if kind, sdir, ok := harness.ParseSpaceSectionHeader(line); ok {
+			curSection = kind
+			curSpaceDir = sdir
+			continue
+		}
+		if curSection == "other" {
+			continue
+		}
+		k, v, ok := harness.SplitKeyValue(line)
 		if !ok || k == "" {
 			return nil, term.UsageErr("config %s line %d: want key = value, got %q", path, n, line)
+		}
+		if curSection == "space" && curSpaceDir != "" {
+			k = "space." + curSpaceDir + "." + k
 		}
 		s, err := findSetting(k)
 		if err != nil {
@@ -341,7 +399,7 @@ func readConfig(path string) (map[string]string, error) {
 		if s.normalize != nil {
 			v = s.normalize(v)
 		}
-		vals[k] = v
+		vals[s.key] = v
 	}
 	return vals, nil
 }
@@ -366,7 +424,7 @@ func configValue(key string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if v, ok := vals[key]; ok {
+	if v, ok := vals[s.key]; ok {
 		return v, path, nil
 	}
 	return "", "", nil
@@ -549,6 +607,8 @@ const configUsage = `usage: config [--json] [--all]            every global sett
        config unset KEY                   remove a key from the config file
        config harness [NAME] [--json]     table of all harnesses, or all settings for NAME
        config harness NAME (get K | set K V | unset K)
+       config space [DIR] [--json]        effective auto-role for DIR (default .) and saved space overrides
+       config space [DIR] (get auto-role | set auto-role (on|off|inherit) [--local] | unset auto-role [--local])
        config edit [NAME]                 interactive TUI config editor (aliases: -i, interactive)`
 
 type configEntryJSON struct {
@@ -601,6 +661,8 @@ func (a *App) configCmd(rest []string) error {
 		return a.printConfigKeys(p.bools["--json"])
 	case "harness":
 		return a.configHarnessCmd(rest[1:])
+	case "space":
+		return a.configSpaceCmd(rest[1:])
 	case "edit", "interactive":
 		if len(rest) > 2 {
 			return term.UsageErr("usage: config edit [NAME]")
@@ -622,9 +684,16 @@ func (a *App) configCmd(rest []string) error {
 			fmt.Fprintln(a.Out, v)
 			return nil
 		}
-		v, _, err := configValue(rest[1])
+		if sDir, subKey, ok := harness.ParseSpaceKey(rest[1]); ok && (subKey == "auto-role" || subKey == "auto_role") {
+			fmt.Fprintln(a.Out, harness.ResolveAutoRole(sDir, os.Getenv).Value)
+			return nil
+		}
+		v, src, err := configValue(rest[1])
 		if err != nil {
 			return err
+		}
+		if src == "" && (rest[1] == "auto-role" || rest[1] == "auto_role") {
+			v = "on"
 		}
 		fmt.Fprintln(a.Out, v)
 		return nil
@@ -727,12 +796,14 @@ func (a *App) printConfigList(path string, asJSON, showAll bool) error {
 			harnesses[hName] = rows
 		}
 	}
+	spaces := harness.ListSpaceAutoRoleEntries(path)
 	if asJSON {
 		out := map[string]any{
 			"path":         path,
 			"global":       globals,
 			"harness_keys": harnessSettingKeys(),
 			"harnesses":    harnesses,
+			"spaces":       spaces,
 		}
 		data, _ := json.MarshalIndent(out, "", " ")
 		fmt.Fprintln(a.Out, string(data))
@@ -741,6 +812,12 @@ func (a *App) printConfigList(path string, asJSON, showAll bool) error {
 	fmt.Fprintf(a.Out, "# %s\n", path)
 	for _, g := range globals {
 		fmt.Fprintf(a.Out, "%s = %s\t# %s; %s [values: %s]\n", g.Key, g.Value, g.Source, g.About, g.Values)
+	}
+	if len(spaces) > 0 {
+		fmt.Fprintf(a.Out, "\n# per-space overrides (config space [DIR] for effective resolution)\n")
+		for _, sp := range spaces {
+			fmt.Fprintf(a.Out, "space.%s.auto-role = %s\t# %s\n", sp.NormDir, sp.Value, path)
+		}
 	}
 	fmt.Fprintf(a.Out, "\n# per-harness settings (config harness [NAME] for all harnesses; config keys for full list; config edit for interactive)\n")
 	printed := 0
@@ -782,9 +859,20 @@ func (a *App) printConfigKeys(asJSON bool) error {
 				"about":   hs.about,
 			})
 		}
+		spaceKeys := []map[string]any{
+			{
+				"key":     "space.<dir>.auto-role",
+				"values":  "inherit | on | off",
+				"default": "inherit",
+				"env":     "TERMCTL_AUTO_ROLE",
+				"local":   ".termctl.toml (auto_role = true|false)",
+				"about":   "per-space auto-role override (matches directory and subdirectories; longest prefix wins)",
+			},
+		}
 		data, _ := json.MarshalIndent(map[string]any{
 			"global":    globalKeys,
 			"harness":   harnessKeys,
+			"space":     spaceKeys,
 			"harnesses": names,
 		}, "", " ")
 		fmt.Fprintln(a.Out, string(data))
@@ -804,6 +892,9 @@ func (a *App) printConfigKeys(asJSON bool) error {
 		fmt.Fprintf(a.Out, "  %-28s  values: %-32s  default: %s\n", "harness.<name>."+hs.key, hs.values, harnessDefaultGeneric(hs.key))
 		fmt.Fprintf(a.Out, "    %s (env: TERMCTL_HARNESS_<NAME>_%s)\n", hs.about, hs.envSuffix)
 	}
+	fmt.Fprintln(a.Out, "\nPER-SPACE KEYS:")
+	fmt.Fprintf(a.Out, "  %-28s  values: %-32s  default: %s\n", "space.<dir>.auto-role", "inherit | on | off", "inherit")
+	fmt.Fprintf(a.Out, "    per-space auto-role override (env: TERMCTL_AUTO_ROLE; local file: .termctl.toml auto_role = true|false)\n")
 	fmt.Fprintf(a.Out, "\nHARNESSES (%d): %s\n", len(names), strings.Join(names, ", "))
 	return nil
 }
@@ -1029,6 +1120,130 @@ func (p cliConfigProvider) Unset(fullKey string) error {
 	return writeConfig(p.path, s.key, "", true)
 }
 
+func (a *App) configSpaceCmd(rest []string) error {
+	p, err := parseArgs(rest, []string{"--json", "--local"}, nil, -1)
+	if err != nil {
+		return err
+	}
+	asJSON := p.bools["--json"]
+	local := p.bools["--local"]
+	subcmds := map[string]bool{"get": true, "set": true, "unset": true}
+	dir := "."
+	action := ""
+	var args []string
+	switch {
+	case len(p.pos) == 0:
+		// show effective for "." + saved list
+	case len(p.pos) >= 2 && subcmds[p.pos[1]]:
+		dir = p.pos[0]
+		action = p.pos[1]
+		args = p.pos[2:]
+	case subcmds[p.pos[0]]:
+		action = p.pos[0]
+		args = p.pos[1:]
+	case len(p.pos) == 1:
+		dir = p.pos[0]
+	default:
+		return term.UsageErr("usage: config space [DIR] [--json] | config space [DIR] (get auto-role | set auto-role (on|off|inherit) [--local] | unset auto-role [--local])")
+	}
+	normDir := harness.NormalizeSpaceDir(dir)
+	cfgPath := configPath()
+
+	if action == "" {
+		if local {
+			return term.UsageErr("--local applies only to set and unset")
+		}
+		res := harness.ResolveAutoRole(normDir, os.Getenv)
+		spaces := harness.ListSpaceAutoRoleEntries(cfgPath)
+		if asJSON {
+			data, _ := json.MarshalIndent(map[string]any{
+				"dir":       normDir,
+				"auto_role": res,
+				"spaces":    spaces,
+			}, "", " ")
+			fmt.Fprintln(a.Out, string(data))
+			return nil
+		}
+		fmt.Fprintf(a.Out, "space = %s\nauto-role = %s\t# %s\n", normDir, res.Value, res.Source)
+		if len(spaces) > 0 {
+			fmt.Fprintf(a.Out, "\n# saved per-space overrides (%s)\n", cfgPath)
+			for _, sp := range spaces {
+				fmt.Fprintf(a.Out, "space.%s.auto-role = %s\n", sp.NormDir, sp.Value)
+			}
+		}
+		return nil
+	}
+
+	switch action {
+	case "get":
+		if local {
+			return term.UsageErr("--local applies only to set and unset")
+		}
+		if len(args) != 1 || (args[0] != "auto-role" && args[0] != "auto_role") {
+			return term.UsageErr("usage: config space [DIR] get auto-role")
+		}
+		res := harness.ResolveAutoRole(normDir, os.Getenv)
+		if asJSON {
+			return json.NewEncoder(a.Out).Encode(res)
+		}
+		fmt.Fprintln(a.Out, res.Value)
+		return nil
+	case "set":
+		if asJSON {
+			return term.UsageErr("--json is not supported with config space set")
+		}
+		if len(args) != 2 || (args[0] != "auto-role" && args[0] != "auto_role") {
+			return term.UsageErr("usage: config space [DIR] set auto-role (on|off|inherit) [--local]")
+		}
+		rawVal := args[1]
+		if local {
+			if strings.EqualFold(strings.TrimSpace(rawVal), "inherit") {
+				tomlPath, err := harness.WriteLocalAutoRoleTOML(normDir, "", true)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(a.Out, "unset auto_role  (%s)\n", tomlPath)
+				return nil
+			}
+			val, _, ok := harness.ParseOnOffBool(rawVal)
+			if !ok {
+				return term.UsageErr("auto-role must be on, off, or inherit (also accepts true/false/1/0), got %q", rawVal)
+			}
+			tomlPath, err := harness.WriteLocalAutoRoleTOML(normDir, val, false)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(a.Out, "auto_role = %s  (%s)\n", map[string]string{"on": "true", "off": "false"}[val], tomlPath)
+			if v := os.Getenv("TERMCTL_AUTO_ROLE"); v != "" {
+				fmt.Fprintf(a.Err, "note: TERMCTL_AUTO_ROLE=%s is set in your environment and wins over the file\n", v)
+			}
+			return nil
+		}
+		if strings.EqualFold(strings.TrimSpace(rawVal), "inherit") {
+			return a.configUnsetKey(cfgPath, "space."+normDir+".auto-role")
+		}
+		return a.configSetKey(cfgPath, "space."+normDir+".auto-role", rawVal)
+	case "unset":
+		if asJSON {
+			return term.UsageErr("--json is not supported with config space unset")
+		}
+		if len(args) != 1 || (args[0] != "auto-role" && args[0] != "auto_role") {
+			return term.UsageErr("usage: config space [DIR] unset auto-role [--local]")
+		}
+		if local {
+			tomlPath, err := harness.WriteLocalAutoRoleTOML(normDir, "", true)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(a.Out, "unset auto_role  (%s)\n", tomlPath)
+			return nil
+		}
+		return a.configUnsetKey(cfgPath, "space."+normDir+".auto-role")
+	default:
+		return term.UsageErr("unknown config space action %q", action)
+	}
+}
+
 func (a *App) runConfigEdit(initialScope string) error {
 	if initialScope != "" && initialScope != "global" {
 		if _, ok := harness.Profiles[initialScope]; !ok {
@@ -1039,31 +1254,114 @@ func (a *App) runConfigEdit(initialScope string) error {
 }
 
 // writeConfig sets or removes one key and keeps every other line, comments included.
+// Handles flat keys, [space."<dir>"] sections, key normalization, empty-section cleanup,
+// mode preservation, and atomic temp-file writes.
 func writeConfig(path, key, value string, remove bool) error {
 	if _, err := readConfig(path); err != nil {
 		return err // never rewrite a file it cannot read
+	}
+	targetKey := key
+	if ts, err := findSetting(key); err == nil {
+		targetKey = ts.key
+	}
+	mode := os.FileMode(0o644)
+	if fi, serr := os.Stat(path); serr == nil {
+		mode = fi.Mode().Perm()
 	}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return term.BackendErr("config %s: %v", path, err)
 	}
-	var out []string
+	type block struct {
+		headerKind string // "global", "space", "other"
+		headerLine string
+		lines      []string
+	}
+	var blocks []block
+	cur := block{headerKind: "global"}
+	curSpaceDir := ""
 	done := false
-	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
-		k, _, ok := strings.Cut(line, "=")
-		if ok && !strings.HasPrefix(strings.TrimSpace(line), "#") && strings.TrimSpace(k) == key {
-			if !remove && !done {
-				out = append(out, key+" = "+value)
-			}
-			done = true
+	rawLines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(data) == 0 {
+		rawLines = nil
+	}
+	for _, line := range rawLines {
+		trimmed := harness.StripInlineComment(line)
+		if kind, sdir, isHdr := harness.ParseSpaceSectionHeader(trimmed); isHdr {
+			blocks = append(blocks, cur)
+			cur = block{headerKind: kind, headerLine: line}
+			curSpaceDir = sdir
 			continue
 		}
-		if line != "" || len(out) > 0 {
-			out = append(out, line)
+		if cur.headerKind != "other" && trimmed != "" {
+			if k, _, ok := harness.SplitKeyValue(trimmed); ok {
+				lookupKey := k
+				if cur.headerKind == "space" && curSpaceDir != "" {
+					lookupKey = "space." + curSpaceDir + "." + k
+				}
+				if s, serr := findSetting(lookupKey); serr == nil && s.key == targetKey {
+					if !remove && !done {
+						if cur.headerKind == "space" {
+							cur.lines = append(cur.lines, "auto-role = "+value)
+						} else {
+							cur.lines = append(cur.lines, formatConfigEntry(targetKey, value))
+						}
+					}
+					done = true
+					continue
+				}
+			}
 		}
+		cur.lines = append(cur.lines, line)
+	}
+	blocks = append(blocks, cur)
+
+	// Remove empty [space."..."] sections whose last key was removed.
+	var out []string
+	firstHeaderEmitted := false
+	appendNew := func() {
+		if remove || done {
+			return
+		}
+		if sDir, sub, ok := harness.ParseSpaceKey(targetKey); ok && sub == "auto-role" && strings.ContainsAny(sDir, "=#\"'") {
+			// Append as a dedicated [space."..."] section at the end.
+			return
+		}
+		out = append(out, formatConfigEntry(targetKey, value))
+		done = true
+	}
+	for i, b := range blocks {
+		if b.headerKind == "space" {
+			hasContent := false
+			for _, ln := range b.lines {
+				if strings.TrimSpace(ln) != "" {
+					hasContent = true
+					break
+				}
+			}
+			if !hasContent {
+				continue
+			}
+		}
+		if i > 0 {
+			if !firstHeaderEmitted {
+				appendNew()
+				firstHeaderEmitted = true
+			}
+			out = append(out, b.headerLine)
+		}
+		out = append(out, b.lines...)
 	}
 	if !remove && !done {
-		out = append(out, key+" = "+value)
+		if sDir, sub, ok := harness.ParseSpaceKey(targetKey); ok && sub == "auto-role" && strings.ContainsAny(sDir, "=#\"'") {
+			out = append(out, fmt.Sprintf("[space.%q]", sDir), "auto-role = "+value)
+		} else {
+			out = append(out, formatConfigEntry(targetKey, value))
+		}
+	}
+	// Trim leading blank lines left by removed entries.
+	for len(out) > 0 && strings.TrimSpace(out[0]) == "" {
+		out = out[1:]
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return term.BackendErr("config %s: %v", path, err)
@@ -1072,12 +1370,31 @@ func writeConfig(path, key, value string, remove bool) error {
 	if body != "" {
 		body += "\n"
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.tmp")
+	if err != nil {
 		return term.BackendErr("config %s: %v", path, err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	tmpName := tmp.Name()
+	if _, err := tmp.Write([]byte(body)); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return term.BackendErr("config %s: %v", path, err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return term.BackendErr("config %s: %v", path, err)
+	}
+	if err := os.Chmod(tmpName, mode); err != nil {
+		os.Remove(tmpName)
+		return term.BackendErr("config %s: %v", path, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
 		return term.BackendErr("config %s: %v", path, err)
 	}
 	return nil
+}
+
+func formatConfigEntry(key, value string) string {
+	return key + " = " + value
 }

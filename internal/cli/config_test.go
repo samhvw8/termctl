@@ -429,3 +429,139 @@ func TestAgyMsgSkipsAutoQueueAndRuntimeToggle(t *testing.T) {
 		t.Fatalf("claude send after msg-queue=off: %d out=%q err=%q", code, out, stderr)
 	}
 }
+
+func TestAutoRoleAndSpaceConfigCLI(t *testing.T) {
+	path := withConfig(t, "")
+	t.Setenv("TERMCTL_AUTO_ROLE", "")
+	e := newEnv(t)
+
+	ws := t.TempDir()
+	// Global set / get / unset.
+	if code, out, stderr := e.run("config", "set", "auto-role", "off"); code != 0 || !strings.Contains(out, "auto-role = off") {
+		t.Fatalf("set auto-role off: %d out=%q err=%q", code, out, stderr)
+	}
+	if code, out, _ := e.run("config", "get", "auto-role"); code != 0 || out != "off\n" {
+		t.Fatalf("get auto-role: %d out=%q", code, out)
+	}
+	if code, _, stderr := e.run("config", "unset", "auto-role"); code != 0 {
+		t.Fatalf("unset auto-role: %d err=%s", code, stderr)
+	}
+	if code, out, _ := e.run("config", "space", ws, "get", "auto-role"); code != 0 || out != "on\n" {
+		t.Fatalf("default space auto-role: %d out=%q", code, out)
+	}
+
+	// Space set / get / unset in global config.
+	if code, out, stderr := e.run("config", "space", ws, "set", "auto-role", "off"); code != 0 || !strings.Contains(out, "auto-role = off") {
+		t.Fatalf("space set off: %d out=%q err=%q", code, out, stderr)
+	}
+	if code, out, _ := e.run("config", "space", ws, "get", "auto-role"); code != 0 || out != "off\n" {
+		t.Fatalf("space get off: %d out=%q", code, out)
+	}
+	if code, out, _ := e.run("config"); code != 0 || !strings.Contains(out, "per-space overrides") {
+		t.Fatalf("config list should display space overrides: %d out=%q", code, out)
+	}
+	if code, _, stderr := e.run("config", "space", ws, "unset", "auto-role"); code != 0 {
+		t.Fatalf("space unset: %d err=%s", code, stderr)
+	}
+	if code, out, _ := e.run("config", "space", ws, "get", "auto-role"); code != 0 || out != "on\n" {
+		t.Fatalf("space get after unset: %d out=%q", code, out)
+	}
+
+	// Local .termctl.toml set / get / unset.
+	if code, out, stderr := e.run("config", "space", ws, "set", "auto-role", "off", "--local"); code != 0 || !strings.Contains(out, "auto_role = false") {
+		t.Fatalf("space set --local: %d out=%q err=%q", code, out, stderr)
+	}
+	if code, out, _ := e.run("config", "space", ws, "get", "auto-role"); code != 0 || out != "off\n" {
+		t.Fatalf("space get local off: %d out=%q", code, out)
+	}
+	if code, _, stderr := e.run("config", "space", ws, "unset", "auto-role", "--local"); code != 0 {
+		t.Fatalf("space unset --local: %d err=%s", code, stderr)
+	}
+	if code, out, _ := e.run("config", "space", ws, "get", "auto-role"); code != 0 || out != "on\n" {
+		t.Fatalf("space get after local unset: %d out=%q", code, out)
+	}
+
+	// TOML section header syntax [space."<dir>"] parses cleanly.
+	if err := os.WriteFile(path, []byte("[space.\""+ws+"\"]\nauto-role = off\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, stderr := e.run("config", "space", ws, "get", "auto-role"); code != 0 || out != "off\n" {
+		t.Fatalf("TOML section space get: %d out=%q err=%q", code, out, stderr)
+	}
+	if code, out, stderr := e.run("config", "set", "auto-role", "on"); code != 0 {
+		t.Fatalf("config set with section header: %d out=%q err=%q", code, out, stderr)
+	}
+	if code, out, _ := e.run("config", "get", "auto-role"); code != 0 || out != "on\n" {
+		t.Fatalf("global auto-role should stay top-level after writeConfig: %d out=%q", code, out)
+	}
+}
+
+func TestConfigSpaceTOMLRoundTripAndEdgeCases(t *testing.T) {
+	path := withConfig(t, "")
+	t.Setenv("TERMCTL_AUTO_ROLE", "")
+	e := newEnv(t)
+
+	ws := t.TempDir()
+	// [space."<dir>"] set / unset round-trip and empty section cleanup.
+	if err := os.WriteFile(path, []byte("[space.\""+ws+"\"]\nauto-role = off\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, stderr := e.run("config", "space", ws, "set", "auto-role", "on"); code != 0 {
+		t.Fatalf("set on inside section: %d out=%q err=%q", code, out, stderr)
+	}
+	if data, _ := os.ReadFile(path); strings.Count(string(data), "auto-role") != 1 {
+		t.Fatalf("expected single updated entry, got:\n%s", data)
+	}
+	if code, out, stderr := e.run("config", "space", ws, "unset", "auto-role"); code != 0 {
+		t.Fatalf("unset inside section: %d out=%q err=%q", code, out, stderr)
+	}
+	if data, _ := os.ReadFile(path); strings.TrimSpace(string(data)) != "" {
+		t.Fatalf("expected empty [space] section removed, got %q", string(data))
+	}
+	if code, out, _ := e.run("config", "space", ws, "get", "auto-role"); code != 0 || out != "on\n" {
+		t.Fatalf("expected default on after unset: %d out=%q", code, out)
+	}
+
+	// set inherit unsets instead of writing a dead line.
+	if code, _, stderr := e.run("config", "space", ws, "set", "auto-role", "off"); code != 0 {
+		t.Fatalf("set off: %d err=%s", code, stderr)
+	}
+	if code, _, stderr := e.run("config", "space", ws, "set", "auto-role", "inherit"); code != 0 {
+		t.Fatalf("set inherit: %d err=%s", code, stderr)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "inherit") {
+		t.Fatalf("inherit should unset key, got:\n%s", data)
+	}
+
+	// config get auto_role and config get space.<dir>.auto-role match effective value.
+	if code, out, stderr := e.run("config", "get", "auto_role"); code != 0 || out != "on\n" {
+		t.Fatalf("config get auto_role: %d out=%q err=%s", code, out, stderr)
+	}
+	if code, _, stderr := e.run("config", "space", ws, "set", "auto-role", "off"); code != 0 {
+		t.Fatal(code, stderr)
+	}
+	if code, out, stderr := e.run("config", "get", "space."+ws+".auto-role"); code != 0 || out != "off\n" {
+		t.Fatalf("config get space key: %d out=%q err=%s", code, out, stderr)
+	}
+
+	// Directory with '=' round-trips cleanly via [space."..."].
+	eqDir := filepath.Join(ws, "a=b")
+	if code, _, stderr := e.run("config", "space", eqDir, "set", "auto-role", "on"); code != 0 {
+		t.Fatalf("set eqDir: %d err=%s", code, stderr)
+	}
+	if code, out, stderr := e.run("config", "space", eqDir, "get", "auto-role"); code != 0 || out != "on\n" {
+		t.Fatalf("get eqDir: %d out=%q err=%s", code, out, stderr)
+	}
+
+	// config keys --json includes "space".
+	if code, out, stderr := e.run("config", "keys", "--json"); code != 0 || !strings.Contains(out, `"space"`) {
+		t.Fatalf("config keys --json missing space: %d out=%q err=%s", code, out, stderr)
+	}
+	// --json is rejected on set/unset.
+	if code, _, _ := e.run("config", "space", ws, "set", "auto-role", "on", "--json"); code != 2 {
+		t.Fatalf("expected exit 2 for set --json, got %d", code)
+	}
+	if code, _, _ := e.run("config", "space", ws, "unset", "auto-role", "--json"); code != 2 {
+		t.Fatalf("expected exit 2 for unset --json, got %d", code)
+	}
+}

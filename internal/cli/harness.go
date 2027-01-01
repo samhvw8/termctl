@@ -132,16 +132,16 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   telemetry [--days N] [--limit N] [--json] [--reset]   summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
   state gc [--dry-run] [--json] [--archive-after DUR] [--purge-after DUR] [--archive-settled]
-                                              mark dead leases/jobs/coordinators lost (>60s), auto-archive old settled items (default 7d),
+                                              mark dead leases/jobs/coordinators/leads lost (>60s), auto-archive old settled items (default 7d),
                                               and purge old archived/completed records (default 30d)
   profile ls [--json]                         list harness profiles (embedded built-ins + ~/.config/termctl/harnesses/*.toml)
   profile show NAME [--json]                  show one harness profile's resolved settings
   profile test NAME (--pane P | --file F) [--json]   run a profile's parsers against a live pane or screen capture file
-  config [--json] [--all | keys | get KEY | set KEY VALUE | unset KEY | harness [NAME] ... | edit [NAME]]
+  config [--json] [--all | keys | get KEY | set KEY VALUE | unset KEY | harness [NAME] ... | space [DIR] ... | edit [NAME]]
                                               settings in ~/.config/termctl/config (TERMCTL_CONFIG moves it), shared with termctl.
-                                              Supports global keys (spawn-backend, batch-window, notify-cmd, web-url, gc-archive-after, gc-purge-after) and per-harness
-                                              keys harness.<name>.(msg-queue|deliver-when-busy|batch-window); agy defaults to
-                                              msg-queue=off, deliver-when-busy=on. config edit [NAME] opens the interactive TUI.
+                                              Supports global keys (spawn-backend, batch-window, notify-cmd, web-url, gc-archive-after, gc-purge-after, auto-role),
+                                              per-harness keys harness.<name>.(msg-queue|deliver-when-busy|batch-window) (agy defaults to msg-queue=off, deliver-when-busy=on),
+                                              and per-space auto-role overrides (space.<dir>.auto-role or .termctl.toml). config edit [NAME] opens the interactive TUI.
 
 --where auto (the default for spawn and task new): a new agent splits the largest pane in your tab, whatever
 its folder, up to 12 panes, and evens out the sizes; then a tab of an agent you started; then a new tab beside yours.
@@ -729,6 +729,7 @@ func (a *App) harness(argv []string) error {
 			if err != nil {
 				return err
 			}
+			tasks.AutoPromoteForTargetRef(pane.ID, targetRef)
 			a.gaveWork(o, tasks, ops.Backend, pane)
 			if delivered {
 				a.sent(pane)
@@ -766,11 +767,15 @@ func (a *App) harness(argv []string) error {
 			}
 		}
 		if err != nil {
-			if sent.Typed && !p.bools["--defer"] { // it may still arrive: the watcher must cover the pane's dialogs
-				a.gaveWork(o, tasks, ops.Backend, pane)
+			if sent.Typed {
+				tasks.AutoPromoteForTargetRef(pane.ID, targetRef)
+				if !p.bools["--defer"] { // it may still arrive: the watcher must cover the pane's dialogs
+					a.gaveWork(o, tasks, ops.Backend, pane)
+				}
 			}
 			return err
 		}
+		tasks.AutoPromoteForTargetRef(pane.ID, targetRef)
 		if !p.bools["--defer"] {
 			a.gaveWork(o, tasks, ops.Backend, pane)
 		}
@@ -1623,11 +1628,21 @@ func (a *App) task(rest, tail []string, dashed bool, o *Options) error {
 		}
 		if !p.bools["--force"] && tasks.Sender != nil {
 			if d, rerr := tasks.Reg.Read(); rerr == nil {
-				isCoord := d.Coordinators[tasks.Sender.ID] != nil
+				autoEnabled := harness.AutoRoleEnabled(harness.ProjectOf(tasks.Sender), os.Getenv)
+				c := d.Coordinators[tasks.Sender.ID]
+				if c != nil && !harness.SameServer(c.Ref, tasks.SenderRef) {
+					c = nil
+				}
+				isCoord := c != nil && (!c.Auto || autoEnabled)
 				isLead := false
-				if !isCoord {
+				if !isCoord && autoEnabled {
+					if ld := d.Leads[tasks.Sender.ID]; ld != nil && harness.SameServer(ld.Ref, tasks.SenderRef) {
+						isLead = true
+					}
+				}
+				if !isCoord && !isLead {
 					for _, l := range d.Leases {
-						if l != nil && l.State == "active" && l.Pane == tasks.Sender.ID && l.SubDepth >= 1 {
+						if l != nil && l.State == "active" && l.Pane == tasks.Sender.ID && harness.SameServer(l.Ref, tasks.SenderRef) && l.SubDepth >= 1 {
 							isLead = true
 							break
 						}

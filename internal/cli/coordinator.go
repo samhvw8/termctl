@@ -134,6 +134,7 @@ func (a *App) coordinatorCmd(rest []string, o *Options) error {
 				if sender, serr := a.OpenSender(o, b); serr == nil && sender != nil {
 					t.Backend = b
 					t.Sender = sender
+					t.SenderRef = b.ServerRef()
 				}
 			}
 		}
@@ -148,13 +149,51 @@ func (a *App) coordinatorCmd(rest []string, o *Options) error {
 			return json.NewEncoder(a.Out).Encode(list)
 		}
 		if len(list) == 0 {
+			if !all {
+				paneID := ""
+				var callerRef map[string]string
+				if t.Sender != nil {
+					paneID = t.Sender.ID
+					callerRef = t.SenderRef
+				} else {
+					paneID = term.EnvPaneID(os.Getenv)
+					callerRef = term.EnvServerRef(os.Getenv)
+				}
+				if paneID != "" {
+					if d, rerr := reg.Read(); rerr == nil {
+						if ld := d.Leads[paneID]; ld != nil && harness.SameServer(ld.Ref, callerRef) {
+							if harness.AutoRoleEnabled(ld.Project, os.Getenv) {
+								if ld.Name != "" {
+									fmt.Fprintf(a.Out, "meta-coordinator: off (auto-lead: on, name=%s)\n", ld.Name)
+								} else {
+									fmt.Fprintln(a.Out, "meta-coordinator: off (auto-lead: on)")
+								}
+								return nil
+							}
+							fmt.Fprintln(a.Out, "meta-coordinator: off (auto-lead: opted-out)")
+							return nil
+						}
+					}
+				}
+			}
 			fmt.Fprintln(a.Out, "meta-coordinator: off")
 			return nil
 		}
+		callerRef := t.SenderRef
+		if len(callerRef) == 0 && !all {
+			callerRef = term.EnvServerRef(os.Getenv)
+		}
 		for _, c := range list {
+			if !all && len(callerRef) > 0 && !harness.SameServer(c.Ref, callerRef) {
+				fmt.Fprintln(a.Out, "meta-coordinator: off")
+				return nil
+			}
 			parts := []string{c.Pane}
 			if c.Lead {
 				parts = append(parts, "lead")
+			}
+			if c.Auto {
+				parts = append(parts, "auto")
 			}
 			if c.Name != "" {
 				parts = append(parts, "name="+c.Name)
@@ -174,6 +213,9 @@ func (a *App) coordinatorCmd(rest []string, o *Options) error {
 			prefix := "meta-coordinator: on"
 			if c.Lead {
 				prefix = "meta-coordinator: ★ lead"
+			}
+			if c.Auto && !harness.AutoRoleEnabled(c.Project, os.Getenv) {
+				prefix = "meta-coordinator: opted-out"
 			}
 			fmt.Fprintf(a.Out, "%s (%s)\n", prefix, strings.Join(parts, " "))
 		}
