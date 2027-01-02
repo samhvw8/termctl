@@ -56,7 +56,7 @@ run = """
 set -eu
 for mod in TaskTreeProofs ChannelSecurityProofs BoardOverlapProofs TargetAndDialogProofs; do
   echo "=== lean: $mod ==="
-  mise x http:lean@4.34.1 -- lean "formal/lean/$mod.lean"
+  mise x lean@4.34.1 -- lean "formal/lean/$mod.lean"
 done
 """
 

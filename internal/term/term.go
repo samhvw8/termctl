@@ -126,6 +126,14 @@ type StopDetector interface {
 	ConfirmedStopped() (stopped bool, ref map[string]string)
 }
 
+// UnreachableSocketDetector is an optional Backend capability for servers whose
+// terminals can survive a brief restart (such as hc). SocketDown returns
+// (true, {"socket_path": sock}) only when dialing the socket fails with ENOENT
+// or ECONNREFUSED (never on EPERM, timeout, or unknown errors).
+type UnreachableSocketDetector interface {
+	SocketDown() (down bool, ref map[string]string)
+}
+
 // ListLive lists a backend's panes, and fails when its server does not answer (see LiveLister).
 func ListLive(b Backend) ([]*Pane, error) {
 	if l, ok := b.(LiveLister); ok {

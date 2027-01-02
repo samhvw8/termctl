@@ -122,11 +122,15 @@ func referencedBackends(d *Data, now float64) map[string]bool {
 }
 
 // BackendLiveSet holds the live pane IDs discovered on one backend/server ref.
+// When UnreachableOnly is true, the backend socket was unreachable (e.g. hc server
+// restart): GC stamps Unreachable on matching records and prunes only once
+// now - Unreachable > unreachableTTL.
 type BackendLiveSet struct {
-	Name   string
-	Prefix string
-	Ref    map[string]string
-	Live   map[string]bool
+	Name            string
+	Prefix          string
+	Ref             map[string]string
+	Live            map[string]bool
+	UnreachableOnly bool
 }
 
 // IsTerminalTaskStatus reports whether a task status represents finished/terminal work eligible for age-based archiving.
@@ -293,6 +297,7 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 		Backend: backendLabel,
 	}
 	var journalEntries []Entry
+	unreachableChanged := false
 
 	// Single mutation function executed on an in-memory copy for DryRun, or under reg.Update otherwise,
 	// guaranteeing exact Stage 1 -> Stage 2 -> Stage 3 parity.
@@ -301,28 +306,18 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 			return
 		}
 		journalEntries = nil
+		unreachableChanged = false
 
 		// Stage 1: mark dead active leases, open jobs, stale coordinators, and dead CreatedPane entries lost.
 		if !opts.SkipLiveCheck && len(sets) > 0 {
 			for _, bs := range sets {
-				for _, l := range d.Leases {
-					if l == nil || l.State != "active" {
-						continue
-					}
-					if !strings.HasPrefix(l.Pane, bs.Prefix) || !gcRefMatches(l.Ref, bs.Ref) {
-						continue
-					}
-					if bs.Live[l.Pane] {
-						continue
-					}
-					if now-l.Started <= gcGraceSeconds {
-						continue
-					}
+				pruneLease := func(l *Lease, text string) {
 					res.PrunedLeases++
 					res.LeaseIDs = append(res.LeaseIDs, l.ID)
 					l.State = "lost"
 					l.Ended = now
 					l.Dialog = nil
+					l.Unreachable = 0
 					if l.Scope != "" {
 						if s := d.Scopes[l.Scope]; s != nil && s.Lease == l.ID {
 							s.Lease = ""
@@ -333,7 +328,7 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 								Scope:   s.Name,
 								To:      l.Pane,
 								Status:  "lost",
-								Text:    "pane missing during state gc",
+								Text:    text,
 							})
 						}
 					}
@@ -349,10 +344,96 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 								Task:    j.ID,
 								To:      l.Pane,
 								Status:  "lost",
-								Text:    "pane missing during state gc",
+								Text:    text,
 							})
 						}
 					}
+				}
+				if bs.UnreachableOnly {
+					for _, l := range d.Leases {
+						if l == nil || l.State != "active" {
+							continue
+						}
+						if !strings.HasPrefix(l.Pane, bs.Prefix) || !gcRefMatches(l.Ref, bs.Ref) {
+							continue
+						}
+						if now-l.Started <= gcGraceSeconds {
+							continue
+						}
+						if l.Unreachable == 0 {
+							l.Unreachable = now
+							unreachableChanged = true
+							continue
+						}
+						if now-l.Unreachable <= unreachableTTL {
+							continue
+						}
+						pruneLease(l, fmt.Sprintf("backend socket unreachable past %gs during state gc", unreachableTTL))
+					}
+					for pane, co := range d.Coordinators {
+						if co == nil {
+							continue
+						}
+						if !strings.HasPrefix(co.Pane, bs.Prefix) || !gcRefMatches(co.Ref, bs.Ref) {
+							continue
+						}
+						if now-co.Started <= gcGraceSeconds {
+							continue
+						}
+						if co.Unreachable == 0 {
+							co.Unreachable = now
+							unreachableChanged = true
+							continue
+						}
+						if now-co.Unreachable <= unreachableTTL {
+							continue
+						}
+						res.PrunedCoordinators++
+						res.CoordinatorPanes = append(res.CoordinatorPanes, pane)
+						delete(d.Coordinators, pane)
+					}
+					for pane, ld := range d.Leads {
+						if ld == nil {
+							continue
+						}
+						if !strings.HasPrefix(ld.Pane, bs.Prefix) || !gcRefMatches(ld.Ref, bs.Ref) {
+							continue
+						}
+						if now-ld.Started <= gcGraceSeconds {
+							continue
+						}
+						if ld.Unreachable == 0 {
+							ld.Unreachable = now
+							unreachableChanged = true
+							continue
+						}
+						if now-ld.Unreachable <= unreachableTTL {
+							continue
+						}
+						res.PrunedLeads++
+						res.LeadPanes = append(res.LeadPanes, pane)
+						delete(d.Leads, pane)
+					}
+					continue
+				}
+				for _, l := range d.Leases {
+					if l == nil || l.State != "active" {
+						continue
+					}
+					if !strings.HasPrefix(l.Pane, bs.Prefix) || !gcRefMatches(l.Ref, bs.Ref) {
+						continue
+					}
+					if bs.Live[l.Pane] {
+						if l.Unreachable > 0 {
+							l.Unreachable = 0
+							unreachableChanged = true
+						}
+						continue
+					}
+					if now-l.Started <= gcGraceSeconds {
+						continue
+					}
+					pruneLease(l, "pane missing during state gc")
 				}
 				isStaleRole := func(pane string, ref map[string]string) bool {
 					if !strings.HasPrefix(pane, bs.Prefix) {
@@ -375,6 +456,10 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 						continue
 					}
 					if !isStaleRole(co.Pane, co.Ref) {
+						if strings.HasPrefix(co.Pane, bs.Prefix) && gcRefMatches(co.Ref, bs.Ref) && bs.Live[co.Pane] && co.Unreachable > 0 {
+							co.Unreachable = 0
+							unreachableChanged = true
+						}
 						continue
 					}
 					if now-co.Started <= gcGraceSeconds {
@@ -389,6 +474,10 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 						continue
 					}
 					if !isStaleRole(ld.Pane, ld.Ref) {
+						if strings.HasPrefix(ld.Pane, bs.Prefix) && gcRefMatches(ld.Ref, bs.Ref) && bs.Live[ld.Pane] && ld.Unreachable > 0 {
+							ld.Unreachable = 0
+							unreachableChanged = true
+						}
 						continue
 					}
 					if now-ld.Started <= gcGraceSeconds {
@@ -632,7 +721,7 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 	} else {
 		if err := reg.Update(func(d *Data) error {
 			scan(d)
-			if !res.Changed() {
+			if !res.Changed() && !unreachableChanged {
 				return errSkipWrite
 			}
 			return nil

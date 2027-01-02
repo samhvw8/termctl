@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -36,6 +37,7 @@ type HcBackend struct {
 	SocketPath string // when set, the core to talk to (HC_SOCKET); otherwise the environment's
 	run        func(args ...string) (stdout string, code int, stderr string, err error)
 	probe      func() bool // tests: stands in for the socket check
+	socketDown func() bool // tests: stands in for SocketDown
 	rpc        func(req []byte) ([]byte, error)
 }
 
@@ -55,8 +57,9 @@ const (
 )
 
 var (
-	_ Anchored  = (*HcBackend)(nil)
-	_ Decorator = (*HcBackend)(nil)
+	_ Anchored                  = (*HcBackend)(nil)
+	_ Decorator                 = (*HcBackend)(nil)
+	_ UnreachableSocketDetector = (*HcBackend)(nil)
 )
 
 var hcKeys = map[string]string{"escape": "esc"}
@@ -244,6 +247,31 @@ func (b *HcBackend) Available() bool {
 		return false
 	}
 	return b.running()
+}
+
+func (b *HcBackend) SocketDown() (bool, map[string]string) {
+	if b.socketDown != nil {
+		if b.socketDown() {
+			return true, map[string]string{"socket_path": b.socket()}
+		}
+		return false, nil
+	}
+	if b.probe != nil {
+		return false, nil
+	}
+	if _, err := exec.LookPath("hc"); err != nil {
+		return false, nil
+	}
+	sock := b.socket()
+	c, err := net.DialTimeout("unix", sock, hcDialTimeout)
+	if err == nil {
+		_ = c.Close()
+		return false, nil
+	}
+	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+		return true, map[string]string{"socket_path": sock}
+	}
+	return false, nil
 }
 
 // ServerRef reopens this core and notices a new one. core_id outlives `hc server restart`, under which

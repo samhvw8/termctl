@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2027-01-02
+* 10:23 **Update**: UnreachableSocketDetector (10m hc outage TTL), RunGCContext cancellation in serve/API, LiveLister GC ratchet test, fix verify:lean in mise.toml, gitignore reports/, commit AGENTS.md note
 * 06:32 **Update**: StopDetector and LiveGC: iTerm2 socket Available(), confirmed-stopped probes (iterm2/tmux), socket-scoped GC, OnlyReferencedBackends, and 30s serve LiveGC
 
 ## 2027-01-01

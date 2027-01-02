@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
@@ -1005,63 +1006,97 @@ func (c *ControlPlane) ArchiveScope(target string) (*ScopeView, error) {
 	return ArchiveScope(c.Registry(), c.Clock, target)
 }
 
-func (c *ControlPlane) discoverLiveSetsFor(only map[string]bool) ([]BackendLiveSet, string) {
+func (c *ControlPlane) discoverLiveSetsFor(ctx context.Context, only map[string]bool) ([]BackendLiveSet, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var sets []BackendLiveSet
 	var labels []string
-	addStopped := func(b term.Backend) {
-		sd, ok := b.(term.StopDetector)
-		if !ok {
-			return
-		}
-		stopped, ref := sd.ConfirmedStopped()
-		if !stopped {
-			return
-		}
+	checkDown := func(b term.Backend) (BackendLiveSet, string, bool) {
 		name := b.Name()
-		sets = append(sets, BackendLiveSet{
-			Name:   name,
-			Prefix: name + ":",
-			Ref:    ref,
-			Live:   map[string]bool{},
-		})
-		labels = append(labels, name+"(stopped)")
-	}
-	addLive := func(b term.Backend) {
-		panes, err := term.ListLive(b)
-		if err != nil {
-			// Skip unreachable backends unless positively confirmed stopped so live panes are never wrongly marked lost.
-			addStopped(b)
-			return
+		if sd, ok := b.(term.StopDetector); ok {
+			if stopped, ref := sd.ConfirmedStopped(); stopped {
+				return BackendLiveSet{
+					Name:   name,
+					Prefix: name + ":",
+					Ref:    ref,
+					Live:   map[string]bool{},
+				}, name + "(stopped)", true
+			}
 		}
-		live := make(map[string]bool, len(panes))
-		for _, p := range panes {
-			live[p.ID] = true
+		if ud, ok := b.(term.UnreachableSocketDetector); ok {
+			if down, ref := ud.SocketDown(); down {
+				return BackendLiveSet{
+					Name:            name,
+					Prefix:          name + ":",
+					Ref:             ref,
+					Live:            map[string]bool{},
+					UnreachableOnly: true,
+				}, name + "(unreachable)", true
+			}
 		}
-		name := b.Name()
-		sets = append(sets, BackendLiveSet{
-			Name:   name,
-			Prefix: name + ":",
-			Ref:    b.ServerRef(),
-			Live:   live,
-		})
-		labels = append(labels, name)
+		return BackendLiveSet{}, "", false
 	}
-	probe := func(b term.Backend) {
+	probeOne := func(b term.Backend) (BackendLiveSet, string, bool) {
+		if b.Available() {
+			panes, err := term.ListLive(b)
+			if err != nil {
+				// Skip unreachable backends unless confirmed stopped or socket-down so live panes are never wrongly marked lost.
+				return checkDown(b)
+			}
+			live := make(map[string]bool, len(panes))
+			for _, p := range panes {
+				live[p.ID] = true
+			}
+			name := b.Name()
+			return BackendLiveSet{
+				Name:   name,
+				Prefix: name + ":",
+				Ref:    b.ServerRef(),
+				Live:   live,
+			}, name, true
+		}
+		return checkDown(b)
+	}
+	type probeResult struct {
+		set   BackendLiveSet
+		label string
+		ok    bool
+	}
+	probe := func(b term.Backend) error {
 		if b == nil {
-			return
+			return nil
 		}
 		if only != nil && !only[b.Name()] {
-			return
+			return nil
 		}
-		if b.Available() {
-			addLive(b)
-		} else {
-			addStopped(b)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ch := make(chan probeResult, 1)
+		go func() {
+			set, label, ok := probeOne(b)
+			ch <- probeResult{set: set, label: label, ok: ok}
+		}()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case r := <-ch:
+			if r.ok {
+				sets = append(sets, r.set)
+				labels = append(labels, r.label)
+			}
+			return nil
 		}
 	}
 	if c.Factory != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
 		if b, err := c.Factory("", nil); err == nil && b != nil {
-			probe(b)
+			if err := probe(b); err != nil {
+				return nil, "", err
+			}
 		}
 	} else if c.ValidateIsolation() == nil {
 		names := term.BackendNames
@@ -1075,6 +1110,9 @@ func (c *ControlPlane) discoverLiveSetsFor(only map[string]bool) ([]BackendLiveS
 			if only != nil && !only[name] {
 				continue
 			}
+			if err := ctx.Err(); err != nil {
+				return nil, "", err
+			}
 			sock := ""
 			if name == "tmux" {
 				sock = c.Socket
@@ -1083,22 +1121,36 @@ func (c *ControlPlane) discoverLiveSetsFor(only map[string]bool) ([]BackendLiveS
 			if err != nil {
 				continue
 			}
-			probe(b)
+			if err := probe(b); err != nil {
+				return nil, "", err
+			}
 		}
 	}
 	label := "retention"
 	if len(labels) > 0 {
 		label = strings.Join(labels, "+")
 	}
-	return sets, label
+	return sets, label, nil
 }
 
 // RunGC executes the 3-stage GC pass across registry, board, and inbox stores.
 func (c *ControlPlane) RunGC(opts GCOptions) (*GCResult, error) {
+	return c.RunGCContext(context.Background(), opts)
+}
+
+// RunGCContext executes the 3-stage GC pass, aborting promptly when ctx is canceled.
+func (c *ControlPlane) RunGCContext(ctx context.Context, opts GCOptions) (*GCResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var sets []BackendLiveSet
 	label := "retention"
 	hasStage23 := opts.ArchiveAfter > 0 || opts.ArchiveSettled || opts.PurgeAfter > 0
 	if !opts.SkipLiveCheck {
+		var err error
 		if opts.OnlyReferencedBackends {
 			d, err := c.Registry().Read()
 			if err != nil {
@@ -1108,17 +1160,29 @@ func (c *ControlPlane) RunGC(opts GCOptions) (*GCResult, error) {
 			if len(refs) == 0 && !hasStage23 {
 				return &GCResult{DryRun: opts.DryRun, Backend: "idle"}, nil
 			}
-			sets, label = c.discoverLiveSetsFor(refs)
+			sets, label, err = c.discoverLiveSetsFor(ctx, refs)
+			if err != nil {
+				return nil, err
+			}
 			if len(sets) == 0 && !hasStage23 {
 				return &GCResult{DryRun: opts.DryRun, Backend: label}, nil
 			}
 		} else {
-			sets, label = c.discoverLiveSetsFor(nil)
+			sets, label, err = c.discoverLiveSetsFor(ctx, nil)
+			if err != nil {
+				return nil, err
+			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	res, err := runRegistryGC(c.Registry(), c.Clock, label, sets, opts)
 	if err != nil {
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return res, err
 	}
 	if opts.PurgeAfter > 0 {
 		cutoff := c.now() - opts.PurgeAfter.Seconds()

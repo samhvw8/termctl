@@ -801,3 +801,81 @@ func TestServerLiveGCPrunesStoppedCoordinator(t *testing.T) {
 		t.Fatalf("server exited with error: %v", err)
 	}
 }
+
+type blockingWebProbeBackend struct {
+	*termtest.Fake
+	name    string
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingWebProbeBackend) Name() string    { return b.name }
+func (b *blockingWebProbeBackend) Available() bool { return true }
+func (b *blockingWebProbeBackend) ListPanes() ([]*term.Pane, error) {
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-b.release
+	return nil, nil
+}
+
+func TestServerLiveGCShutdownCancelsSlowProbe(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	clk := &termtest.Clock{T: 1_700_000_000}
+	now := clk.Now()
+
+	b := &blockingWebProbeBackend{
+		Fake:    termtest.New(nil, nil),
+		name:    "iterm2",
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	defer close(b.release)
+
+	cp := harness.NewControlPlane(dir, "", clk)
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return b, nil }
+	if err := cp.Registry().Update(func(d *harness.Data) error {
+		d.Coordinators = map[string]*harness.Coordinator{
+			"iterm2:slow": {Pane: "iterm2:slow", Started: now - 120},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(Config{
+		Listen:         "127.0.0.1:0",
+		LiveGCInterval: 20 * time.Millisecond,
+	}, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.ListenAndServe(ctx, nil)
+	}()
+
+	select {
+	case <-b.started:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for LiveGC probe to start")
+	}
+
+	start := time.Now()
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("server exited with error: %v", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("server shutdown blocked on slow LiveGC probe")
+	}
+	if time.Since(start) > 500*time.Millisecond {
+		t.Fatalf("shutdown took %v, want <= 500ms", time.Since(start))
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -989,5 +990,37 @@ func TestHcDoesNotImplementStopDetector(t *testing.T) {
 	// so HcBackend must not claim confirmed-stopped from a single socket probe.
 	if _, ok := any(NewHc("")).(StopDetector); ok {
 		t.Fatal("HcBackend must not implement StopDetector (hc server restart keeps terminals alive)")
+	}
+}
+
+func TestHcSocketDown(t *testing.T) {
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "hc"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	sockDir, err := os.MkdirTemp("", "hc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+
+	missingSock := filepath.Join(sockDir, "m.sock")
+	b := NewHc(missingSock)
+	down, ref := b.SocketDown()
+	if !down || ref["socket_path"] != missingSock {
+		t.Fatalf("missing sock: SocketDown() = (%v, %v), want (true, socket_path=%q)", down, ref, missingSock)
+	}
+
+	liveSock := filepath.Join(sockDir, "l.sock")
+	ln, err := net.Listen("unix", liveSock)
+	if err != nil {
+		t.Fatalf("listen unix %q: %v", liveSock, err)
+	}
+	defer ln.Close()
+	bLive := NewHc(liveSock)
+	if down, ref := bLive.SocketDown(); down {
+		t.Fatalf("live sock: SocketDown() = (%v, %v), want (false, nil)", down, ref)
 	}
 }

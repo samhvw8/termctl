@@ -230,19 +230,21 @@ type Coordinator struct {
 	Project string            `json:"project,omitempty"`
 	Note    string            `json:"note,omitempty"`
 	Context string            `json:"context,omitempty"`
-	Started float64           `json:"started"`
-	Unknown Unknown           `json:"-"`
+	Started     float64           `json:"started"`
+	Unreachable float64           `json:"unreachable,omitempty"`
+	Unknown     Unknown           `json:"-"`
 }
 
 // AutoLead marks a pane that auto-promoted to area lead by calling or spawning a worker
 // so hooks keep reminding it to delegate until turned off or pruned by GC.
 type AutoLead struct {
-	Pane    string            `json:"pane"`
-	Ref     map[string]string `json:"ref,omitempty"`
-	Name    string            `json:"name,omitempty"`
-	Project string            `json:"project,omitempty"`
-	Started float64           `json:"started"`
-	Unknown Unknown           `json:"-"`
+	Pane        string            `json:"pane"`
+	Ref         map[string]string `json:"ref,omitempty"`
+	Name        string            `json:"name,omitempty"`
+	Project     string            `json:"project,omitempty"`
+	Started     float64           `json:"started"`
+	Unreachable float64           `json:"unreachable,omitempty"`
+	Unknown     Unknown           `json:"-"`
 }
 
 // Data is the whole registry file, version 3. The version 2 keys ("tasks", "panes", "pending") are gone:

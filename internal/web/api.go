@@ -835,7 +835,7 @@ func (s *Server) handleStateGC(w http.ResponseWriter, r *http.Request, _ string)
 		}
 		purgeAfter = d
 	}
-	res, err := s.cp.RunGC(harness.GCOptions{
+	res, err := s.cp.RunGCContext(r.Context(), harness.GCOptions{
 		DryRun:         req.DryRun,
 		ArchiveAfter:   archiveAfter,
 		PurgeAfter:     purgeAfter,

@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -649,5 +650,286 @@ func TestGCStoppedBackendSocketScopeAndZeroWrite(t *testing.T) {
 	}
 	if d.Coordinators["iterm2:dead-old"] != nil || d.Coordinators["hc:dead-sockA"] != nil {
 		t.Fatalf("expected dead coords pruned, got %+v", d.Coordinators)
+	}
+}
+
+type fakeLiveListerBackend struct {
+	*termtest.Fake
+	name    string
+	liveErr error
+}
+
+func (f *fakeLiveListerBackend) Name() string                      { return f.name }
+func (f *fakeLiveListerBackend) Available() bool                   { return true }
+func (f *fakeLiveListerBackend) ListPanes() ([]*term.Pane, error)  { return nil, nil }
+func (f *fakeLiveListerBackend) ListLive() ([]*term.Pane, error)   { return nil, f.liveErr }
+
+func TestGCUsesListLiveNotListPanes(t *testing.T) {
+	root := t.TempDir()
+	reg := NewRegistry(root)
+	clk := &termtest.Clock{T: 1_700_000_000}
+	now := clk.Now()
+
+	if err := reg.Update(func(d *Data) error {
+		d.Coordinators = map[string]*Coordinator{
+			"hc:t1": {Pane: "hc:t1", Started: now - 120},
+		}
+		d.Leases["l1"] = &Lease{
+			ID: "l1", Pane: "hc:t1", Job: "j1", State: "active", Started: now - 120,
+		}
+		d.Jobs["j1"] = &Job{
+			ID: "j1", Lease: "l1", Title: "active", Status: "running", Started: now - 120,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	regPath := filepath.Join(root, "registry.json")
+	stBefore, err := os.Stat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+
+	b := &fakeLiveListerBackend{
+		Fake:    termtest.New(nil, nil),
+		name:    "hc",
+		liveErr: errors.New("core restarting"),
+	}
+	cp := NewControlPlane(root, "", clk)
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return b, nil }
+	res, err := cp.RunGC(GCOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Changed() {
+		t.Fatalf("ControlPlane.RunGC must use ListLive and prune nothing on restart, got %+v", res)
+	}
+	stAfter, err := os.Stat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stAfter.ModTime().Equal(stBefore.ModTime()) {
+		t.Fatalf("registry.json rewritten on unreachable ListLive: before=%v after=%v", stBefore.ModTime(), stAfter.ModTime())
+	}
+
+	tasks := &Tasks{Backend: b, Reg: reg, Clock: clk}
+	if _, err := tasks.GCWithOpts(GCOptions{}); err == nil || err.Error() != "core restarting" {
+		t.Fatalf("Tasks.GCWithOpts err = %v, want core restarting", err)
+	}
+	d, err := reg.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Coordinators["hc:t1"] == nil || d.Leases["l1"].State != "active" || d.Jobs["j1"].Status != "running" {
+		t.Fatalf("expected all hc records intact, got coords=%+v lease=%+v job=%+v", d.Coordinators, d.Leases["l1"], d.Jobs["j1"])
+	}
+}
+
+type fakeUnreachableBackend struct {
+	*termtest.Fake
+	name    string
+	avail   bool
+	down    bool
+	downRef map[string]string
+}
+
+func (f *fakeUnreachableBackend) Name() string    { return f.name }
+func (f *fakeUnreachableBackend) Available() bool { return f.avail }
+func (f *fakeUnreachableBackend) SocketDown() (bool, map[string]string) {
+	if !f.down {
+		return false, nil
+	}
+	return true, copyMap(f.downRef)
+}
+
+func TestGCProlongedUnreachableSocketWindowAndRecovery(t *testing.T) {
+	root := t.TempDir()
+	reg := NewRegistry(root)
+	clk := &termtest.Clock{T: 1_700_000_000}
+	now := clk.Now()
+
+	sockA := map[string]string{"socket_path": "/tmp/a.sock"}
+	sockB := map[string]string{"socket_path": "/tmp/b.sock"}
+	if err := reg.Update(func(d *Data) error {
+		d.Coordinators = map[string]*Coordinator{
+			"hc:a":     {Pane: "hc:a", Ref: sockA, Started: now - 120},
+			"hc:fresh": {Pane: "hc:fresh", Ref: sockA, Started: now - 10},
+			"hc:b":     {Pane: "hc:b", Ref: sockB, Started: now - 120},
+		}
+		d.Leads = map[string]*AutoLead{
+			"hc:la": {Pane: "hc:la", Ref: sockA, Started: now - 120},
+		}
+		d.Leases["la"] = &Lease{
+			ID: "la", Pane: "hc:wa", Ref: sockA, Job: "ja", State: "active", Started: now - 120,
+		}
+		d.Jobs["ja"] = &Job{
+			ID: "ja", Lease: "la", Title: "job a", Status: "running", Started: now - 120,
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &fakeUnreachableBackend{
+		Fake:    termtest.New(nil, nil),
+		name:    "hc",
+		avail:   false,
+		down:    true,
+		downRef: sockA,
+	}
+	cp := NewControlPlane(root, "", clk)
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return b, nil }
+
+	// Tick 1 (t=0): stamps Unreachable on matching socket_path records, prunes 0.
+	res1, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res1.Changed() || res1.Backend != "hc(unreachable)" {
+		t.Fatalf("tick 1 unexpected result: %+v", res1)
+	}
+	d, err := reg.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Coordinators["hc:a"].Unreachable != now || d.Leads["hc:la"].Unreachable != now || d.Leases["la"].Unreachable != now {
+		t.Fatalf("expected Unreachable=%v stamped on sockA records, got co=%v ld=%v l=%v",
+			now, d.Coordinators["hc:a"].Unreachable, d.Leads["hc:la"].Unreachable, d.Leases["la"].Unreachable)
+	}
+	if d.Coordinators["hc:b"].Unreachable != 0 || d.Coordinators["hc:fresh"].Unreachable != 0 {
+		t.Fatalf("expected sockB and fresh records unstamped, got b=%v fresh=%v",
+			d.Coordinators["hc:b"].Unreachable, d.Coordinators["hc:fresh"].Unreachable)
+	}
+
+	// Tick 2 (t=+30s <= unreachableTTL, hc:fresh still within 60s grace): prunes 0 and skips rewriting registry.json.
+	regPath := filepath.Join(root, "registry.json")
+	stBefore, err := os.Stat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	clk.T += 30
+	res2, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Changed() {
+		t.Fatalf("tick 2 must not prune within TTL, got %+v", res2)
+	}
+	stAfter, err := os.Stat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stAfter.ModTime().Equal(stBefore.ModTime()) {
+		t.Fatalf("registry.json rewritten during intermediate unreachable tick: before=%v after=%v", stBefore.ModTime(), stAfter.ModTime())
+	}
+
+	// Recovery: backend comes back live with panes present -> clears Unreachable=0.
+	bLive := termtest.New([]*term.Pane{
+		{ID: "hc:a"},
+		{ID: "hc:la"},
+		{ID: "hc:wa"},
+	}, nil)
+	bLive.Ref = sockA
+	cp.Factory = func(string, map[string]string) (term.Backend, error) {
+		return &fakeStopBackend{Fake: bLive, name: "hc", avail: true}, nil
+	}
+	if _, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true}); err != nil {
+		t.Fatal(err)
+	}
+	d, err = reg.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Coordinators["hc:a"].Unreachable != 0 || d.Leads["hc:la"].Unreachable != 0 || d.Leases["la"].Unreachable != 0 {
+		t.Fatalf("expected Unreachable cleared on recovery, got co=%v ld=%v l=%v",
+			d.Coordinators["hc:a"].Unreachable, d.Leads["hc:la"].Unreachable, d.Leases["la"].Unreachable)
+	}
+
+	// Prolonged outage: keep hc:fresh inside grace, stamp again, advance past unreachableTTL, verify prune.
+	if err := reg.Update(func(d *Data) error {
+		d.Coordinators["hc:fresh"].Started = clk.Now() - 10
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return b, nil }
+	if _, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true}); err != nil {
+		t.Fatal(err)
+	}
+	clk.T += unreachableTTL + 1
+	if err := reg.Update(func(d *Data) error {
+		d.Coordinators["hc:fresh"].Started = clk.Now() - 10
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resOut, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resOut.PrunedCoordinators != 1 || resOut.PrunedLeads != 1 || resOut.PrunedLeases != 1 || resOut.PrunedJobs != 1 {
+		t.Fatalf("expected sockA records pruned after TTL, got %+v", resOut)
+	}
+	d, err = reg.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Coordinators["hc:a"] != nil || d.Leads["hc:la"] != nil || d.Leases["la"].State != "lost" || d.Jobs["ja"].Status != "lost" {
+		t.Fatalf("expected sockA dead/lost, got co=%v ld=%v l=%+v j=%+v", d.Coordinators["hc:a"], d.Leads["hc:la"], d.Leases["la"], d.Jobs["ja"])
+	}
+	if d.Coordinators["hc:b"] == nil || d.Coordinators["hc:fresh"] == nil {
+		t.Fatalf("expected sockB and fresh records preserved, got %+v", d.Coordinators)
+	}
+}
+
+type blockingProbeBackend struct {
+	*termtest.Fake
+	name    string
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingProbeBackend) Name() string    { return b.name }
+func (b *blockingProbeBackend) Available() bool { return true }
+func (b *blockingProbeBackend) ListPanes() ([]*term.Pane, error) {
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-b.release
+	return nil, nil
+}
+
+func TestRunGCContextCancelsSlowProbe(t *testing.T) {
+	root := t.TempDir()
+	clk := &termtest.Clock{T: 1_700_000_000}
+	b := &blockingProbeBackend{
+		Fake:    termtest.New(nil, nil),
+		name:    "iterm2",
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	defer close(b.release)
+
+	cp := NewControlPlane(root, "", clk)
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return b, nil }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-b.started
+		time.Sleep(30 * time.Millisecond)
+		cancel()
+	}()
+	start := time.Now()
+	_, err := cp.RunGCContext(ctx, GCOptions{})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if elapsed > 250*time.Millisecond {
+		t.Fatalf("RunGCContext took %v to cancel, want <= 250ms", elapsed)
 	}
 }

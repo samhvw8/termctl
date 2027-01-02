@@ -280,7 +280,7 @@ func (s *Server) runAutoGC(ctx context.Context, done chan struct{}) {
 		if arch <= 0 && purge <= 0 {
 			return
 		}
-		_, _ = s.cp.RunGC(harness.GCOptions{
+		_, _ = s.cp.RunGCContext(ctx, harness.GCOptions{
 			SkipLiveCheck: true,
 			ArchiveAfter:  arch,
 			PurgeAfter:    purge,
@@ -313,7 +313,7 @@ func (s *Server) runLiveGC(ctx context.Context, done chan struct{}) {
 	case <-timer.C:
 	}
 	run := func() {
-		_, _ = s.cp.RunGC(harness.GCOptions{
+		_, _ = s.cp.RunGCContext(ctx, harness.GCOptions{
 			OnlyReferencedBackends: true,
 		})
 	}
