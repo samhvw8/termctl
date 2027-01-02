@@ -4,6 +4,144 @@
   "title": "termctl Inbox",
   "palette": [
     {
+      "title": "Termctl: Role & Attach…",
+      "command": "termctl-inbox.role-picker",
+      "group": "Termctl",
+      "words": "role attach promote coordinator sub-coord lead area-lead detach adopt auto-role"
+    },
+    {
+      "title": "Termctl: Move Pane to Another Space…",
+      "command": "termctl-inbox.move-space",
+      "group": "Termctl",
+      "words": "move pane panel space transfer relocate tab"
+    },
+    {
+      "title": "Termctl: Move Pane to Next Space",
+      "command": "termctl-inbox.move-space-next",
+      "group": "Termctl",
+      "words": "move pane panel next space"
+    },
+    {
+      "title": "Termctl: Move Pane to Previous Space",
+      "command": "termctl-inbox.move-space-prev",
+      "group": "Termctl",
+      "words": "move pane panel prev previous space"
+    },
+    {
+      "title": "Termctl: Move Pane to New Space",
+      "command": "termctl-inbox.move-space-new",
+      "group": "Termctl",
+      "words": "move pane panel new space break"
+    },
+    {
+      "title": "Termctl: Make Lead Meta-Coordinator",
+      "command": "termctl-inbox.role-lead",
+      "group": "Termctl",
+      "words": "role lead meta coordinator promote router"
+    },
+    {
+      "title": "Termctl: Make Sub-Coordinator (Under Lead)",
+      "command": "termctl-inbox.role-sub-coord",
+      "group": "Termctl",
+      "words": "role sub-coord sub coordinator promote"
+    },
+    {
+      "title": "Termctl: Make Standalone Coordinator",
+      "command": "termctl-inbox.role-coord",
+      "group": "Termctl",
+      "words": "role standalone coordinator promote"
+    },
+    {
+      "title": "Termctl: Make Area Lead (Same-Folder / Lead)",
+      "command": "termctl-inbox.role-area-lead",
+      "group": "Termctl",
+      "words": "role area lead sub-depth promote attach"
+    },
+    {
+      "title": "Termctl: Attach to Same-Folder Sub-Coordinator",
+      "command": "termctl-inbox.attach-folder",
+      "group": "Termctl",
+      "words": "attach folder repo sub-coord coordinator"
+    },
+    {
+      "title": "Termctl: Attach to Lead Meta-Coordinator",
+      "command": "termctl-inbox.attach-lead",
+      "group": "Termctl",
+      "words": "attach lead meta coordinator router"
+    },
+    {
+      "title": "Termctl: Detach / Turn Off Role",
+      "command": "termctl-inbox.role-off",
+      "group": "Termctl",
+      "words": "role off detach clear coordinator"
+    },
+    {
+      "title": "Termctl: Adopt All Agent Panes in Tab",
+      "command": "termctl-inbox.adopt-tab",
+      "group": "Termctl",
+      "words": "adopt batch tab panes agents team"
+    },
+    {
+      "title": "Termctl: Toggle Auto-Role for Folder",
+      "command": "termctl-inbox.toggle-auto-role",
+      "group": "Termctl",
+      "words": "auto-role toggle folder space hook"
+    },
+    {
+      "title": "Termctl: Jump to Parent Coordinator",
+      "command": "termctl-inbox.jump-parent",
+      "group": "Termctl",
+      "words": "jump parent coordinator supervisor"
+    },
+    {
+      "title": "Termctl: Jump to Lead Coordinator",
+      "command": "termctl-inbox.jump-coord",
+      "group": "Termctl",
+      "words": "jump lead meta coordinator router"
+    },
+    {
+      "title": "Termctl: Jump to Next Pending Ask / Blocked",
+      "command": "termctl-inbox.next-pending",
+      "group": "Termctl",
+      "words": "next pending ask blocked dialog inbox"
+    },
+    {
+      "title": "Termctl: Archive All Settled Tasks",
+      "command": "termctl-inbox.archive-settled",
+      "group": "Termctl",
+      "words": "archive settled done lost tasks cleanup"
+    },
+    {
+      "title": "Termctl: Run State GC",
+      "command": "termctl-inbox.run-gc",
+      "group": "Termctl",
+      "words": "gc cleanup prune dead state"
+    },
+    {
+      "title": "Termctl: Open Router Cockpit",
+      "command": "termctl-inbox.open-router",
+      "group": "Termctl",
+      "words": "router cockpit mission control overview"
+    },
+    {
+      "title": "Termctl: Open Ops Deck",
+      "command": "termctl-inbox.open-ops",
+      "group": "Termctl",
+      "words": "ops deck tasks scopes fleet"
+    },
+    {
+      "title": "Termctl: Open Factory Board",
+      "command": "termctl-inbox.open-factory",
+      "group": "Termctl",
+      "words": "factory board claims specs"
+    },
+    {
+      "title": "Termctl: Sidebar Lens — Auto",
+      "command": "termctl-inbox.lens-auto",
+      "group": "Termctl",
+      "words": "sidebar lens auto adaptive"
+    },
+    {
       "title": "Termctl: Auto-Arrange Tab (Cycle Layout)",
       "command": "termctl-inbox.arrange-cycle",
       "group": "Termctl",
@@ -56,12 +194,6 @@
       "command": "termctl-inbox.toggle-stage",
       "group": "Termctl",
       "words": "stage zoom coordinator focus"
-    },
-    {
-      "title": "Termctl: Open Router Cockpit",
-      "command": "termctl-inbox.open-router",
-      "group": "Termctl",
-      "words": "router cockpit mission control overview"
     }
   ]
 }

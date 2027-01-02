@@ -27,6 +27,8 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 		"termctl-inbox/sse.js",
 		"termctl-inbox/helpers.js",
 		"termctl-inbox/arrange.js",
+		"termctl-inbox/role_dialog.js",
+		"termctl-inbox/move_space.js",
 		"termctl-inbox/views_shared.js",
 		"termctl-inbox/views_workspaces.js",
 		"termctl-inbox/mod.json",
@@ -51,21 +53,50 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 	if err := json.Unmarshal(modRaw, &modMeta); err != nil {
 		t.Fatalf("termctl-inbox/mod.json invalid JSON: %v", err)
 	}
-	foundCycle := false
+	foundCmds := map[string]bool{}
 	for _, pe := range modMeta.Palette {
-		if pe.Command == "termctl-inbox.arrange-cycle" {
-			foundCycle = true
+		foundCmds[pe.Command] = true
+	}
+	for _, wantCmd := range []string{
+		"termctl-inbox.arrange-cycle",
+		"termctl-inbox.role-picker",
+		"termctl-inbox.move-space",
+		"termctl-inbox.move-space-next",
+		"termctl-inbox.move-space-prev",
+		"termctl-inbox.move-space-new",
+		"termctl-inbox.role-lead",
+		"termctl-inbox.role-sub-coord",
+		"termctl-inbox.role-coord",
+		"termctl-inbox.role-area-lead",
+		"termctl-inbox.attach-folder",
+		"termctl-inbox.attach-lead",
+		"termctl-inbox.role-off",
+		"termctl-inbox.adopt-tab",
+		"termctl-inbox.toggle-auto-role",
+		"termctl-inbox.jump-parent",
+		"termctl-inbox.jump-coord",
+		"termctl-inbox.next-pending",
+		"termctl-inbox.archive-settled",
+		"termctl-inbox.run-gc",
+	} {
+		if !foundCmds[wantCmd] {
+			t.Fatalf("termctl-inbox/mod.json missing %s palette entry: %+v", wantCmd, modMeta.Palette)
 		}
 	}
-	if !foundCycle {
-		t.Fatalf("termctl-inbox/mod.json missing termctl-inbox.arrange-cycle palette entry: %+v", modMeta.Palette)
-	}
-	arrangeRaw, err := os.ReadFile(filepath.Join(dir, "termctl-inbox", "arrange.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(arrangeRaw), "setTimeout") {
-		t.Fatal("arrange.js must not use setTimeout in Herdr GPUI runtime; use cx.sleep")
+	for _, jsRel := range []string{
+		"termctl-inbox/arrange.js",
+		"termctl-inbox/role_dialog.js",
+		"termctl-inbox/move_space.js",
+		"termctl-inbox/main.js",
+		"termctl-pane/main.js",
+	} {
+		raw, err := os.ReadFile(filepath.Join(dir, jsRel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "setTimeout") {
+			t.Fatalf("%s must not use setTimeout in Herdr GPUI runtime; use cx.sleep", jsRel)
+		}
 	}
 
 	out.Reset()
@@ -117,6 +148,10 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 		`openWorkspaceTab("factory")`,
 		`openWorkspaceTab("ops")`,
 		`openWorkspaceTab("router")`,
+		"mc-dt-",
+		"treeDrag",
+		"treeDropTarget",
+		"on_window_mouse_up",
 	} {
 		if !strings.Contains(inboxJS, want) {
 			t.Errorf("termctl-inbox JS missing %q", want)

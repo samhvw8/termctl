@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, terminals, spaces, props, run, theme, home, shared, setShared } from "herdr";
+import { panes, terminals, spaces, props, run, theme, home, shared, setShared, openOverlay } from "herdr";
 
 const WORKSPACE_TAB_NAMES = new Set([
   "Ops Deck",
@@ -238,6 +238,19 @@ export default class Pane extends View {
             10,
             true
           )
+            .cursor_pointer()
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              if (hcID) {
+                openOverlay({
+                  mod: "termctl-inbox",
+                  kind: "dialog",
+                  width: 500,
+                  props: { mode: "role-picker", targetPane: hcID, targetFolder: p.cwd || "", targetLabel: name },
+                });
+              }
+            })
+            .tooltip("Configure role, attach, adopt tab, or auto-role")
         )
       )
       .when(isCoordinator && !isLeadRouter && Boolean(coordParent), (el) => {
@@ -252,6 +265,12 @@ export default class Pane extends View {
             9.5,
             false
           )
+            .when(coordParent.startsWith("hc:"), (e2) =>
+              e2.cursor_pointer().tooltip("Jump to parent coordinator").on_click((_e, cx) => {
+                cx.stop_propagation();
+                run("pane.focus", { terminal: coordParent.slice(3) });
+              })
+            )
         );
       })
       .when(isCoordinator && (activeTasksCount > 0 || blockedCount > 0), (el) =>
@@ -404,6 +423,52 @@ export default class Pane extends View {
         )
       )
       .when(st === "done", (el) => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
+      .when(Boolean(hcID) && this.hovered, (el) =>
+        el.child(
+          pill(
+            `ph-move-btn-${pane}`,
+            "Move",
+            background ? t.foreground : t.muted,
+            withAlpha(t.accent, "18", t.hover),
+            9.5,
+            false
+          )
+            .cursor_pointer()
+            .tooltip("Move this pane to another space")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              openOverlay({
+                mod: "termctl-inbox",
+                kind: "dialog",
+                width: 500,
+                props: { mode: "move-space", targetPane: hcID, targetFolder: p.cwd || "", targetLabel: name },
+              });
+            })
+        )
+      )
+      .when(!isCoordinator && Boolean(hcID) && this.hovered, (el) =>
+        el.child(
+          pill(
+            `ph-role-btn-${pane}`,
+            "Role",
+            background ? t.foreground : t.muted,
+            withAlpha(t.accent, "18", t.hover),
+            9.5,
+            false
+          )
+            .cursor_pointer()
+            .tooltip("Assign role or attach to a coordinator")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              openOverlay({
+                mod: "termctl-inbox",
+                kind: "dialog",
+                width: 500,
+                props: { mode: "role-picker", targetPane: hcID, targetFolder: p.cwd || "", targetLabel: name },
+              });
+            })
+        )
+      )
       .when(showLeadJump || showCoordJump, (el) => {
         const jumpColor = background ? t.foreground : (t.ansi3 || t.working || t.accent);
         return el.child(

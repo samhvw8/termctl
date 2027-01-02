@@ -52,6 +52,7 @@ function renderScopeCard(v, t, cx, s, childTasks, paneById, claimedPane, keyPref
   const isActive = s.state === "active";
   const isInactive = !isActive;
   const armed = isActive && v.confirmArchiveScopeId === s.id;
+  const isDraggingThis = Boolean(v.treeDrag && v.treeDrag.kind === "scope" && v.treeDrag.pane === s.pane);
   const fp = paneById[s.pane] || { id: s.pane, harness: s.harness || "agent", title: s.name, folder: s.project };
   return v_flex()
     .gap(4)
@@ -63,10 +64,37 @@ function renderScopeCard(v, t, cx, s, childTasks, paneById, claimedPane, keyPref
         .bg(t.raised)
         .border_1()
         .border_color(s.has_dialog ? (t.red || t.blocked || t.accent) : isInactive ? t.border : t.input)
+        .when(isDraggingThis, (el) => el.opacity(0.55))
         .child(
           h_flex()
             .gap(5)
             .items_center()
+            .when(isActive && Boolean(s.pane), (el) =>
+              el.child(
+                div()
+                  .id(`${keyPrefix}sc-drag-${s.id}`)
+                  .flex_none()
+                  .px(2)
+                  .text_size(11)
+                  .text_color(t.dim)
+                  .cursor_pointer()
+                  .tooltip("Drag onto a coordinator to reparent")
+                  .hover((st) => st.text_color(t.foreground))
+                  .on_mouse_down("left", (_e, cx) => {
+                    cx.stop_propagation();
+                    v.treeDrag = {
+                      kind: "scope",
+                      pane: s.pane,
+                      name: s.name,
+                      currentParent: s.owner || "",
+                      subDepth: s.sub_depth || 0,
+                    };
+                    v.treeDropTarget = null;
+                    cx.notify();
+                  })
+                  .child("⋮⋮")
+              )
+            )
             .child(
               div()
                 .flex_none()
@@ -341,23 +369,85 @@ function renderCoordNode(v, t, cx, c, paneById, claimedPane, claimedScopeIds, vi
     if (s.pane) claimedPane.add(s.pane);
   }
 
+  const drag = v.treeDrag;
+  const isDraggingThis = Boolean(drag && drag.kind === "coord" && drag.pane === c.pane);
+  const canAcceptDrop = Boolean(
+    drag &&
+      c.pane !== drag.pane &&
+      c.pane !== drag.currentParent &&
+      !(drag.kind === "coord" && v.isDescendantCoord(c.pane, drag.pane))
+  );
+  const isDropHovered = canAcceptDrop && v.treeDropTarget === c.pane;
+
   return v_flex()
     .gap(5)
     .child(
       v_flex()
+        .id(`${keyPrefix}mc-card-${depth}-${c.pane}`)
         .p(9)
         .gap(5)
         .rounded(8)
-        .bg(withAlpha(badgeColor, isLead ? "16" : "10", t.raised))
+        .bg(isDropHovered ? withAlpha(badgeColor, "2c", t.raised) : withAlpha(badgeColor, isLead ? "16" : "10", t.raised))
         .border_1()
-        .border_color(badgeColor)
+        .border_color(isDropHovered ? (t.done || t.accent) : badgeColor)
+        .when(isDraggingThis, (el) => el.opacity(0.55))
+        .when(canAcceptDrop, (el) =>
+          el.on_hover((hovered, cx) => {
+            if (hovered) {
+              v.treeDropTarget = c.pane;
+              cx.notify();
+            } else if (v.treeDropTarget === c.pane) {
+              v.treeDropTarget = null;
+              cx.notify();
+            }
+          })
+        )
         .child(
           h_flex()
             .gap(6)
             .items_center()
+            .when(!isLead, (el) =>
+              el.child(
+                div()
+                  .id(`${keyPrefix}mc-drag-${depth}-${c.pane}`)
+                  .flex_none()
+                  .px(2)
+                  .text_size(11)
+                  .text_color(t.dim)
+                  .cursor_pointer()
+                  .tooltip("Drag onto a coordinator to reparent (or drop on Detach zone)")
+                  .hover((st) => st.text_color(t.foreground))
+                  .on_mouse_down("left", (_e, cx) => {
+                    cx.stop_propagation();
+                    v.treeDrag = {
+                      kind: "coord",
+                      pane: c.pane,
+                      name: displayName || c.pane,
+                      currentParent: c.parent || "",
+                    };
+                    v.treeDropTarget = null;
+                    cx.notify();
+                  })
+                  .child("⋮⋮")
+              )
+            )
             .child(div().flex_none().px(5).py(1).rounded(4).bg(badgeColor).text_size(9.5).font_semibold().text_color(t.background).child(badgeText))
             .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.foreground).child(displayName && displayName !== c.pane ? `${displayName} · ${c.pane}` : c.pane))
-            .when(c.pane.startsWith("hc:"), (el) => el.child(btn(t, `${keyPrefix}mc-f-${depth}-${c.pane}`, "→ Jump", isLead, () => v.focusPaneTarget(c.pane))))
+            .when(isDropHovered, (el) =>
+              el.child(
+                div()
+                  .flex_none()
+                  .px(6)
+                  .py(1)
+                  .rounded(4)
+                  .bg(t.done || t.accent)
+                  .text_size(9)
+                  .font_semibold()
+                  .text_color(t.background)
+                  .child("Drop → attach here")
+              )
+            )
+            .when(!isDropHovered && c.pane.startsWith("hc:"), (el) => el.child(btn(t, `${keyPrefix}mc-f-${depth}-${c.pane}`, "→ Jump", isLead, () => v.focusPaneTarget(c.pane))))
         )
         .when(Boolean(c.project) || Boolean(c.parent), (el) =>
           el.child(
@@ -392,6 +482,18 @@ function renderCoordNode(v, t, cx, c, paneById, claimedPane, claimedScopeIds, vi
               el.child(btn(t, `${keyPrefix}mc-n-${depth}-${c.pane}`, "Note", false, (cx) => v.openNotePreview(cx, c.note, `Note: ${displayName}`)))
             )
             .child(btn(t, `${keyPrefix}mc-r-${depth}-${c.pane}`, "Screen", false, (cx) => v.openPanePreview(cx, fp)))
+            .when(Boolean(c.parent), (el) =>
+              el.child(
+                btn(
+                  t,
+                  `${keyPrefix}mc-dt-${depth}-${c.pane}`,
+                  "Detach",
+                  false,
+                  (cx) => v.act(cx, { apiPath: "/api/coordinators/toggle", body: { pane: c.pane, active: true, parent: "" } }),
+                  offline
+                )
+              )
+            )
             .child(
               btn(
                 t,
@@ -476,10 +578,53 @@ function renderFleetTree(v, t, cx, allPanes, opts = {}) {
     }
     if (nodes.length > 0) {
       const gold = t.ansi3 || t.working || t.accent;
+      const drag = v.treeDrag;
+      const rootDropActive = Boolean(drag && drag.kind === "coord" && drag.currentParent);
+      const rootDropHover = rootDropActive && v.treeDropTarget === "__root__";
       sections.push(
         v_flex()
           .gap(6)
-          .child(div().text_size(10.5).font_semibold().text_color(gold).child(`ROUTING TREE (${v.coordinators.length})`))
+          .child(
+            h_flex()
+              .gap(6)
+              .items_center()
+              .child(div().flex_1().text_size(10.5).font_semibold().text_color(gold).child(`ROUTING TREE (${v.coordinators.length})`))
+              .when(Boolean(drag), (el) =>
+                el
+                  .child(div().text_size(9.5).text_color(t.muted).child(`Dragging ${drag.name || drag.pane}`))
+                  .child(
+                    btn(t, `${keyPrefix}drag-cancel`, "Cancel", false, (cx) => {
+                      v.treeDrag = null;
+                      v.treeDropTarget = null;
+                      cx.notify();
+                    })
+                  )
+              )
+          )
+          .when(rootDropActive, (el) =>
+            el.child(
+              div()
+                .id(`${keyPrefix}drop-root-zone`)
+                .p(8)
+                .rounded(7)
+                .border_1()
+                .border_color(rootDropHover ? (t.done || t.accent) : t.input)
+                .bg(rootDropHover ? withAlpha(t.done || t.accent, "24", t.raised) : t.raised)
+                .text_size(10.5)
+                .font_semibold()
+                .text_color(rootDropHover ? (t.done || t.accent) : t.muted)
+                .on_hover((hovered, cx) => {
+                  if (hovered) {
+                    v.treeDropTarget = "__root__";
+                    cx.notify();
+                  } else if (v.treeDropTarget === "__root__") {
+                    v.treeDropTarget = null;
+                    cx.notify();
+                  }
+                })
+                .child("↑ Drop here to Detach to Root")
+            )
+          )
           .children(nodes)
       );
     }

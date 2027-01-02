@@ -924,6 +924,10 @@ export function renderCoordCard(v, t, cx, opts = {}) {
               )
             )
           )
+          .child(btn(t, `${idPrefix}coord-role-btn`, "Role…", false, () => v.openRolePicker(focusedCoord.pane, focusedCoord.project || targetFolder, displayName)))
+          .when(Boolean(focusedCoord.pane && focusedCoord.pane.startsWith("hc:")), (el) =>
+            el.child(btn(t, `${idPrefix}coord-move-btn`, "Move…", false, () => v.openMoveSpacePicker(focusedCoord.pane, focusedCoord.project || targetFolder, displayName)))
+          )
           .when(Boolean(focusedCoord.note), (el) =>
             el.child(btn(t, `${idPrefix}coord-note-btn`, "Note", false, (cx) => v.openNotePreview(cx, focusedCoord.note, `Note: ${displayName}`)))
           )
@@ -1026,6 +1030,10 @@ export function renderCoordCard(v, t, cx, opts = {}) {
                 offline
               )
             )
+            .child(btn(t, `${idPrefix}coord-role-picker-btn`, "Attach…", false, () => v.openRolePicker(focusedHc, targetFolder, focusedLabel)))
+            .when(Boolean(focusedHc.startsWith("hc:")), (el) =>
+              el.child(btn(t, `${idPrefix}coord-move-btn`, "Move…", false, () => v.openMoveSpacePicker(focusedHc, targetFolder, focusedLabel)))
+            )
         )
       )
       .child(
@@ -1126,6 +1134,9 @@ export function renderCoordCard(v, t, cx, opts = {}) {
                 }),
               offline
             )
+          )
+          .when(Boolean(targetPaneId.startsWith("hc:")), (el) =>
+            el.child(btn(t, `${idPrefix}coord-move-btn`, "Move…", false, () => v.openMoveSpacePicker(targetPaneId, targetFolder, focusedLabel)))
           )
       )
     );

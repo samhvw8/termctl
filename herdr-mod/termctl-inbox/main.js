@@ -18,11 +18,15 @@ import {
   shared,
   setShared,
   nextCommand,
+  openOverlay,
+  closeOverlay,
   window as herdrWindow,
   run,
 } from "herdr";
 import { parseEndpoint, openSSE } from "./sse.js";
 import { arrangeFocusedTab } from "./arrange.js";
+import { loadRoleContext, renderRoleDialog } from "./role_dialog.js";
+import { movePaneToSpace, movePaneRelativeSpace, renderMoveSpaceDialog, pickTopMoveTarget } from "./move_space.js";
 import {
   shortPath,
   isHttpUrl,
@@ -83,6 +87,8 @@ export default class TermctlInbox extends View {
     this.confirmArchiveScopeId = null;
     this.confirmArchiveAllTasks = false;
     this.gcNotice = null;
+    this.treeDrag = null;
+    this.treeDropTarget = null;
     this.panelWidth = 0;
     this.showOtherPanes = false;
     this.stageMode = false;
@@ -189,14 +195,152 @@ export default class TermctlInbox extends View {
     });
     this.boardSpecInput.on("submit", (_e, cx) => this.submitBoardPost(cx));
 
+    // Role & attach modal dialog state (initialized once in init()).
+    this.roleCtx = null;
+    this.roleLoading = false;
+    this.roleBusy = false;
+    this.roleErr = null;
+    this.roleAttachSubDepth = 0;
+    this.roleNotify = false;
+    this.roleScopeName = "";
+    this.roleScopeInput = InputState.new({ value: "", placeholder: "Optional scope name (blank = auto)" });
+    this.roleScopeInput.on("change", (_e, cx) => {
+      this.roleScopeName = this.roleScopeInput.value();
+      cx.notify();
+    });
+
+    // Move-pane-to-space modal dialog state (initialized once in init()).
+    this.movePlace = "tab";
+    this.moveFilterText = "";
+    this.moveBusy = false;
+    this.moveErr = null;
+    this.moveFilterInput = InputState.new({ value: "", placeholder: "Filter spaces (or name for new space)..." });
+    this.moveFilterInput.on("change", (_e, cx) => {
+      this.moveFilterText = this.moveFilterInput.value();
+      cx.notify();
+    });
+    this.moveFilterInput.on("submit", async (_e, cx) => {
+      if (this.moveBusy || props()?.mode !== "move-space") return;
+      const p = props() || {};
+      const termAddr = String(p.targetPane || "").replace(/^hc:/, "");
+      const top = pickTopMoveTarget(termAddr, p.targetFolder || "", this.movePlace || "tab", this.moveFilterText || "");
+      if (!top) return;
+      this.moveBusy = true;
+      cx.notify();
+      try {
+        const ok = await movePaneToSpace(cx, { termAddr, targetSpaceId: top.space.id, place: this.movePlace || "tab" });
+        if (ok && p.overlay) {
+          closeOverlay(p.overlay);
+        }
+      } finally {
+        this.moveBusy = false;
+        cx.notify();
+      }
+    });
+
     if (checking()) return;
+
+    if (props()?.mode === "role-picker") {
+      loadRoleContext(this, cx);
+      return;
+    }
+    if (props()?.mode === "move-space") {
+      if (typeof this.moveFilterInput.focus === "function") {
+        this.moveFilterInput.focus();
+      }
+      return;
+    }
 
     this.startCommandLoop(cx);
     this.startStreamLoop(cx);
   }
 
   isDocked() {
-    return !FULL_MODES.has(props()?.mode);
+    const m = props()?.mode;
+    return !FULL_MODES.has(m) && m !== "role-picker" && m !== "move-space";
+  }
+
+  openRolePicker(targetPane, targetFolder, targetLabel) {
+    const f = this.focusedPaneContext();
+    const pane = targetPane || f.focusedHc || "";
+    const folder = targetFolder || (f.focusedPaneInfo && f.focusedPaneInfo.cwd) || (f.foc && f.foc.cwd) || "";
+    const label = targetLabel || (f.focusedPaneInfo && (f.focusedPaneInfo.name || f.focusedPaneInfo.title)) || "";
+    openOverlay({
+      mod: "termctl-inbox",
+      kind: "dialog",
+      width: 500,
+      props: {
+        mode: "role-picker",
+        targetPane: pane,
+        targetFolder: folder,
+        targetLabel: label,
+      },
+    });
+  }
+
+  openMoveSpacePicker(targetPane, targetFolder, targetLabel) {
+    const f = this.focusedPaneContext();
+    const pane = targetPane || f.focusedHc || "";
+    if (!pane || !pane.startsWith("hc:")) {
+      notify({ title: "Move Pane", body: "No focused Herdr terminal pane.", level: "info", timeout: 2200 });
+      return;
+    }
+    const folder = targetFolder || (f.focusedPaneInfo && f.focusedPaneInfo.cwd) || (f.foc && f.foc.cwd) || "";
+    const label = targetLabel || (f.focusedPaneInfo && (f.focusedPaneInfo.name || f.focusedPaneInfo.title)) || pane;
+    openOverlay({
+      mod: "termctl-inbox",
+      kind: "dialog",
+      width: 500,
+      props: {
+        mode: "move-space",
+        targetPane: pane,
+        targetFolder: folder,
+        targetLabel: label,
+      },
+    });
+  }
+
+  async runPaletteRoleAction(cx, path, body, successMsg, openPickerOnAmbiguous = false) {
+    try {
+      if (!this.serverInfo || !this.serverInfo.url) {
+        this.serverInfo = await this.ensureServer();
+      }
+      if (!this.serverInfo || !this.serverInfo.url) {
+        notify({ title: "Termctl", body: "Local serve server is offline.", level: "warning", timeout: 2500 });
+        return;
+      }
+      const headers = this.authHeaders({ "Content-Type": "application/json" });
+      const resp = await fetch(`${this.serverInfo.url}${path}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      });
+      const text = await resp.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch (_) {}
+      if (!resp.ok) {
+        if (openPickerOnAmbiguous && resp.status === 409 && data && data.code === "ambiguous") {
+          this.openRolePicker(body.pane, body.project || "");
+          notify({ title: "Termctl", body: "Multiple coordinators match this folder — choose one.", level: "info", timeout: 2600 });
+          return;
+        }
+        const msg = (data && data.error) || text || `HTTP ${resp.status}`;
+        this.actionErr = msg;
+        notify({ title: "Termctl", body: msg, level: "error", timeout: 3000 });
+        cx.notify();
+        return;
+      }
+      this.actionErr = null;
+      notify({ title: "Termctl", body: successMsg(data), level: "info", timeout: 2400 });
+      await this.refreshSnapshot(cx, this.needFleet());
+    } catch (err) {
+      const msg = String(err && err.message ? err.message : err);
+      this.actionErr = msg;
+      notify({ title: "Termctl", body: msg, level: "error", timeout: 3000 });
+    }
+    cx.notify();
   }
 
   isVisible() {
@@ -398,6 +542,77 @@ export default class TermctlInbox extends View {
       if (base && base !== "~") return base;
     }
     return c.pane || "";
+  }
+
+  isDescendantCoord(candidatePane, ancestorPane) {
+    if (!candidatePane || !ancestorPane) return false;
+    const byPane = new Map();
+    for (const c of this.coordinators || []) {
+      if (c && c.pane) byPane.set(c.pane, c);
+    }
+    const seen = new Set();
+    let cur = candidatePane;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const node = byPane.get(cur);
+      if (!node || !node.parent) return false;
+      if (node.parent === ancestorPane) return true;
+      cur = node.parent;
+    }
+    return false;
+  }
+
+  commitTreeDrop(cx) {
+    const drag = this.treeDrag;
+    const target = this.treeDropTarget;
+    this.treeDrag = null;
+    this.treeDropTarget = null;
+    if (!drag || !target) {
+      if (drag) cx.notify();
+      return;
+    }
+    if (target === "__root__") {
+      if (drag.kind === "coord" && drag.currentParent) {
+        this.act(cx, {
+          apiPath: "/api/coordinators/toggle",
+          body: { pane: drag.pane, active: true, parent: "" },
+          onSuccess: () => {
+            notify({ title: "Termctl", body: `Detached ${drag.name || drag.pane} to root`, level: "info", timeout: 2200 });
+          },
+        });
+      }
+      cx.notify();
+      return;
+    }
+    if (target === drag.pane || target === drag.currentParent) {
+      cx.notify();
+      return;
+    }
+    if (drag.kind === "coord" && this.isDescendantCoord(target, drag.pane)) {
+      notify({ title: "Termctl", body: "Cannot drop a coordinator under its own descendant.", level: "warning", timeout: 2400 });
+      cx.notify();
+      return;
+    }
+    const tgtCoord = (this.coordinators || []).find((c) => c && c.pane === target);
+    const tgtName = tgtCoord ? this.coordDisplayName(tgtCoord) : target;
+    if (drag.kind === "coord") {
+      this.act(cx, {
+        apiPath: "/api/coordinators/toggle",
+        body: { pane: drag.pane, active: true, lead: false, parent: target },
+        onSuccess: () => {
+          notify({ title: "Termctl", body: `Moved ${drag.name || drag.pane} under ${tgtName}`, level: "info", timeout: 2200 });
+        },
+      });
+    } else if (drag.kind === "scope") {
+      this.act(cx, {
+        apiPath: "/api/panes/attach",
+        body: { pane: drag.pane, owner: target, name: drag.name || "", sub_depth: drag.subDepth || 0, force: true },
+        onSuccess: () => {
+          notify({ title: "Termctl", body: `Attached ${drag.name || drag.pane} under ${tgtName}`, level: "info", timeout: 2200 });
+        },
+      });
+    }
+    cx.notify();
   }
 
   focusedPaneContext() {
@@ -664,6 +879,108 @@ export default class TermctlInbox extends View {
           const focusedCoord = focusedHc ? this.coordinators.find((c) => c && c.pane === focusedHc) : null;
           const primary = (focusedCoord && focusedCoord.pane) || (this.primaryCoordinator() && this.primaryCoordinator().pane) || "";
           this.toggleStageMode(cx, primary);
+        } else if (cmd === "role-picker") {
+          this.openRolePicker();
+        } else if (cmd === "move-space") {
+          this.openMoveSpacePicker();
+        } else if (cmd === "move-space-next") {
+          const { focusedHc } = this.focusedPaneContext();
+          await movePaneRelativeSpace(cx, "next", focusedHc);
+        } else if (cmd === "move-space-prev") {
+          const { focusedHc } = this.focusedPaneContext();
+          await movePaneRelativeSpace(cx, "prev", focusedHc);
+        } else if (cmd === "move-space-new") {
+          const { focusedHc, foc, focusedPaneInfo } = this.focusedPaneContext();
+          if (!focusedHc) {
+            notify({ title: "Move Pane", body: "No focused terminal pane.", level: "info", timeout: 2200 });
+          } else {
+            const folder = (focusedPaneInfo && focusedPaneInfo.cwd) || (foc && foc.cwd) || "";
+            await movePaneToSpace(cx, { termAddr: focusedHc, createNewSpace: true, newSpaceFolder: folder });
+          }
+        } else if (cmd === "role-lead" || cmd === "role-sub-coord" || cmd === "role-coord" || cmd === "role-area-lead" || cmd === "role-off") {
+          const { focusedHc, foc, focusedPaneInfo } = this.focusedPaneContext();
+          if (!focusedHc) {
+            notify({ title: "Termctl", body: "No focused terminal pane.", level: "info", timeout: 2200 });
+          } else {
+            const role = cmd.slice("role-".length);
+            const folder = (focusedPaneInfo && focusedPaneInfo.cwd) || (foc && foc.cwd) || "";
+            const body = { pane: focusedHc, role, project: folder };
+            if (role === "area-lead") body.sub_depth = 1;
+            await this.runPaletteRoleAction(
+              cx,
+              "/api/panes/role",
+              body,
+              (r) => role === "off" ? `Cleared role on ${focusedHc}` : `${focusedHc} → ${r?.role || role}`,
+              role === "area-lead"
+            );
+          }
+        } else if (cmd === "attach-folder" || cmd === "attach-lead") {
+          const { focusedHc, foc, focusedPaneInfo } = this.focusedPaneContext();
+          if (!focusedHc) {
+            notify({ title: "Termctl", body: "No focused terminal pane.", level: "info", timeout: 2200 });
+          } else {
+            const to = cmd === "attach-folder" ? "same-folder" : "lead";
+            const folder = (focusedPaneInfo && focusedPaneInfo.cwd) || (foc && foc.cwd) || "";
+            await this.runPaletteRoleAction(
+              cx,
+              "/api/panes/attach",
+              { pane: focusedHc, to, project: folder },
+              (r) => `Attached ${focusedHc} → ${r?.owner_name || r?.owner} (${r?.scope?.name || "scope"})`,
+              cmd === "attach-folder"
+            );
+          }
+        } else if (cmd === "adopt-tab") {
+          const { focusedHc, focusedPaneInfo } = this.focusedPaneContext();
+          if (!focusedHc || !focusedPaneInfo || !focusedPaneInfo.tab) {
+            notify({ title: "Termctl", body: "No active tab to adopt.", level: "info", timeout: 2200 });
+          } else {
+            const siblings = panes()
+              .filter((p) => p && p.tab === focusedPaneInfo.tab && p.terminal && `hc:${p.terminal}` !== focusedHc)
+              .map((p) => `hc:${p.terminal}`);
+            await this.runPaletteRoleAction(
+              cx,
+              "/api/panes/adopt-batch",
+              { owner: focusedHc, panes: siblings },
+              (r) => `Adopted ${Array.isArray(r?.adopted) ? r.adopted.length : 0} pane(s) under ${focusedHc}`
+            );
+          }
+        } else if (cmd === "toggle-auto-role") {
+          const { foc, focusedPaneInfo } = this.focusedPaneContext();
+          const folder = (focusedPaneInfo && focusedPaneInfo.cwd) || (foc && foc.cwd) || "";
+          if (!folder) {
+            notify({ title: "Termctl", body: "No folder detected for focused pane.", level: "info", timeout: 2200 });
+          } else {
+            await this.runPaletteRoleAction(
+              cx,
+              "/api/config/auto-role",
+              { space: folder, toggle: true },
+              (r) => `Auto-role for ${shortPath(folder)}: ${r?.value || "updated"}`
+            );
+          }
+        } else if (cmd === "jump-parent") {
+          const { focusedHc } = this.focusedPaneContext();
+          const coord = focusedHc ? this.coordinators.find((c) => c && c.pane === focusedHc) : null;
+          const scope = focusedHc && !coord ? this.scopes.find((s) => s && s.pane === focusedHc && s.state !== "dropped") : null;
+          const parent = (coord && coord.parent) || (scope && scope.owner) || "";
+          if (parent && parent.startsWith("hc:")) {
+            this.focusPaneTarget(parent);
+          } else {
+            notify({ title: "Termctl", body: "Focused pane has no parent coordinator.", level: "info", timeout: 2200 });
+          }
+        } else if (cmd === "archive-settled") {
+          await this.runPaletteRoleAction(
+            cx,
+            "/api/tasks/archive-settled",
+            {},
+            (r) => `Archived ${Array.isArray(r?.archived) ? r.archived.length : 0} settled task(s)`
+          );
+        } else if (cmd === "run-gc") {
+          await this.runPaletteRoleAction(
+            cx,
+            "/api/state/gc",
+            {},
+            () => "State GC complete"
+          );
         } else if (cmd === "jump-coord") {
           const primary = (this.primaryCoordinator() && this.primaryCoordinator().pane) || "";
           if (primary) this.focusPaneTarget(primary);
@@ -1507,6 +1824,12 @@ export default class TermctlInbox extends View {
   }
 
   render(cx) {
+    if (props()?.mode === "role-picker") {
+      return renderRoleDialog(this, theme(), cx);
+    }
+    if (props()?.mode === "move-space") {
+      return renderMoveSpaceDialog(this, theme(), cx);
+    }
     this.syncWorkspaceTarget(cx);
     if (!checking() && this.pausedByHidden && this.isVisible()) {
       this.startStreamLoop(cx);
@@ -1543,6 +1866,11 @@ export default class TermctlInbox extends View {
       .gap(8)
       .bg(t.background)
       .text_color(t.foreground)
+      .on_window_mouse_up("left", (_e, cx) => {
+        if (this.treeDrag) {
+          this.commitTreeDrop(cx);
+        }
+      })
       .on_size_change((size, cx) => {
         if (size && typeof size.width === "number" && Math.abs(size.width - this.panelWidth) > 4) {
           this.panelWidth = size.width;
