@@ -1,6 +1,9 @@
 # Update Log
 
 ## 2027-01-02
+* 12:41 **Update**: Fixed all Carbon review findings (self-attach guard, cross-backend attach/adopt, pane canonicalization & RequireLive, dual-role cleanup & in-place sub-depth, Rex process cwd/inbox dialogs/reload socket/setup guard, Herdr move_space safety & role_dialog polish) and added Routing Tree Detach + drag-drop reparenting
+* 11:22 **Update**: Polished Herdr role dialog UX (2x2 cards, segmented pills, scrollable lists), added live cross-space pane move (move_space.js + 4 palette commands + pane header Move pill), and added Rex move/break window actions
+* 10:46 **Update**: Added shared role/attach/adopt-batch/auto-role core, HTTP routes, Herdr role dialog + expanded Cmd+Shift+P palette, and Rex termctl.lua plugin (rex-mod)
 * 10:23 **Update**: UnreachableSocketDetector (10m hc outage TTL), RunGCContext cancellation in serve/API, LiveLister GC ratchet test, fix verify:lean in mise.toml, gitignore reports/, commit AGENTS.md note
 * 06:32 **Update**: StopDetector and LiveGC: iTerm2 socket Available(), confirmed-stopped probes (iterm2/tmux), socket-scoped GC, OnlyReferencedBackends, and 30s serve LiveGC
 

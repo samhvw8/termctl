@@ -128,10 +128,19 @@ harness-ops hook config   # print embedded hooks.json for Claude Code or hordo
 
 `herdr-mod layout` reads your own `~/.config/herdr-app/layouts/main.json` read-only and writes a personal `layouts/termctl.json` with `termctl-pane` headers and `termctl-inbox` docked on the right (`360px`). It refuses to overwrite Herdr's shipped layouts (`main`, `terminals`, `win98`) and backs up edited files to `.bak-<unix>` when run with `--force`. `herdr-mod status` checks drift against `main.json` without touching it.
 
-`termctl-inbox` also registers **Command Palette (`Cmd+Shift+P`)** actions (`Termctl: Auto-Arrange Tab (Cycle Layout)`, `Main Left`, `Main Top`, `Tiled Grid`, `Focus Left (70/30)`, `Columns`, `Rows`, `Prioritize Active/Blocked`, `Toggle Stage Mode`, `Open Router Cockpit`) backed by `arrange.js` (`terminal.park` + `terminal.keep` with stranded-terminal recovery). Bind a hotkey in `~/.config/herdr-app/keys.json`:
+`termctl-inbox` also registers **Command Palette (`Cmd+Shift+P`)** actions backed by `arrange.js` (tab layouts: `Auto-Arrange Tab (Cycle Layout)`, `Main Left`, `Main Top`, `Tiled Grid`, `Focus Left (70/30)`, `Columns`, `Rows`, `Prioritize Active/Blocked`), `role_dialog.js` (polished 2×2-card role/attach modal: `Role & Attach…`, `Make Lead Meta-Coordinator`, `Make Sub-Coordinator`, `Make Standalone Coordinator`, `Make Area Lead`, `Attach to Same-Folder Sub-Coordinator`, `Attach to Lead Meta-Coordinator`, `Detach / Turn Off Role`, `Adopt All Agent Panes in Tab`, `Toggle Auto-Role for Folder`), `move_space.js` (live cross-space pane movement: `Move Pane to Another Space…`, `Move Pane to Next Space`, `Move Pane to Previous Space`, `Move Pane to New Space`), and navigation/hygiene (`Jump to Parent Coordinator`, `Jump to Lead Coordinator`, `Jump to Next Pending Ask / Blocked`, `Archive All Settled Tasks`, `Run State GC`, `Toggle Stage Mode`, `Open Router Cockpit`, `Open Ops Deck`, `Open Factory Board`, `Sidebar Lens — Auto`). Bind any command in `~/.config/herdr-app/keys.json`:
 
 ```json
-"ctrl-cmd-l": "termctl-inbox.arrange-cycle"
+"ctrl-cmd-l": "termctl-inbox.arrange-cycle",
+"alt-cmd-r": "termctl-inbox.role-picker",
+"alt-cmd-m": "termctl-inbox.move-space"
+```
+
+For **Rex**, install the embedded Lua command palette plugin (`rex-mod/termctl.lua`):
+
+```sh
+harness-ops rex-mod install --wire --reload   # add --bind for alt+cmd+r/i/g defaults
+harness-ops rex-mod status                    # check install/drift state and init.lua wiring
 ```
 
 Run one global router and any number of workspace sub-coordinators:
@@ -247,10 +256,12 @@ harness-ops inbox <ls|show|reply|dismiss|answer|deny|send>   # list and resolve 
 harness-ops channel <ls|outbox|bind|route|enqueue|replay|drop>   # manage chat bridge threads (chan:<id>), routes, and outbox queue
 harness-ops bridge [--config PATH]                   # run stdio NDJSON / Bun plugins and standalone pane flusher
 harness-ops ui [--tab inbox|board|fleet] [--project D]       # interactive TUI dashboard (alias: tui; adapts to 50-col mobile)
-harness-ops coordinator (on|off|status) [--lead|--no-lead] [--name N] [--parent PANE]   # toggle Lead Router or sub-coordinator mode
+harness-ops coordinator (on|off|status) [--pane TARGET] [--lead|--no-lead] [--name N] [--parent PANE]   # toggle Lead Router or sub-coordinator mode
+harness-ops role <lead|sub-coord|coord|area-lead|off|status|attach|adopt-batch|auto-role> [options]   # shared role/attach/adopt/auto-role CLI
 harness-ops hook (session-start|prompt|post-compact|config) [options]   # zero-IPC 5-tier reminder hook (config prints or writes hooks.json)
 harness-ops serve [ensure|status|stop] [--listen 127.0.0.1:7509] [--token T]   # mobile-first AFK web inbox & singleton SSE daemon
 harness-ops herdr-mod <install|layout|status> [options]  # install mods, generate personal layout from main.json, or check drift
+harness-ops rex-mod <install|status> [options]           # install Rex Lua plugin (termctl.lua), wire init.lua, or check drift
 harness-ops telemetry [--days N] [--limit N] [--json] [--reset]   # summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
 ```
 
