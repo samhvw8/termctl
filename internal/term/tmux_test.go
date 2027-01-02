@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -398,3 +399,91 @@ func TestTmuxMoveBreakSwapArrangeKeepTheProcess(t *testing.T) {
 }
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
+
+func TestTmuxConfirmedStopped(t *testing.T) {
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tmuxPath := filepath.Join(binDir, "tmux")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	sockPath := filepath.Join(dir, "custom.sock")
+	b := &TmuxBackend{SocketPath: sockPath}
+
+	cases := []struct {
+		name    string
+		script  string
+		want    bool
+		wantRef string
+	}{
+		{
+			name:    "no server running",
+			script:  "#!/bin/sh\necho 'no server running on " + sockPath + "' >&2\nexit 1\n",
+			want:    true,
+			wantRef: sockPath,
+		},
+		{
+			name:    "server alive",
+			script:  "#!/bin/sh\necho '0: 1 windows'\nexit 0\n",
+			want:    false,
+			wantRef: "",
+		},
+		{
+			name:    "permission denied",
+			script:  "#!/bin/sh\necho 'error connecting to " + sockPath + " (Operation not permitted)' >&2\nexit 1\n",
+			want:    false,
+			wantRef: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(tmuxPath, []byte(tc.script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stopped, ref := b.ConfirmedStopped()
+			if stopped != tc.want {
+				t.Fatalf("ConfirmedStopped() = (%v, %v), want %v", stopped, ref, tc.want)
+			}
+			if tc.want && ref["socket_path"] != tc.wantRef {
+				t.Fatalf("socket_path = %q, want %q", ref["socket_path"], tc.wantRef)
+			}
+		})
+	}
+
+	// When SocketPath and Socket are empty, $TMUX takes precedence over default.
+	envSockDir := filepath.Join(dir, "env")
+	if err := os.MkdirAll(envSockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	envSock := filepath.Join(envSockDir, "custom-env.sock")
+	if resolved, err := filepath.EvalSymlinks(envSockDir); err == nil {
+		envSock = filepath.Join(resolved, "custom-env.sock")
+	}
+	if err := os.WriteFile(tmuxPath, []byte("#!/bin/sh\necho 'error connecting to "+envSock+" (No such file or directory)' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMUX", envSock+",99999,0")
+	stopped, ref := (&TmuxBackend{}).ConfirmedStopped()
+	if !stopped || ref["socket_path"] != envSock {
+		t.Fatalf("$TMUX ConfirmedStopped() = (%v, %v), want (true, socket_path=%q)", stopped, ref, envSock)
+	}
+
+	// When SocketPath, Socket, and $TMUX are empty, TMUX_TMPDIR/tmux-<uid>/default is used.
+	t.Setenv("TMUX", "")
+	tmpDir := filepath.Join(dir, "tmuxtmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantTmp := tmpDir
+	if resolved, err := filepath.EvalSymlinks(tmpDir); err == nil {
+		wantTmp = resolved
+	}
+	wantDefault := filepath.Join(wantTmp, fmt.Sprintf("tmux-%d", os.Getuid()), "default")
+	t.Setenv("TMUX_TMPDIR", tmpDir)
+	stopped, ref = (&TmuxBackend{}).ConfirmedStopped()
+	if !stopped || ref["socket_path"] != wantDefault {
+		t.Fatalf("default ConfirmedStopped() = (%v, %v), want (true, socket_path=%q)", stopped, ref, wantDefault)
+	}
+}

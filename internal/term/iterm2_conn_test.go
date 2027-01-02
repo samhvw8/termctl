@@ -361,3 +361,65 @@ func TestITerm2ConnectErrorHints(t *testing.T) {
 		})
 	}
 }
+
+func TestITerm2AvailableAndConfirmedStopped(t *testing.T) {
+	t.Parallel()
+
+	// Available respects probe and connect overrides without touching host iTerm2.
+	if !(&ITerm2Backend{probe: func() bool { return true }}).Available() {
+		t.Fatal("expected Available()=true when probe returns true")
+	}
+	if (&ITerm2Backend{probe: func() bool { return false }}).Available() {
+		t.Fatal("expected Available()=false when probe returns false")
+	}
+	if !(&ITerm2Backend{connect: func(context.Context) (itermConn, error) { return nil, nil }}).Available() {
+		t.Fatal("expected Available()=true when connect override is set")
+	}
+
+	// Case 1: socket listening -> never confirmed stopped, even if procRunning says false.
+	b := &ITerm2Backend{
+		probe:       func() bool { return true },
+		procRunning: func() (bool, bool) { return false, true },
+	}
+	if stopped, _ := b.ConfirmedStopped(); stopped {
+		t.Fatal("expected ConfirmedStopped()=false while socket is listening")
+	}
+
+	// Case 2: socket closed + process confirmed absent -> confirmed stopped with empty ref.
+	b = &ITerm2Backend{
+		probe:       func() bool { return false },
+		procRunning: func() (bool, bool) { return false, true },
+	}
+	stopped, ref := b.ConfirmedStopped()
+	if !stopped || ref == nil || len(ref) != 0 {
+		t.Fatalf("ConfirmedStopped() = (%v, %v), want (true, map[])", stopped, ref)
+	}
+
+	// Case 3: socket closed + process still running -> not confirmed stopped.
+	b = &ITerm2Backend{
+		probe:       func() bool { return false },
+		procRunning: func() (bool, bool) { return true, true },
+	}
+	if stopped, _ := b.ConfirmedStopped(); stopped {
+		t.Fatal("expected ConfirmedStopped()=false while iTerm2 process is running")
+	}
+
+	// Case 4: socket closed + process state unknown (e.g. sandboxed pgrep) -> safe-skip.
+	b = &ITerm2Backend{
+		probe:       func() bool { return false },
+		procRunning: func() (bool, bool) { return false, false },
+	}
+	if stopped, _ := b.ConfirmedStopped(); stopped {
+		t.Fatal("expected ConfirmedStopped()=false when process state is unknown")
+	}
+
+	// Connect override never claims stopped.
+	b = &ITerm2Backend{
+		connect:     func(context.Context) (itermConn, error) { return nil, nil },
+		probe:       func() bool { return false },
+		procRunning: func() (bool, bool) { return false, true },
+	}
+	if stopped, _ := b.ConfirmedStopped(); stopped {
+		t.Fatal("expected ConfirmedStopped()=false when connect override is set")
+	}
+}

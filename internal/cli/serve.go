@@ -139,6 +139,7 @@ func (a *App) serveCmd(rest []string, o *Options) error {
 		Webhook:            wh,
 		OnOutboundWake:     wakeFn,
 		AutoGCInterval:     harness.DefaultAutoGCInterval,
+		LiveGCInterval:     harness.DefaultLiveGCInterval,
 		GCArchiveAfterFunc: a.gcArchiveAfter,
 		GCPurgeAfterFunc:   a.gcPurgeAfter,
 	}, cp)

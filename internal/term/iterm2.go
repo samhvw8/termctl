@@ -6,20 +6,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	api "github.com/samhvw8/termctl/internal/iterm2api"
 	"google.golang.org/protobuf/proto"
 )
 
 const (
-	itermApp   = "/Applications/iTerm.app"
-	labelVar   = "user.agent"
-	apiTimeout = CallTimeout // a stalled API call must fail, not hang every caller
+	itermApp         = "/Applications/iTerm.app"
+	labelVar         = "user.agent"
+	apiTimeout       = CallTimeout // a stalled API call must fail, not hang every caller
+	itermDialTimeout = 500 * time.Millisecond
 	// itermTitleComponentSessionName is the "Title Components" bitmask (KEY_TITLE_COMPONENTS) for
 	// showing the session name only: iTermTitleComponentsSessionName = 1 << 0 in iTerm2's
 	// sources/Settings/Profiles/ITAddressBookMgr.h (and TitleComponents.SESSION_NAME = 1 << 0 in
@@ -75,12 +80,17 @@ type itermConn interface {
 
 // ITerm2Backend keeps one websocket open and opens a new one after a call broke it.
 type ITerm2Backend struct {
-	mu      sync.Mutex
-	client  itermConn
-	connect func(ctx context.Context) (itermConn, error) // tests; nil connects to iTerm2
+	mu          sync.Mutex
+	client      itermConn
+	connect     func(ctx context.Context) (itermConn, error) // tests; nil connects to iTerm2
+	probe       func() bool                                  // tests; stands in for socketListening
+	procRunning func() (running bool, known bool)            // tests; stands in for iterm2ProcessRunning
 }
 
-var _ Decorator = (*ITerm2Backend)(nil)
+var (
+	_ Decorator    = (*ITerm2Backend)(nil)
+	_ StopDetector = (*ITerm2Backend)(nil)
+)
 
 var (
 	itermOnce sync.Once
@@ -102,9 +112,77 @@ func selfNative() string {
 	return s
 }
 
+func (b *ITerm2Backend) socketListening() bool {
+	if b.probe != nil {
+		return b.probe()
+	}
+	path, err := api.SocketPath()
+	if err != nil {
+		return false
+	}
+	c, err := net.DialTimeout("unix", path, itermDialTimeout)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+func iterm2ProcessRunning() (running bool, known bool) {
+	if runtime.GOOS != "darwin" {
+		return false, false
+	}
+	if os.Getenv("IT2_APP_PATH") != "" {
+		return false, false
+	}
+	if s := os.Getenv("IT2_SUITE"); s != "" && s != "iTerm2" {
+		return false, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "pgrep", "-x", "iTerm2")
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return true, true
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 && len(bytes.TrimSpace(stdout.Bytes())) == 0 && len(bytes.TrimSpace(stderr.Bytes())) == 0 {
+		return false, true
+	}
+	return false, false
+}
+
 func (b *ITerm2Backend) Available() bool {
-	_, err := os.Stat(itermApp)
-	return err == nil && (selfNative() != "" || os.Getenv("ITERM2_COOKIE") != "")
+	if b.probe != nil {
+		return b.probe()
+	}
+	if b.connect != nil {
+		return true
+	}
+	if _, err := os.Stat(itermApp); err != nil {
+		return false
+	}
+	return b.socketListening()
+}
+
+func (b *ITerm2Backend) ConfirmedStopped() (bool, map[string]string) {
+	if b.connect != nil {
+		return false, nil
+	}
+	if b.socketListening() {
+		return false, nil
+	}
+	procFn := b.procRunning
+	if procFn == nil {
+		procFn = iterm2ProcessRunning
+	}
+	if running, known := procFn(); known && !running {
+		return true, map[string]string{}
+	}
+	return false, nil
 }
 
 func (b *ITerm2Backend) ServerRef() map[string]string { return map[string]string{} }

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/samhvw8/termctl/internal/harness"
+	"github.com/samhvw8/termctl/internal/term"
 	"github.com/samhvw8/termctl/internal/termtest"
 )
 
@@ -715,5 +716,88 @@ func TestArchiveAndGCEndpointsAndAutoGC(t *testing.T) {
 	}
 	if b.Has("close", p.ID) {
 		t.Fatalf("API archive/GC must never close live panes")
+	}
+}
+
+type stoppedWebBackend struct {
+	*termtest.Fake
+	name string
+}
+
+func (s *stoppedWebBackend) Name() string                      { return s.name }
+func (s *stoppedWebBackend) Available() bool                   { return false }
+func (s *stoppedWebBackend) ConfirmedStopped() (bool, map[string]string) { return true, map[string]string{} }
+
+func TestServerLiveGCPrunesStoppedCoordinator(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	clk := &termtest.Clock{T: 1_700_000_000}
+	now := clk.Now()
+
+	cp := harness.NewControlPlane(dir, "", clk)
+	cp.Factory = func(string, map[string]string) (term.Backend, error) {
+		return &stoppedWebBackend{Fake: termtest.New(nil, nil), name: "iterm2"}, nil
+	}
+	if err := cp.Registry().Update(func(d *harness.Data) error {
+		d.Coordinators = map[string]*harness.Coordinator{
+			"iterm2:dead1": {Pane: "iterm2:dead1", Started: now - 120},
+			"hc:keep1":     {Pane: "hc:keep1", Started: now - 120},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(Config{
+		Listen:         "127.0.0.1:0",
+		LiveGCInterval: 40 * time.Millisecond,
+	}, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.ListenAndServe(ctx, nil)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		d, err := cp.Registry().Read()
+		if err == nil && d.Coordinators["iterm2:dead1"] == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	d, err := cp.Registry().Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Coordinators["iterm2:dead1"] != nil {
+		t.Fatalf("expected LiveGC to prune dead coordinator iterm2:dead1")
+	}
+	if d.Coordinators["hc:keep1"] == nil {
+		t.Fatalf("expected LiveGC to keep unrelated coordinator hc:keep1")
+	}
+
+	// Subsequent clean ticks must not rewrite registry.json.
+	regPath := filepath.Join(dir, "registry.json")
+	stBefore, err := os.Stat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(120 * time.Millisecond)
+	stAfter, err := os.Stat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stAfter.ModTime().Equal(stBefore.ModTime()) {
+		t.Fatalf("registry.json rewritten on clean LiveGC ticks: before=%v after=%v", stBefore.ModTime(), stAfter.ModTime())
+	}
+
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatalf("server exited with error: %v", err)
 	}
 }

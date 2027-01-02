@@ -61,6 +61,7 @@ type Config struct {
 	Webhook            WebhookForwarder
 	OnOutboundWake     func()
 	AutoGCInterval     time.Duration        // 0 disables background retention GC
+	LiveGCInterval     time.Duration        // 0 disables background Stage-1 live-pane liveness GC
 	GCArchiveAfterFunc func() time.Duration // nil uses harness.DefaultGCArchiveAfter; returning 0 disables auto-archive
 	GCPurgeAfterFunc   func() time.Duration // nil uses harness.DefaultGCPurgeAfter; returning 0 disables purge
 }
@@ -133,15 +134,22 @@ func (s *Server) ListenAndServe(ctx context.Context, onBound func(addr string)) 
 		onBound(ln.Addr().String())
 	}
 	gcCtx, gcCancel := context.WithCancel(ctx)
-	var autoGCDone chan struct{}
+	var autoGCDone, liveGCDone chan struct{}
 	if s.cfg.AutoGCInterval > 0 {
 		autoGCDone = make(chan struct{})
 		go s.runAutoGC(gcCtx, autoGCDone)
+	}
+	if s.cfg.LiveGCInterval > 0 {
+		liveGCDone = make(chan struct{})
+		go s.runLiveGC(gcCtx, liveGCDone)
 	}
 	defer func() {
 		gcCancel()
 		if autoGCDone != nil {
 			<-autoGCDone
+		}
+		if liveGCDone != nil {
+			<-liveGCDone
 		}
 	}()
 	srv := &http.Server{
@@ -280,6 +288,37 @@ func (s *Server) runAutoGC(ctx context.Context, done chan struct{}) {
 	}
 	run()
 	ticker := time.NewTicker(s.cfg.AutoGCInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
+}
+
+func (s *Server) runLiveGC(ctx context.Context, done chan struct{}) {
+	defer close(done)
+	delay := 5 * time.Second
+	if s.cfg.LiveGCInterval < delay {
+		delay = s.cfg.LiveGCInterval
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	run := func() {
+		_, _ = s.cp.RunGC(harness.GCOptions{
+			OnlyReferencedBackends: true,
+		})
+	}
+	run()
+	ticker := time.NewTicker(s.cfg.LiveGCInterval)
 	defer ticker.Stop()
 	for {
 		select {

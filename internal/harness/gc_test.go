@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -450,5 +452,202 @@ func TestGCDryRunExactParityAndFindJobByID(t *testing.T) {
 	}
 	if dAfter.Leases["lexit"].State != "ended" {
 		t.Fatalf("expected exited lease to become ended, got %s", dAfter.Leases["lexit"].State)
+	}
+}
+
+type fakeStopBackend struct {
+	*termtest.Fake
+	name       string
+	avail      bool
+	listErr    error
+	stopped    bool
+	stoppedRef map[string]string
+	listCalls  int
+	stopCalls  int
+}
+
+func (f *fakeStopBackend) Name() string {
+	if f.name != "" {
+		return f.name
+	}
+	return f.Fake.Name()
+}
+
+func (f *fakeStopBackend) Available() bool { return f.avail }
+
+func (f *fakeStopBackend) ListPanes() ([]*term.Pane, error) {
+	f.listCalls++
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.Fake.ListPanes()
+}
+
+func (f *fakeStopBackend) ConfirmedStopped() (bool, map[string]string) {
+	f.stopCalls++
+	if !f.stopped {
+		return false, nil
+	}
+	return true, copyMap(f.stoppedRef)
+}
+
+func TestGCStoppedBackendSocketScopeAndZeroWrite(t *testing.T) {
+	root := t.TempDir()
+	reg := NewRegistry(root)
+	clk := &termtest.Clock{T: 1_700_000_000}
+	now := clk.Now()
+
+	if err := reg.Update(func(d *Data) error {
+		d.Coordinators = map[string]*Coordinator{
+			"iterm2:dead-old": {Pane: "iterm2:dead-old", Started: now - 120},
+			"iterm2:fresh":    {Pane: "iterm2:fresh", Started: now - 10},
+			"hc:dead-sockA": {
+				Pane: "hc:dead-sockA", Started: now - 120,
+				Ref: map[string]string{"socket_path": "/tmp/a.sock"},
+			},
+			"hc:live-sockB": {
+				Pane: "hc:live-sockB", Started: now - 120,
+				Ref: map[string]string{"socket_path": "/tmp/b.sock"},
+			},
+		}
+		d.Leads = map[string]*AutoLead{
+			"iterm2:lead-old": {Pane: "iterm2:lead-old", Started: now - 120},
+		}
+		d.Leases["lold"] = &Lease{
+			ID: "lold", Pane: "iterm2:worker-old", Job: "jold", State: "active", Started: now - 120,
+		}
+		d.Jobs["jold"] = &Job{
+			ID: "jold", Lease: "lold", Title: "old", Status: "running", Started: now - 120,
+		}
+		d.Created = map[string]*CreatedPane{
+			"iterm2:created-old": {CreatedAt: now - 120},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Confirmed-stopped iterm2 prunes stale coords, leads, leases, jobs, and created panes past grace period.
+	itStop := &fakeStopBackend{
+		Fake:       termtest.New(nil, nil),
+		name:       "iterm2",
+		avail:      false,
+		stopped:    true,
+		stoppedRef: map[string]string{},
+	}
+	cp := NewControlPlane(root, "", clk)
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return itStop, nil }
+	res, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PrunedCoordinators != 1 || res.PrunedLeads != 1 || res.PrunedLeases != 1 || res.PrunedJobs != 1 || res.PurgedCreated != 1 {
+		t.Fatalf("unexpected iterm2 stopped GC result: %+v", res)
+	}
+	if res.Backend != "iterm2(stopped)" {
+		t.Fatalf("backend label = %q, want iterm2(stopped)", res.Backend)
+	}
+
+	// 2. Subsequent clean pass skips writing registry.json (same modtime).
+	regPath := filepath.Join(root, "registry.json")
+	stBefore, err := os.Stat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	res2, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Changed() {
+		t.Fatalf("expected no changes on second GC pass, got %+v", res2)
+	}
+	stAfter, err := os.Stat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stAfter.ModTime().Equal(stBefore.ModTime()) {
+		t.Fatalf("registry.json rewritten on no-op GC: before=%v after=%v", stBefore.ModTime(), stAfter.ModTime())
+	}
+
+	// 3. Socket-scoped stopped hc only prunes matching socket_path.
+	hcStop := &fakeStopBackend{
+		Fake:       termtest.New(nil, nil),
+		name:       "hc",
+		avail:      false,
+		stopped:    true,
+		stoppedRef: map[string]string{"socket_path": "/tmp/a.sock"},
+	}
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return hcStop, nil }
+	resHC, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resHC.PrunedCoordinators != 1 || !reflect.DeepEqual(resHC.CoordinatorPanes, []string{"hc:dead-sockA"}) {
+		t.Fatalf("expected only hc:dead-sockA pruned, got %+v", resHC)
+	}
+
+	// 4. Transient ListPanes failure with ConfirmedStopped()==false prunes nothing.
+	hcTransient := &fakeStopBackend{
+		Fake:    termtest.New(nil, nil),
+		name:    "hc",
+		avail:   true,
+		listErr: errors.New("temporary timeout"),
+		stopped: false,
+	}
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return hcTransient, nil }
+	resTrans, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resTrans.Changed() {
+		t.Fatalf("transient error must not prune anything, got %+v", resTrans)
+	}
+
+	// 5. Empty ServerRef() from a transient failure must never wildcard socketed records.
+	hcEmptyRef := &fakeStopBackend{
+		Fake:    termtest.New(nil, nil),
+		name:    "hc",
+		avail:   true,
+		stopped: false,
+	}
+	hcEmptyRef.Fake.Ref = map[string]string{}
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return hcEmptyRef, nil }
+	resEmpty, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resEmpty.Changed() {
+		t.Fatalf("empty ServerRef must not wildcard socketed records, got %+v", resEmpty)
+	}
+
+	// 6. OnlyReferencedBackends skips unreferenced backend completely.
+	tmuxUnref := &fakeStopBackend{
+		Fake:    termtest.New(nil, nil),
+		name:    "tmux",
+		avail:   true,
+		stopped: false,
+	}
+	cp.Factory = func(string, map[string]string) (term.Backend, error) { return tmuxUnref, nil }
+	resSkip, err := cp.RunGC(GCOptions{OnlyReferencedBackends: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tmuxUnref.listCalls != 0 || tmuxUnref.stopCalls != 0 {
+		t.Fatalf("expected unreferenced tmux skipped, got listCalls=%d stopCalls=%d", tmuxUnref.listCalls, tmuxUnref.stopCalls)
+	}
+	if resSkip.Changed() {
+		t.Fatalf("unexpected change: %+v", resSkip)
+	}
+
+	d, err := reg.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Coordinators["iterm2:fresh"] == nil || d.Coordinators["hc:live-sockB"] == nil {
+		t.Fatalf("expected fresh and other-socket coords preserved, got %+v", d.Coordinators)
+	}
+	if d.Coordinators["iterm2:dead-old"] != nil || d.Coordinators["hc:dead-sockA"] != nil {
+		t.Fatalf("expected dead coords pruned, got %+v", d.Coordinators)
 	}
 }

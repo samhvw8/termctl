@@ -1005,39 +1005,33 @@ func (c *ControlPlane) ArchiveScope(target string) (*ScopeView, error) {
 	return ArchiveScope(c.Registry(), c.Clock, target)
 }
 
-func (c *ControlPlane) discoverLiveSets() ([]BackendLiveSet, string) {
-	var backends []term.Backend
-	if c.Factory != nil {
-		if b, err := c.Factory("", nil); err == nil && b != nil {
-			backends = append(backends, b)
-		}
-	} else if c.ValidateIsolation() == nil {
-		names := term.BackendNames
-		if c.Backend != "" {
-			names = []string{c.Backend}
-		}
-		for _, name := range names {
-			if name == "ghostty" {
-				continue
-			}
-			sock := ""
-			if name == "tmux" {
-				sock = c.Socket
-			}
-			b, err := term.Make(name, sock, "")
-			if err != nil || !b.Available() {
-				continue
-			}
-			backends = append(backends, b)
-		}
-	}
+func (c *ControlPlane) discoverLiveSetsFor(only map[string]bool) ([]BackendLiveSet, string) {
 	var sets []BackendLiveSet
 	var labels []string
-	for _, b := range backends {
-		panes, err := b.ListPanes()
+	addStopped := func(b term.Backend) {
+		sd, ok := b.(term.StopDetector)
+		if !ok {
+			return
+		}
+		stopped, ref := sd.ConfirmedStopped()
+		if !stopped {
+			return
+		}
+		name := b.Name()
+		sets = append(sets, BackendLiveSet{
+			Name:   name,
+			Prefix: name + ":",
+			Ref:    ref,
+			Live:   map[string]bool{},
+		})
+		labels = append(labels, name+"(stopped)")
+	}
+	addLive := func(b term.Backend) {
+		panes, err := term.ListLive(b)
 		if err != nil {
-			// Skip unreachable backends so live panes are never wrongly marked lost.
-			continue
+			// Skip unreachable backends unless positively confirmed stopped so live panes are never wrongly marked lost.
+			addStopped(b)
+			return
 		}
 		live := make(map[string]bool, len(panes))
 		for _, p := range panes {
@@ -1052,6 +1046,46 @@ func (c *ControlPlane) discoverLiveSets() ([]BackendLiveSet, string) {
 		})
 		labels = append(labels, name)
 	}
+	probe := func(b term.Backend) {
+		if b == nil {
+			return
+		}
+		if only != nil && !only[b.Name()] {
+			return
+		}
+		if b.Available() {
+			addLive(b)
+		} else {
+			addStopped(b)
+		}
+	}
+	if c.Factory != nil {
+		if b, err := c.Factory("", nil); err == nil && b != nil {
+			probe(b)
+		}
+	} else if c.ValidateIsolation() == nil {
+		names := term.BackendNames
+		if c.Backend != "" {
+			names = []string{c.Backend}
+		}
+		for _, name := range names {
+			if name == "ghostty" {
+				continue
+			}
+			if only != nil && !only[name] {
+				continue
+			}
+			sock := ""
+			if name == "tmux" {
+				sock = c.Socket
+			}
+			b, err := term.Make(name, sock, "")
+			if err != nil {
+				continue
+			}
+			probe(b)
+		}
+	}
 	label := "retention"
 	if len(labels) > 0 {
 		label = strings.Join(labels, "+")
@@ -1063,8 +1097,24 @@ func (c *ControlPlane) discoverLiveSets() ([]BackendLiveSet, string) {
 func (c *ControlPlane) RunGC(opts GCOptions) (*GCResult, error) {
 	var sets []BackendLiveSet
 	label := "retention"
+	hasStage23 := opts.ArchiveAfter > 0 || opts.ArchiveSettled || opts.PurgeAfter > 0
 	if !opts.SkipLiveCheck {
-		sets, label = c.discoverLiveSets()
+		if opts.OnlyReferencedBackends {
+			d, err := c.Registry().Read()
+			if err != nil {
+				return nil, err
+			}
+			refs := referencedBackends(d, c.now())
+			if len(refs) == 0 && !hasStage23 {
+				return &GCResult{DryRun: opts.DryRun, Backend: "idle"}, nil
+			}
+			sets, label = c.discoverLiveSetsFor(refs)
+			if len(sets) == 0 && !hasStage23 {
+				return &GCResult{DryRun: opts.DryRun, Backend: label}, nil
+			}
+		} else {
+			sets, label = c.discoverLiveSetsFor(nil)
+		}
 	}
 	res, err := runRegistryGC(c.Registry(), c.Clock, label, sets, opts)
 	if err != nil {

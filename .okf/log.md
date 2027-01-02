@@ -1,5 +1,8 @@
 # Update Log
 
+## 2027-01-02
+* 06:32 **Update**: StopDetector and LiveGC: iTerm2 socket Available(), confirmed-stopped probes (iterm2/tmux), socket-scoped GC, OnlyReferencedBackends, and 30s serve LiveGC
+
 ## 2027-01-01
 * 23:56 **Update**: Add Herdr Cmd+Shift+P palette and ctrl-cmd-l auto-arrange commands in termctl-inbox/arrange.js (architecture/factory-and-inbox.md, playbooks/afk-web-inbox.md)
 * 23:40 **Update**: Add automatic caller role promotion (`AutoLead`, `Coordinator.Auto`), `auto-role` opt-out (`TERMCTL_AUTO_ROLE`, `.termctl.toml`, `config space`, global `auto-role`), and fix all 12 Carbon review findings (reused pane ID / Herdr `core_id` isolation, TOML section round-trip, peer/mixed-ancestor/`--reuse` guards, symlink/root/comment parsing, phantom notes, zero-churn `errSkipWrite`) (architecture/tasks.md)

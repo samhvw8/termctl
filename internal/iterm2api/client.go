@@ -28,7 +28,8 @@ type Client struct {
 	next int64
 }
 
-func socketPath() (string, error) {
+// SocketPath returns the unix socket path iTerm2 listens on.
+func SocketPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -95,7 +96,7 @@ func requestCookie(ctx context.Context, name string) (string, string, error) {
 
 // Connect opens the API. A cookie from the environment is tried first, then a fresh one.
 func Connect(ctx context.Context, name string) (*Client, error) {
-	path, err := socketPath()
+	path, err := SocketPath()
 	if err != nil {
 		return nil, err
 	}

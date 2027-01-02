@@ -17,6 +17,7 @@ const (
 	DefaultGCArchiveAfter = 7 * 24 * time.Hour
 	DefaultGCPurgeAfter   = 30 * 24 * time.Hour
 	DefaultAutoGCInterval = 6 * time.Hour
+	DefaultLiveGCInterval = 30 * time.Second
 )
 
 // GCOptions configures the 3-stage GC pass:
@@ -25,11 +26,12 @@ const (
 //  3. Purge closed jobs, dropped scopes, orphaned old notices, unreferenced ended leases, stale CreatedPane entries,
 //     done board items, and resolved asks older than PurgeAfter.
 type GCOptions struct {
-	DryRun         bool
-	ArchiveAfter   time.Duration // 0 disables age-based auto-archive
-	PurgeAfter     time.Duration // 0 disables age-based purge
-	ArchiveSettled bool          // archive all settled tasks (done/lost) and unbound scopes regardless of age
-	SkipLiveCheck  bool          // true for zero-IPC background retention GC
+	DryRun                 bool
+	ArchiveAfter           time.Duration // 0 disables age-based auto-archive
+	PurgeAfter             time.Duration // 0 disables age-based purge
+	ArchiveSettled         bool          // archive all settled tasks (done/lost) and unbound scopes regardless of age
+	SkipLiveCheck          bool          // true for zero-IPC background retention GC
+	OnlyReferencedBackends bool          // probe only backends with eligible records past gcGraceSeconds
 }
 
 // DefaultGCOptions returns the default retention GC settings (7d archive, 30d purge).
@@ -63,6 +65,60 @@ type GCResult struct {
 	PurgedNotices      int      `json:"purged_notices,omitempty"`
 	PurgedBoard        int      `json:"purged_board,omitempty"`
 	PurgedInbox        int      `json:"purged_inbox,omitempty"`
+}
+
+// Changed reports whether GC modified (or in dry-run, would modify) any record.
+func (r *GCResult) Changed() bool {
+	if r == nil {
+		return false
+	}
+	return r.PrunedLeases > 0 || r.PrunedJobs > 0 ||
+		r.PrunedCoordinators > 0 || r.PrunedLeads > 0 ||
+		r.ArchivedJobs > 0 || r.ArchivedScopes > 0 ||
+		r.PurgedJobs > 0 || r.PurgedLeases > 0 ||
+		r.PurgedScopes > 0 || r.PurgedCreated > 0 ||
+		r.PurgedNotices > 0 || r.PurgedBoard > 0 ||
+		r.PurgedInbox > 0
+}
+
+func gcRefMatches(stored, bsRef map[string]string) bool {
+	if stored["socket_path"] != "" && stored["socket_path"] != bsRef["socket_path"] {
+		return false
+	}
+	return envMatchesRef(stored, bsRef)
+}
+
+func referencedBackends(d *Data, now float64) map[string]bool {
+	out := make(map[string]bool)
+	if d == nil {
+		return out
+	}
+	add := func(pane string) {
+		if prefix, _, ok := strings.Cut(pane, ":"); ok && prefix != "" {
+			out[prefix] = true
+		}
+	}
+	for pane, co := range d.Coordinators {
+		if co != nil && now-co.Started > gcGraceSeconds {
+			add(pane)
+		}
+	}
+	for pane, ld := range d.Leads {
+		if ld != nil && now-ld.Started > gcGraceSeconds {
+			add(pane)
+		}
+	}
+	for _, l := range d.Leases {
+		if l != nil && l.State == "active" && now-l.Started > gcGraceSeconds {
+			add(l.Pane)
+		}
+	}
+	for pane, cp := range d.Created {
+		if cp == nil || now-cp.CreatedAt > gcGraceSeconds {
+			add(pane)
+		}
+	}
+	return out
 }
 
 // BackendLiveSet holds the live pane IDs discovered on one backend/server ref.
@@ -144,7 +200,7 @@ func (t *Tasks) GCWithOpts(opts GCOptions) (*GCResult, error) {
 	var sets []BackendLiveSet
 	backendName := "retention"
 	if !opts.SkipLiveCheck && t.Backend != nil {
-		panes, err := t.Backend.ListPanes()
+		panes, err := term.ListLive(t.Backend)
 		if err != nil {
 			return nil, err
 		}
@@ -253,7 +309,7 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 					if l == nil || l.State != "active" {
 						continue
 					}
-					if !strings.HasPrefix(l.Pane, bs.Prefix) || !envMatchesRef(l.Ref, bs.Ref) {
+					if !strings.HasPrefix(l.Pane, bs.Prefix) || !gcRefMatches(l.Ref, bs.Ref) {
 						continue
 					}
 					if bs.Live[l.Pane] {
@@ -302,6 +358,9 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 					if !strings.HasPrefix(pane, bs.Prefix) {
 						return false
 					}
+					if ref["socket_path"] != "" && ref["socket_path"] != bs.Ref["socket_path"] {
+						return false
+					}
 					if ref["core_id"] != "" && bs.Ref["core_id"] != "" {
 						return ref["core_id"] == bs.Ref["core_id"] && !bs.Live[pane]
 					}
@@ -345,7 +404,7 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 						res.PurgedCreated++
 						continue
 					}
-					if !strings.HasPrefix(pane, bs.Prefix) || !envMatchesRef(cp.Ref, bs.Ref) {
+					if !strings.HasPrefix(pane, bs.Prefix) || !gcRefMatches(cp.Ref, bs.Ref) {
 						continue
 					}
 					if bs.Live[pane] {
@@ -573,6 +632,9 @@ func runRegistryGC(reg *Registry, clock Clock, backendLabel string, sets []Backe
 	} else {
 		if err := reg.Update(func(d *Data) error {
 			scan(d)
+			if !res.Changed() {
+				return errSkipWrite
+			}
 			return nil
 		}); err != nil {
 			return nil, err

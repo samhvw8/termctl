@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -50,6 +51,8 @@ type TmuxBackend struct {
 	SelfOverride       *Pane // tests: a pane to split without running inside tmux
 }
 
+var _ StopDetector = (*TmuxBackend)(nil)
+
 func (b *TmuxBackend) Name() string { return "tmux" }
 
 func (b *TmuxBackend) argv(args ...string) []string {
@@ -89,6 +92,52 @@ func (b *TmuxBackend) Available() bool {
 	}
 	_, err := b.run("list-sessions")
 	return err == nil
+}
+
+func (b *TmuxBackend) resolvedSocketPath() string {
+	if b.SocketPath != "" {
+		return b.SocketPath
+	}
+	if b.Socket == "" {
+		if envTmux := os.Getenv("TMUX"); envTmux != "" {
+			if sock := strings.SplitN(envTmux, ",", 2)[0]; sock != "" {
+				dir := filepath.Dir(sock)
+				if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+					return filepath.Join(resolved, filepath.Base(sock))
+				}
+				return sock
+			}
+		}
+	}
+	tmp := os.Getenv("TMUX_TMPDIR")
+	if tmp == "" {
+		tmp = "/tmp"
+	}
+	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = resolved
+	}
+	name := b.Socket
+	if name == "" {
+		name = "default"
+	}
+	return filepath.Join(tmp, fmt.Sprintf("tmux-%d", os.Getuid()), name)
+}
+
+func (b *TmuxBackend) ConfirmedStopped() (bool, map[string]string) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		return false, nil
+	}
+	_, err := b.run("list-sessions")
+	if err == nil {
+		return false, nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "no server running") || strings.Contains(msg, "No such file or directory") {
+		if sock := b.resolvedSocketPath(); sock != "" {
+			return true, map[string]string{"socket_path": sock}
+		}
+	}
+	return false, nil
 }
 
 func (b *TmuxBackend) ServerRef() map[string]string {

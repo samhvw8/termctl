@@ -119,6 +119,13 @@ type LiveLister interface {
 	ListLive() ([]*Pane, error)
 }
 
+// StopDetector is an optional Backend capability that positively confirms a
+// terminal app or server is not running (0 live panes) without launching it.
+// Transient errors, sandbox blocks, or unknown state must return (false, nil).
+type StopDetector interface {
+	ConfirmedStopped() (stopped bool, ref map[string]string)
+}
+
 // ListLive lists a backend's panes, and fails when its server does not answer (see LiveLister).
 func ListLive(b Backend) ([]*Pane, error) {
 	if l, ok := b.(LiveLister); ok {

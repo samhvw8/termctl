@@ -983,3 +983,11 @@ func TestHcListPanesReconstructsTitleFromDecorLabels(t *testing.T) {
 		t.Fatalf("title = %q, want %q", panes[0].Title, "QA LEAD · t1 · port")
 	}
 }
+
+func TestHcDoesNotImplementStopDetector(t *testing.T) {
+	// hc server restart briefly closes the socket while terminals keep running,
+	// so HcBackend must not claim confirmed-stopped from a single socket probe.
+	if _, ok := any(NewHc("")).(StopDetector); ok {
+		t.Fatal("HcBackend must not implement StopDetector (hc server restart keeps terminals alive)")
+	}
+}
