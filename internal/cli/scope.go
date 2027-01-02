@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) attachCmd(rest []string, o *Options) error {
-	p, err := parseArgs(rest, []string{"--notify", "--force"}, []string{"--name", "--about", "--stall", "--sub-depth", "--tree-max", "--mark", "--badge"}, -1)
+	p, err := parseArgs(rest, []string{"--notify", "--force"}, []string{"--owner", "--to", "--name", "--about", "--stall", "--sub-depth", "--tree-max", "--mark", "--badge"}, -1)
 	if err != nil {
 		return err
 	}
@@ -18,7 +18,10 @@ func (a *App) attachCmd(rest []string, o *Options) error {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return term.UsageErr("usage: attach <pane> [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--mark TEXT] [--notify] [--force]")
+		return term.UsageErr("usage: attach <pane> [--owner PANE | --to same-folder|lead|same-folder-or-lead|PANE] [--name SLUG] [--about TEXT] [--stall DUR] [--sub-depth K] [--tree-max M] [--mark TEXT] [--notify] [--force]")
+	}
+	if p.vals["--owner"] != "" && p.vals["--to"] != "" {
+		return term.UsageErr("pass --owner or --to, not both")
 	}
 	mark, err := markFlag(p.vals)
 	if err != nil {
@@ -40,6 +43,39 @@ func (a *App) attachCmd(rest []string, o *Options) error {
 	if err != nil {
 		return err
 	}
+	_, hasAbout := p.vals["--about"]
+	_, hasSubDepth := p.vals["--sub-depth"]
+	_, hasTreeMax := p.vals["--tree-max"]
+	if p.vals["--owner"] != "" || p.vals["--to"] != "" {
+		cp := a.controlPlane(o)
+		res, err := cp.AttachPane(harness.AttachPaneOpts{
+			Pane:        p.pos[0],
+			Owner:       p.vals["--owner"],
+			To:          p.vals["--to"],
+			Name:        p.vals["--name"],
+			About:       p.vals["--about"],
+			HasAbout:    hasAbout,
+			Stall:       stall,
+			HasStall:    hasStall,
+			SubDepth:    subDepth,
+			HasSubDepth: hasSubDepth,
+			TreeMax:     treeMax,
+			HasTreeMax:  hasTreeMax,
+			Badge:       mark,
+			Notify:      p.bools["--notify"],
+			Force:       p.bools["--force"],
+			RequireLive: true,
+		})
+		if err != nil {
+			return err
+		}
+		if res.Updated {
+			fmt.Fprintf(a.Out, "updated %s (%s, lease %s) -> owner %s\n", res.Scope.Name, res.Scope.ID, res.Scope.Lease, res.Owner)
+		} else {
+			fmt.Fprintf(a.Out, "%s (%s, lease %s) -> owner %s\n", res.Scope.Name, res.Scope.ID, res.Scope.Lease, res.Owner)
+		}
+		return nil
+	}
 	b, err := a.OpenBackend(o, p.pos[0])
 	if err != nil {
 		return err
@@ -48,9 +84,6 @@ func (a *App) attachCmd(rest []string, o *Options) error {
 	if err != nil {
 		return err
 	}
-	_, hasAbout := p.vals["--about"]
-	_, hasSubDepth := p.vals["--sub-depth"]
-	_, hasTreeMax := p.vals["--tree-max"]
 	sv, updated, err := tasks.Attach(harness.AttachOpts{
 		Target:      p.pos[0],
 		Name:        p.vals["--name"],

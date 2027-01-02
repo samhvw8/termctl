@@ -115,8 +115,10 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   resume (TASK-ID | SCOPE | DIR) [--tree]     what a new session needs: a task's or scope's state, report and timeline;
                                               or a project's open tasks, scopes, notes and last entries (DIR: . for yours);
                                               --tree: one line per scope/task under it: status, latest report/progress, open dialog
-  coordinator (on | off | status) [options]   toggle meta-coordinator mode on this pane (--lead | --no-lead, --name N, --parent PANE,
+  coordinator (on | off | status) [options]   toggle meta-coordinator mode (--pane TARGET, --lead | --no-lead, --name N, --parent PANE,
                                               --note, --context, --project) so hooks remind it to route/delegate (alias: meta-coordinator)
+  role <lead|sub-coord|coord|area-lead|off|status|attach|adopt-batch|auto-role> [options]
+                                              assign/inspect pane roles, attach to same-folder or lead coordinator, batch-adopt panes, or toggle folder auto-role
   hook (session-start | prompt | post-compact | config) [options]
                                               zero-IPC dynamic 5-tier reminder hook (config prints or writes hooks.json)
   note WHAT (TEXT... | --file F | stdin)      file a text (a job brief, a plan) in your project's journal folder; prints its path
@@ -129,6 +131,7 @@ Talk to coding-agent panes. Put options before the target: everything after the 
   serve [ensure|status|stop] [--listen ADDR] [--token T]
                                               local HTTP/SSE server & mobile-first AFK web inbox (ensure auto-starts singleton)
   herdr-mod <install|layout|status> [options] install mods, generate personal layout from main.json, or check drift status
+  rex-mod <install|status> [options]          install Rex Lua actions (termctl.lua), optionally wire init.lua/keybindings/reload, or check drift status
   telemetry [--days N] [--limit N] [--json] [--reset]   summarize local operational telemetry (~/.cache/termctl/telemetry.jsonl)
   state clean                                 remove the throwaway directory in TERMCTL_STATE_DIR; refuses the live one
   state gc [--dry-run] [--json] [--archive-after DUR] [--purge-after DUR] [--archive-settled]
@@ -643,8 +646,12 @@ func (a *App) harness(argv []string) error {
 		return a.uiCmd(rest, o)
 	case "serve":
 		return a.serveCmd(rest, o)
+	case "role":
+		return a.roleCmd(rest, o)
 	case "herdr-mod":
 		return a.herdrModCmd(rest, o)
+	case "rex-mod":
+		return a.rexModCmd(rest, o)
 	case "move", "pull", "swap", "arrange", "expand":
 		return a.harnessLayout(cmd, rest, o)
 	case "which", "read", "capture":

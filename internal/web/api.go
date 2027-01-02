@@ -30,6 +30,17 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 }
 
 func writeTermError(w http.ResponseWriter, err error) {
+	var amb *harness.AmbiguousTargetError
+	if errors.As(err, &amb) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":      amb.Error(),
+			"code":       "ambiguous",
+			"selector":   amb.Selector,
+			"folder":     amb.Folder,
+			"candidates": amb.Candidates,
+		})
+		return
+	}
 	var te *term.Error
 	if errors.As(err, &te) {
 		switch te.Code {
@@ -544,6 +555,110 @@ func (s *Server) handleCoordinatorToggle(w http.ResponseWriter, r *http.Request,
 		"was_active":  wasActive,
 		"coordinator": c,
 	})
+}
+
+func (s *Server) handlePaneContext(w http.ResponseWriter, r *http.Request, _ string) {
+	paneID := strings.TrimSpace(r.URL.Query().Get("pane"))
+	if paneID == "" {
+		writeError(w, http.StatusBadRequest, "pane query parameter is required")
+		return
+	}
+	folder := strings.TrimSpace(r.URL.Query().Get("folder"))
+	ctx, err := s.cp.ResolvePaneContext(paneID, folder)
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ctx)
+}
+
+func (s *Server) handlePaneRole(w http.ResponseWriter, r *http.Request, _ string) {
+	var req harness.AssignRoleOpts
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeTermError(w, err)
+		return
+	}
+	res, err := s.cp.AssignRole(req)
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePaneAttach(w http.ResponseWriter, r *http.Request, _ string) {
+	var req struct {
+		Pane     string `json:"pane"`
+		To       string `json:"to"`
+		Owner    string `json:"owner"`
+		Project  string `json:"project"`
+		Name     string `json:"name"`
+		About    string `json:"about"`
+		SubDepth *int   `json:"sub_depth"`
+		Notify   bool   `json:"notify"`
+		Force    bool   `json:"force"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeTermError(w, err)
+		return
+	}
+	opts := harness.AttachPaneOpts{
+		Pane:     req.Pane,
+		To:       req.To,
+		Owner:    req.Owner,
+		Project:  req.Project,
+		Name:     req.Name,
+		About:    req.About,
+		HasAbout: req.About != "",
+		Notify:   req.Notify,
+		Force:    req.Force,
+	}
+	if req.SubDepth != nil {
+		opts.SubDepth = *req.SubDepth
+		opts.HasSubDepth = true
+	}
+	res, err := s.cp.AttachPane(opts)
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePaneAdoptBatch(w http.ResponseWriter, r *http.Request, _ string) {
+	var req struct {
+		Owner string   `json:"owner"`
+		Panes []string `json:"panes"`
+		Force bool     `json:"force"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeTermError(w, err)
+		return
+	}
+	res, err := s.cp.AdoptPanes(req.Owner, req.Panes, req.Force)
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleConfigAutoRole(w http.ResponseWriter, r *http.Request, _ string) {
+	var req struct {
+		Space  string `json:"space"`
+		Value  string `json:"value"`
+		Toggle bool   `json:"toggle"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeTermError(w, err)
+		return
+	}
+	res, err := s.cp.SetAutoRole(req.Space, req.Value, req.Toggle)
+	if err != nil {
+		writeTermError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleNoteRead(w http.ResponseWriter, r *http.Request, _ string) {

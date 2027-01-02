@@ -1220,9 +1220,21 @@ func (a *App) configSpaceCmd(rest []string) error {
 			return nil
 		}
 		if strings.EqualFold(strings.TrimSpace(rawVal), "inherit") {
-			return a.configUnsetKey(cfgPath, "space."+normDir+".auto-role")
+			if _, err := harness.SetSpaceAutoRole(cfgPath, normDir, "inherit", os.Getenv); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.Out, "unset space.%s.auto-role  (%s)\n", normDir, cfgPath)
+			return nil
 		}
-		return a.configSetKey(cfgPath, "space."+normDir+".auto-role", rawVal)
+		res, err := harness.SetSpaceAutoRole(cfgPath, normDir, rawVal, os.Getenv)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Out, "space.%s.auto-role = %s  (%s)\n", normDir, res.Value, cfgPath)
+		if v := os.Getenv("TERMCTL_AUTO_ROLE"); v != "" {
+			fmt.Fprintf(a.Err, "note: TERMCTL_AUTO_ROLE=%s is set in your environment and wins over the file\n", v)
+		}
+		return nil
 	case "unset":
 		if asJSON {
 			return term.UsageErr("--json is not supported with config space unset")
@@ -1238,7 +1250,11 @@ func (a *App) configSpaceCmd(rest []string) error {
 			fmt.Fprintf(a.Out, "unset auto_role  (%s)\n", tomlPath)
 			return nil
 		}
-		return a.configUnsetKey(cfgPath, "space."+normDir+".auto-role")
+		if _, err := harness.SetSpaceAutoRole(cfgPath, normDir, "inherit", os.Getenv); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Out, "unset space.%s.auto-role  (%s)\n", normDir, cfgPath)
+		return nil
 	default:
 		return term.UsageErr("unknown config space action %q", action)
 	}

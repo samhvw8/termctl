@@ -21,7 +21,7 @@ func (a *App) coordinatorCmd(rest []string, o *Options) error {
 	sub, args := rest[0], rest[1:]
 	switch sub {
 	case "on":
-		p, err := parseArgs(args, []string{"--json", "--lead", "--no-lead"}, []string{"--name", "--parent", "--note", "--context", "--project"}, 0)
+		p, err := parseArgs(args, []string{"--json", "--lead", "--no-lead"}, []string{"--pane", "--name", "--parent", "--note", "--context", "--project"}, 0)
 		if err != nil {
 			return err
 		}
@@ -29,14 +29,6 @@ func (a *App) coordinatorCmd(rest []string, o *Options) error {
 			return term.UsageErr("cannot pass both --lead and --no-lead")
 		}
 		if err := applyOptions(p, o); err != nil {
-			return err
-		}
-		b, err := a.OpenBackend(o, "")
-		if err != nil {
-			return err
-		}
-		tasks, err := a.openTasks(o, b)
-		if err != nil {
 			return err
 		}
 		var lead *bool
@@ -52,16 +44,43 @@ func (a *App) coordinatorCmd(rest []string, o *Options) error {
 			v := val
 			parent = &v
 		}
-		c, err := tasks.CoordinatorOn(harness.CoordinatorOpts{
-			Name:    p.vals["--name"],
-			Lead:    lead,
-			Parent:  parent,
-			Note:    p.vals["--note"],
-			Context: p.vals["--context"],
-			Project: p.vals["--project"],
-		})
-		if err != nil {
-			return err
+		var c *harness.Coordinator
+		if targetPane := strings.TrimSpace(p.vals["--pane"]); targetPane != "" {
+			cp := a.controlPlane(o)
+			c, _, err = cp.SetCoordinatorWithOpts(harness.SetCoordinatorOpts{
+				Pane:        targetPane,
+				Active:      true,
+				Name:        p.vals["--name"],
+				Lead:        lead,
+				Parent:      parent,
+				Note:        p.vals["--note"],
+				Context:     p.vals["--context"],
+				Project:     p.vals["--project"],
+				RequireLive: true,
+			})
+			if err != nil {
+				return err
+			}
+		} else {
+			b, err := a.OpenBackend(o, "")
+			if err != nil {
+				return err
+			}
+			tasks, err := a.openTasks(o, b)
+			if err != nil {
+				return err
+			}
+			c, err = tasks.CoordinatorOn(harness.CoordinatorOpts{
+				Name:    p.vals["--name"],
+				Lead:    lead,
+				Parent:  parent,
+				Note:    p.vals["--note"],
+				Context: p.vals["--context"],
+				Project: p.vals["--project"],
+			})
+			if err != nil {
+				return err
+			}
 		}
 		if p.bools["--json"] {
 			return json.NewEncoder(a.Out).Encode(c)
@@ -88,24 +107,36 @@ func (a *App) coordinatorCmd(rest []string, o *Options) error {
 		return nil
 
 	case "off":
-		p, err := parseArgs(args, []string{"--json"}, nil, 0)
+		p, err := parseArgs(args, []string{"--json"}, []string{"--pane"}, 0)
 		if err != nil {
 			return err
 		}
 		if err := applyOptions(p, o); err != nil {
 			return err
 		}
-		b, err := a.OpenBackend(o, "")
-		if err != nil {
-			return err
-		}
-		tasks, err := a.openTasks(o, b)
-		if err != nil {
-			return err
-		}
-		wasActive, err := tasks.CoordinatorOff()
-		if err != nil {
-			return err
+		var wasActive bool
+		if targetPane := strings.TrimSpace(p.vals["--pane"]); targetPane != "" {
+			cp := a.controlPlane(o)
+			_, wasActive, err = cp.SetCoordinatorWithOpts(harness.SetCoordinatorOpts{
+				Pane:   targetPane,
+				Active: false,
+			})
+			if err != nil {
+				return err
+			}
+		} else {
+			b, err := a.OpenBackend(o, "")
+			if err != nil {
+				return err
+			}
+			tasks, err := a.openTasks(o, b)
+			if err != nil {
+				return err
+			}
+			wasActive, err = tasks.CoordinatorOff()
+			if err != nil {
+				return err
+			}
 		}
 		if p.bools["--json"] {
 			return json.NewEncoder(a.Out).Encode(map[string]any{"active": false, "was_active": wasActive})
