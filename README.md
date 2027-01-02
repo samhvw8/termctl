@@ -128,7 +128,7 @@ harness-ops hook config   # print embedded hooks.json for Claude Code or hordo
 
 `herdr-mod layout` reads your own `~/.config/herdr-app/layouts/main.json` read-only and writes a personal `layouts/termctl.json` with `termctl-pane` headers and `termctl-inbox` docked on the right (`360px`). It refuses to overwrite Herdr's shipped layouts (`main`, `terminals`, `win98`) and backs up edited files to `.bak-<unix>` when run with `--force`. `herdr-mod status` checks drift against `main.json` without touching it.
 
-`termctl-inbox` also registers **Command Palette (`Cmd+Shift+P`)** actions backed by `arrange.js` (tab layouts: `Auto-Arrange Tab (Cycle Layout)`, `Main Left`, `Main Top`, `Tiled Grid`, `Focus Left (70/30)`, `Columns`, `Rows`, `Prioritize Active/Blocked`), `role_dialog.js` (polished 2×2-card role/attach modal: `Role & Attach…`, `Make Lead Meta-Coordinator`, `Make Sub-Coordinator`, `Make Standalone Coordinator`, `Make Area Lead`, `Attach to Same-Folder Sub-Coordinator`, `Attach to Lead Meta-Coordinator`, `Detach / Turn Off Role`, `Adopt All Agent Panes in Tab`, `Toggle Auto-Role for Folder`), `move_space.js` (live cross-space pane movement: `Move Pane to Another Space…`, `Move Pane to Next Space`, `Move Pane to Previous Space`, `Move Pane to New Space`), and navigation/hygiene (`Jump to Parent Coordinator`, `Jump to Lead Coordinator`, `Jump to Next Pending Ask / Blocked`, `Archive All Settled Tasks`, `Run State GC`, `Toggle Stage Mode`, `Open Router Cockpit`, `Open Ops Deck`, `Open Factory Board`, `Sidebar Lens — Auto`). Bind any command in `~/.config/herdr-app/keys.json`:
+`termctl-inbox` also registers **Command Palette (`Cmd+Shift+P`)** actions backed by `arrange.js` (tab layouts: `Auto-Arrange Tab (Cycle Layout)`, `Main Left`, `Main Top`, `Tiled Grid`, `Focus Left (70/30)`, `Columns`, `Rows`, `Prioritize Active/Blocked`), `role_dialog.js` (polished 2×2-card role/attach modal: `Role & Attach…`, `Make Lead Meta-Coordinator`, `Make Sub-Coordinator`, `Make Standalone Coordinator`, `Make Area Lead`, `Attach to Same-Folder Sub-Coordinator`, `Attach to Lead Meta-Coordinator`, `Detach / Turn Off Role`, `Adopt All Agent Panes in Tab`, `Toggle Auto-Role for Folder`), `move_space.js` (live cross-space pane movement: `Move Pane to Another Space…`, `Move Pane to Next Space`, `Move Pane to Previous Space`, `Move Pane to New Space`, with `SAME REPO` matching and `Enter` new-space creation), `regroup.js` (`Regroup Panes by Repo / Folder…`, resolving git roots, existing space prefixes, or project markers locally and on remote Herdr machines with duplicate-space guards), and navigation/hygiene (`Jump to Parent Coordinator`, `Jump to Lead Coordinator`, `Jump to Next Pending Ask / Blocked`, `Archive All Settled Tasks`, `Run State GC`, `Toggle Stage Mode`, `Open Router Cockpit`, `Open Ops Deck`, `Open Factory Board`, `Open Pulse`, `Sidebar Lens — Auto / Ops / Router / Factory / Pulse`). Bind any command in `~/.config/herdr-app/keys.json`:
 
 ```json
 "ctrl-cmd-l": "termctl-inbox.arrange-cycle",
@@ -136,10 +136,10 @@ harness-ops hook config   # print embedded hooks.json for Claude Code or hordo
 "alt-cmd-m": "termctl-inbox.move-space"
 ```
 
-For **Rex**, install the embedded Lua command palette plugin (`rex-mod/termctl.lua`):
+For **Rex**, install the embedded Lua command palette plugin (`rex-mod/termctl.lua`, `20` palette actions including role/attach triage, multi-select `Regroup Panes by Repo / Folder…`, typed new-window creation in `Move Pane to Another Window…`, and `Toggle Sidebar (TUI)`):
 
 ```sh
-harness-ops rex-mod install --wire --reload   # add --bind for alt+cmd+r/i/g defaults
+harness-ops rex-mod install --wire --reload   # add --bind for alt+cmd+r/i/g/s defaults
 harness-ops rex-mod status                    # check install/drift state and init.lua wiring
 ```
 

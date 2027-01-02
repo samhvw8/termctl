@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2027-01-02
+* 21:22 **Update**: Add Herdr Regroup Panes dialog (5-tier git/prefix/marker root fallback), fix all 14 Carbon UI/UX & GPUI findings, and add Rex regroup multi-select, allow_other window move, and TUI sidebar toggle (playbooks/afk-web-inbox.md, architecture/factory-and-inbox.md)
 * 12:41 **Update**: Fixed all Carbon review findings (self-attach guard, cross-backend attach/adopt, pane canonicalization & RequireLive, dual-role cleanup & in-place sub-depth, Rex process cwd/inbox dialogs/reload socket/setup guard, Herdr move_space safety & role_dialog polish) and added Routing Tree Detach + drag-drop reparenting
 * 11:22 **Update**: Polished Herdr role dialog UX (2x2 cards, segmented pills, scrollable lists), added live cross-space pane move (move_space.js + 4 palette commands + pane header Move pill), and added Rex move/break window actions
 * 10:46 **Update**: Added shared role/attach/adopt-batch/auto-role core, HTTP routes, Herdr role dialog + expanded Cmd+Shift+P palette, and Rex termctl.lua plugin (rex-mod)
