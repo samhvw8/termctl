@@ -14,9 +14,11 @@ import (
 
 // AutoRoleResolution describes the effective auto-role setting and where it came from.
 type AutoRoleResolution struct {
-	Enabled bool   `json:"enabled"`
-	Value   string `json:"value"`
-	Source  string `json:"source"`
+	Enabled      bool   `json:"enabled"`
+	Value        string `json:"value"`
+	Source       string `json:"source"`
+	Overridden   bool   `json:"overridden,omitempty"`
+	WrittenValue string `json:"written_value,omitempty"`
 }
 
 // ParseOnOffBool parses on/true/1 and off/false/0 (case-insensitive, trimmed).
@@ -630,4 +632,197 @@ func WriteLocalAutoRoleTOML(dir, value string, remove bool) (string, error) {
 		return "", term.BackendErr("config %s: %v", path, err)
 	}
 	return path, nil
+}
+
+// SetSpaceAutoRole updates the per-space auto-role entry in cfgPath and returns the resulting
+// effective resolution for dir. value accepts "on", "off", "inherit" (removes the override),
+// "toggle" (flips the current effective value), or bool aliases ("true"/"false"/"1"/"0").
+func SetSpaceAutoRole(cfgPath, dir, value string, getenv func(string) string) (AutoRoleResolution, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if strings.ContainsAny(dir, "\r\n\x00") {
+		return AutoRoleResolution{}, term.UsageErr("space directory must not contain newlines or NUL bytes")
+	}
+	normDir := NormalizeSpaceDir(dir)
+	if normDir == "" {
+		return AutoRoleResolution{}, term.UsageErr("space directory is required")
+	}
+	if strings.ContainsAny(normDir, "\r\n\x00") {
+		return AutoRoleResolution{}, term.UsageErr("space directory must not contain newlines or NUL bytes")
+	}
+	if strings.TrimSpace(cfgPath) == "" {
+		cfgPath = ConfigPathWith(getenv)
+	}
+	wrappedEnv := func(k string) string {
+		if k == "TERMCTL_CONFIG" {
+			return cfgPath
+		}
+		return getenv(k)
+	}
+	raw := strings.ToLower(strings.TrimSpace(value))
+	remove := false
+	writeVal := ""
+	switch raw {
+	case "inherit", "unset":
+		remove = true
+	case "toggle":
+		cur := ResolveAutoRole(normDir, wrappedEnv)
+		if cur.Enabled {
+			writeVal = "off"
+		} else {
+			writeVal = "on"
+		}
+	default:
+		v, _, ok := ParseOnOffBool(raw)
+		if !ok {
+			return AutoRoleResolution{}, term.UsageErr("auto-role must be on, off, inherit, or toggle (also accepts true/false/1/0), got %q", value)
+		}
+		writeVal = v
+	}
+	if err := writeSpaceAutoRoleConfig(cfgPath, normDir, writeVal, remove); err != nil {
+		return AutoRoleResolution{}, err
+	}
+	res := ResolveAutoRole(normDir, wrappedEnv)
+	if !remove && writeVal != "" && res.Value != writeVal {
+		res.Overridden = true
+		res.WrittenValue = writeVal
+	}
+	return res, nil
+}
+
+// writeSpaceAutoRoleConfig updates or removes space.<normDir>.auto-role in cfgPath while preserving
+// unrelated keys, comments, [space."..."] sections, and file permissions.
+func writeSpaceAutoRoleConfig(cfgPath, normDir, value string, remove bool) error {
+	mode := os.FileMode(0o644)
+	if fi, serr := os.Stat(cfgPath); serr == nil {
+		mode = fi.Mode().Perm()
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil && !os.IsNotExist(err) {
+		return term.BackendErr("config %s: %v", cfgPath, err)
+	}
+	type block struct {
+		headerKind string // "global", "space", "other"
+		headerLine string
+		lines      []string
+	}
+	var blocks []block
+	cur := block{headerKind: "global"}
+	curSpaceDir := ""
+	done := false
+	rawLines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(data) == 0 {
+		rawLines = nil
+	}
+	targetKey := "space." + normDir + ".auto-role"
+	for _, line := range rawLines {
+		trimmed := StripInlineComment(line)
+		if kind, sdir, isHdr := ParseSpaceSectionHeader(trimmed); isHdr {
+			blocks = append(blocks, cur)
+			cur = block{headerKind: kind, headerLine: line}
+			curSpaceDir = sdir
+			continue
+		}
+		if cur.headerKind != "other" && trimmed != "" {
+			if k, _, ok := SplitKeyValue(trimmed); ok {
+				match := false
+				if cur.headerKind == "space" && curSpaceDir != "" {
+					if NormalizeSpaceDir(curSpaceDir) == normDir && (k == "auto-role" || k == "auto_role") {
+						match = true
+					}
+				} else if sDir, sub, ok := ParseSpaceKey(k); ok && (sub == "auto-role" || sub == "auto_role") {
+					if NormalizeSpaceDir(sDir) == normDir {
+						match = true
+					}
+				}
+				if match {
+					if !remove && !done {
+						if cur.headerKind == "space" {
+							cur.lines = append(cur.lines, "auto-role = "+value)
+						} else {
+							cur.lines = append(cur.lines, targetKey+" = "+value)
+						}
+					}
+					done = true
+					continue
+				}
+			}
+		}
+		cur.lines = append(cur.lines, line)
+	}
+	blocks = append(blocks, cur)
+
+	var out []string
+	firstHeaderEmitted := false
+	useSection := strings.ContainsAny(normDir, "=#\"'")
+	appendNew := func() {
+		if remove || done || useSection {
+			return
+		}
+		out = append(out, targetKey+" = "+value)
+		done = true
+	}
+	for i, b := range blocks {
+		if b.headerKind == "space" {
+			hasContent := false
+			for _, ln := range b.lines {
+				if strings.TrimSpace(ln) != "" {
+					hasContent = true
+					break
+				}
+			}
+			if !hasContent {
+				continue
+			}
+		}
+		if i > 0 {
+			if !firstHeaderEmitted {
+				appendNew()
+				firstHeaderEmitted = true
+			}
+			out = append(out, b.headerLine)
+		}
+		out = append(out, b.lines...)
+	}
+	if !remove && !done {
+		if useSection {
+			out = append(out, fmt.Sprintf("[space.%q]", normDir), "auto-role = "+value)
+		} else {
+			out = append(out, targetKey+" = "+value)
+		}
+	}
+	for len(out) > 0 && strings.TrimSpace(out[0]) == "" {
+		out = out[1:]
+	}
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		return term.BackendErr("config %s: %v", cfgPath, err)
+	}
+	body := strings.Join(out, "\n")
+	if body != "" {
+		body += "\n"
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(cfgPath), ".config-*.tmp")
+	if err != nil {
+		return term.BackendErr("config %s: %v", cfgPath, err)
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write([]byte(body)); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return term.BackendErr("config %s: %v", cfgPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return term.BackendErr("config %s: %v", cfgPath, err)
+	}
+	if err := os.Chmod(tmpName, mode); err != nil {
+		os.Remove(tmpName)
+		return term.BackendErr("config %s: %v", cfgPath, err)
+	}
+	if err := os.Rename(tmpName, cfgPath); err != nil {
+		os.Remove(tmpName)
+		return term.BackendErr("config %s: %v", cfgPath, err)
+	}
+	return nil
 }

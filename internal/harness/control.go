@@ -767,14 +767,16 @@ func (c *ControlPlane) InspectDialog(target string) (*DialogInspectResult, error
 
 // SetCoordinatorOpts configures SetCoordinatorWithOpts.
 type SetCoordinatorOpts struct {
-	Pane    string
-	Active  bool
-	Name    string
-	Lead    *bool
-	Parent  *string
-	Note    string
-	Context string
-	Project string
+	Pane        string
+	Ref         map[string]string
+	Active      bool
+	Name        string
+	Lead        *bool
+	Parent      *string
+	Note        string
+	Context     string
+	Project     string
+	RequireLive bool
 }
 
 // SetCoordinator toggles meta-coordinator state for a pane directly in registry.json.
@@ -788,12 +790,25 @@ func (c *ControlPlane) SetCoordinator(paneID string, active bool, note, context,
 	})
 }
 
-// SetCoordinatorWithOpts toggles or updates meta-coordinator fields (including name, lead, parent)
+// SetCoordinatorWithOpts toggles or updates meta-coordinator fields (including name, lead, parent, ref)
 // directly in registry.json using the same invariants as CoordinatorOn/CoordinatorOff.
 func (c *ControlPlane) SetCoordinatorWithOpts(opts SetCoordinatorOpts) (*Coordinator, bool, error) {
 	paneID := strings.TrimSpace(opts.Pane)
 	if paneID == "" {
 		return nil, false, term.UsageErr("pane id is required")
+	}
+	ref := copyRef(opts.Ref)
+	proj := strings.TrimSpace(opts.Project)
+	if b, p, err := c.resolvePane(paneID, "", ref); err == nil && p != nil {
+		paneID = p.ID
+		if len(ref) == 0 {
+			ref = copyRef(b.ServerRef())
+		}
+		if proj == "" {
+			proj = ProjectOf(p)
+		}
+	} else if opts.Active && opts.RequireLive {
+		return nil, false, err
 	}
 	reg := c.Registry()
 	now := c.Clock.Now()
@@ -812,13 +827,13 @@ func (c *ControlPlane) SetCoordinatorWithOpts(opts SetCoordinatorOpts) (*Coordin
 			}
 			return nil
 		}
-		coord, existed, err := applyCoordinatorUpdate(d, paneID, nil, CoordinatorOpts{
+		coord, existed, err := applyCoordinatorUpdate(d, paneID, ref, CoordinatorOpts{
 			Name:    opts.Name,
 			Lead:    opts.Lead,
 			Parent:  opts.Parent,
 			Note:    opts.Note,
 			Context: opts.Context,
-			Project: opts.Project,
+			Project: proj,
 		}, now)
 		if err != nil {
 			return err

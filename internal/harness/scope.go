@@ -402,7 +402,7 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if p.IsSelf || t.isSelf(p.ID) {
+	if p.ID == me.ID && sameServer(b.ServerRef(), t.callerRef()) {
 		return nil, false, term.TargetErr("refusing to attach your own pane")
 	}
 	ref := b.ServerRef()
@@ -498,6 +498,12 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 			if o.HasStall {
 				s.StallAfter = o.Stall
 			}
+			if o.HasSubDepth || o.HasTreeMax {
+				pl := activeLeaseForPane(d, me.ID, t.callerRef())
+				if err := applyScopeCapUpdate(d, cur, pl, o, maxDepth, &renames); err != nil {
+					return err
+				}
+			}
 			updated = true
 			outScope, outLease = *s, *cur
 			clearAutoRoleOnPane(d, cur.Pane, cur.Ref)
@@ -527,40 +533,8 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 				}
 				if o.HasSubDepth || o.HasTreeMax {
 					pl := activeLeaseForPane(d, me.ID, t.callerRef())
-					reqSub, reqMax := o.SubDepth, o.TreeMax
-					if !o.HasSubDepth {
-						reqSub = cur.SubDepth
-					}
-					if !o.HasTreeMax {
-						reqMax = cur.TreeMax
-					}
-					if err := placeLease(d, &Lease{ID: "tmp"}, pl, reqSub, reqMax, maxDepth, false); err != nil {
+					if err := applyScopeCapUpdate(d, cur, pl, o, maxDepth, &renames); err != nil {
 						return err
-					}
-					if o.HasSubDepth {
-						cur.SubDepth = min(reqSub, maxDepth-cur.Depth)
-					}
-					if o.HasTreeMax && reqMax > 0 && reqMax < cur.TreeMax {
-						cur.TreeMax = reqMax
-					}
-					for _, y := range leaseDescendants(d, cur.ID) {
-						yj := d.jobOf(y)
-						beforeTitle := ""
-						if yj != nil {
-							beforeTitle = paneTitle(yj, y)
-						}
-						if cur.TreeMax > 0 && (y.TreeMax == 0 || y.TreeMax > cur.TreeMax) {
-							y.TreeMax = cur.TreeMax
-						}
-						maxAllowed := max(0, cur.SubDepth-(y.Depth-cur.Depth))
-						if y.SubDepth > maxAllowed {
-							y.SubDepth = maxAllowed
-						}
-						if yj != nil && y.Pane != "" && open(yj.Status) && !yj.Closed {
-							if afterTitle := paneTitle(yj, y); afterTitle != beforeTitle {
-								renames = append(renames, titleUpdate{y.Pane, y.Ref, paneDecor(yj, y)})
-							}
-						}
 					}
 				}
 				s.Dropped = false
@@ -691,29 +665,74 @@ func (t *Tasks) Attach(o AttachOpts) (*ScopeView, bool, error) {
 	t.logScope("scope.attach", &outScope, &outLease, "live", outScope.About)
 
 	if o.Notify {
-		text := fmt.Sprintf(`Attached to scope %s (%s) under lead %s. Report progress with: harness-ops report "<one line>" [--notify].`, outScope.Name, outScope.ID, me.Address())
-		if outLease.SubDepth >= 1 {
-			text = fmt.Sprintf(`Attached to scope %s (%s) as area lead (--sub-depth %d) under %s. Coordinate and delegate edits/builds/tests/>2m work to workers (task new for short jobs, spawn+attach for long-term tracks) so your pane stays free for messages; never block on task wait. Report progress with: harness-ops report "<one line>" [--notify].`, outScope.Name, outScope.ID, outLease.SubDepth, me.Address())
-		}
-		sent, merr := t.scopeOps(b, me, &outScope, &outLease).Msg(p, text, MsgOpts{})
-		if sent.Typed {
-			if uerr := t.Reg.Update(func(d *Data) error {
-				if l := d.Leases[outLease.ID]; l != nil {
-					l.Told = true
-				}
-				return nil
-			}); uerr != nil {
-				Warn(fmt.Sprintf("could not record attach notification: %v", uerr))
-			} else {
-				view.Told = true
+		if p.IsSelf {
+			Warn(fmt.Sprintf("skipped typing attach notification onto current foreground pane %s", p.ID))
+		} else {
+			text := fmt.Sprintf(`Attached to scope %s (%s) under lead %s. Report progress with: harness-ops report "<one line>" [--notify].`, outScope.Name, outScope.ID, me.Address())
+			if outLease.SubDepth >= 1 {
+				text = fmt.Sprintf(`Attached to scope %s (%s) as area lead (--sub-depth %d) under %s. Coordinate and delegate edits/builds/tests/>2m work to workers (task new for short jobs, spawn+attach for long-term tracks) so your pane stays free for messages; never block on task wait. Report progress with: harness-ops report "<one line>" [--notify].`, outScope.Name, outScope.ID, outLease.SubDepth, me.Address())
 			}
-		}
-		if merr != nil && !sent.Typed {
-			return view, updated, merr
+			sent, merr := t.scopeOps(b, me, &outScope, &outLease).Msg(p, text, MsgOpts{})
+			if sent.Typed {
+				if uerr := t.Reg.Update(func(d *Data) error {
+					if l := d.Leases[outLease.ID]; l != nil {
+						l.Told = true
+					}
+					return nil
+				}); uerr != nil {
+					Warn(fmt.Sprintf("could not record attach notification: %v", uerr))
+				} else {
+					view.Told = true
+				}
+			}
+			if merr != nil && !sent.Typed {
+				return view, updated, merr
+			}
 		}
 	}
 
 	return view, updated, nil
+}
+
+// applyScopeCapUpdate validates and applies SubDepth / TreeMax updates on an existing scope lease,
+// clamping descendant leases and queuing any resulting pane title updates.
+func applyScopeCapUpdate(d *Data, cur, pl *Lease, o AttachOpts, maxDepth int, renames *[]titleUpdate) error {
+	reqSub, reqMax := o.SubDepth, o.TreeMax
+	if !o.HasSubDepth {
+		reqSub = cur.SubDepth
+	}
+	if !o.HasTreeMax {
+		reqMax = cur.TreeMax
+	}
+	if err := placeLease(d, &Lease{ID: "tmp"}, pl, reqSub, reqMax, maxDepth, false); err != nil {
+		return err
+	}
+	if o.HasSubDepth {
+		cur.SubDepth = min(reqSub, maxDepth-cur.Depth)
+	}
+	if o.HasTreeMax && reqMax > 0 && reqMax < cur.TreeMax {
+		cur.TreeMax = reqMax
+	}
+	for _, y := range leaseDescendants(d, cur.ID) {
+		yj := d.jobOf(y)
+		beforeTitle := ""
+		if yj != nil {
+			beforeTitle = paneTitle(yj, y)
+		}
+		if cur.TreeMax > 0 && (y.TreeMax == 0 || y.TreeMax > cur.TreeMax) {
+			y.TreeMax = cur.TreeMax
+		}
+		maxAllowed := max(0, cur.SubDepth-(y.Depth-cur.Depth))
+		if y.SubDepth > maxAllowed {
+			y.SubDepth = maxAllowed
+		}
+		if yj != nil && y.Pane != "" && open(yj.Status) && !yj.Closed {
+			if afterTitle := paneTitle(yj, y); afterTitle != beforeTitle {
+				*renames = append(*renames, titleUpdate{y.Pane, y.Ref, paneDecor(yj, y)})
+			}
+		}
+	}
+	return nil
 }
 
 // DetachOpts configures Tasks.Detach.

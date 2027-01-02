@@ -153,6 +153,14 @@ func (b *RexBackend) Name() string { return "rex" }
 
 func (b *RexBackend) Available() bool { return rexBin(b.env) != "" }
 
+// RexBin returns the path to the Rex CLI binary using REX_BIN_DIR, PATH, Application Support,
+// and app bundle locations. Returns "" if Rex is not installed.
+func RexBin() string { return rexBin(os.Getenv) }
+
+// RexServerAddr returns the running local Rex server address ("unix://...") or REX_SERVER,
+// or "" if no Rex server is listening. Never autostarts a server.
+func RexServerAddr() string { return NewRex().findServer() }
+
 func (b *RexBackend) env(k string) string {
 	if b.getenv == nil {
 		return os.Getenv(k)

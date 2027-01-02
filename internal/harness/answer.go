@@ -404,11 +404,36 @@ func (t *Tasks) paneTarget(d *Data, target string) (term.Backend, *term.Pane, er
 		}
 		return b, p, nil
 	}
+	if !known && t.Factory != nil {
+		if prefix, _, ok := strings.Cut(target, ":"); ok && term.IsBackend(prefix) && prefix != t.Backend.Name() {
+			tb, ferr := t.Factory(target, nil)
+			if ferr != nil {
+				return nil, nil, ferr
+			}
+			tpanes, lerr := tb.ListPanes()
+			if lerr != nil {
+				return nil, nil, lerr
+			}
+			p, rerr := term.Resolve(tpanes, target)
+			return tb, p, rerr
+		}
+	}
 	panes, err := t.Backend.ListPanes()
 	if err != nil {
 		return nil, nil, err
 	}
 	p, err := term.Resolve(panes, target)
+	if err != nil && t.Factory != nil {
+		if prefix, _, ok := strings.Cut(target, ":"); ok && term.IsBackend(prefix) {
+			if tb, ferr := t.Factory(target, nil); ferr == nil && tb != nil {
+				if tpanes, lerr := tb.ListPanes(); lerr == nil {
+					if tp, rerr := term.Resolve(tpanes, target); rerr == nil {
+						return tb, tp, nil
+					}
+				}
+			}
+		}
+	}
 	return t.Backend, p, err
 }
 
