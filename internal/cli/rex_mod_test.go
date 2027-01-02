@@ -106,6 +106,17 @@ func TestEmbeddedRexLuaConventions(t *testing.T) {
 	if !strings.Contains(src, "local registered = false") {
 		t.Fatal("termctl.lua must guard register_actions() against duplicate warnings on setup()")
 	}
+	for _, want := range []string{
+		"termctl_regroup",
+		"termctl_toggle_sidebar",
+		"multiple = true",
+		"allow_other = true",
+		"Termctl Sidebar",
+	} {
+		if !strings.Contains(src, want) {
+			t.Fatalf("termctl.lua missing %q", want)
+		}
+	}
 }
 
 func TestRexInitHasRequireIgnoresComments(t *testing.T) {
@@ -148,7 +159,7 @@ func TestRexConfigCheckWithSetupZeroWarnings(t *testing.T) {
 			t.Fatalf("expected zero warnings from rex config check with setup(), got line %q in:\n%s", line, s)
 		}
 	}
-	if !strings.Contains(s, "actions: 18") {
-		t.Fatalf("expected 18 actions, got:\n%s", s)
+	if !strings.Contains(s, "actions: 20") {
+		t.Fatalf("expected 20 actions, got:\n%s", s)
 	}
 }
