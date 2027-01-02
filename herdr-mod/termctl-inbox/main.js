@@ -27,6 +27,7 @@ import { parseEndpoint, openSSE } from "./sse.js";
 import { arrangeFocusedTab } from "./arrange.js";
 import { loadRoleContext, renderRoleDialog } from "./role_dialog.js";
 import { movePaneToSpace, movePaneRelativeSpace, renderMoveSpaceDialog, pickTopMoveTarget } from "./move_space.js";
+import { loadRegroupRoots, executeRegroupPlan, renderRegroupDialog } from "./regroup.js";
 import {
   shortPath,
   isHttpUrl,
@@ -201,6 +202,8 @@ export default class TermctlInbox extends View {
     this.roleBusy = false;
     this.roleErr = null;
     this.roleAttachSubDepth = 0;
+    this.roleAttachMode = "worker";
+    this.roleAttachModeUserSet = false;
     this.roleNotify = false;
     this.roleScopeName = "";
     this.roleScopeInput = InputState.new({ value: "", placeholder: "Optional scope name (blank = auto)" });
@@ -214,29 +217,64 @@ export default class TermctlInbox extends View {
     this.moveFilterText = "";
     this.moveBusy = false;
     this.moveErr = null;
+    this.lastMoveReqSeq = 0;
     this.moveFilterInput = InputState.new({ value: "", placeholder: "Filter spaces (or name for new space)..." });
     this.moveFilterInput.on("change", (_e, cx) => {
       this.moveFilterText = this.moveFilterInput.value();
       cx.notify();
     });
-    this.moveFilterInput.on("submit", async (_e, cx) => {
+    this.moveFilterInput.on("submit", (_e, clickCx) => {
       if (this.moveBusy || props()?.mode !== "move-space") return;
       const p = props() || {};
       const termAddr = String(p.targetPane || "").replace(/^hc:/, "");
-      const top = pickTopMoveTarget(termAddr, p.targetFolder || "", this.movePlace || "tab", this.moveFilterText || "");
-      if (!top) return;
-      this.moveBusy = true;
-      cx.notify();
-      try {
-        const ok = await movePaneToSpace(cx, { termAddr, targetSpaceId: top.space.id, place: this.movePlace || "tab" });
-        if (ok && p.overlay) {
-          closeOverlay(p.overlay);
+      const place = this.movePlace || "tab";
+      const top = pickTopMoveTarget(termAddr, p.targetFolder || "", place, this.moveFilterText || "");
+      const query = (this.moveFilterText || "").trim();
+      if (!top && !query) return;
+      const req = top
+        ? { seq: Date.now(), termAddr, targetSpaceId: top.space.id, place }
+        : { seq: Date.now(), termAddr, targetSpaceId: "", place, createNewSpace: true, newSpaceName: query, newSpaceFolder: p.targetFolder || "" };
+      const inboxAlive = (() => {
+        try {
+          return Boolean(shared("termctl.inboxAlive"));
+        } catch (_) {
+          return false;
         }
-      } finally {
-        this.moveBusy = false;
-        cx.notify();
+      })();
+      if (inboxAlive) {
+        setShared("termctl.moveRequest", req);
+        if (p.overlay) closeOverlay(p.overlay);
+        run("termctl-inbox.exec-move");
+        return;
       }
+      clickCx.spawn(async (spawnCx) => {
+        this.moveBusy = true;
+        spawnCx.notify();
+        try {
+          const ok = await movePaneToSpace(spawnCx, req);
+          if (ok && p.overlay) {
+            closeOverlay(p.overlay);
+          }
+        } finally {
+          this.moveBusy = false;
+          spawnCx.notify();
+        }
+      });
     });
+
+    // Regroup-by-repo/folder modal state (initialized before checking() preflight).
+    this.regroupScope = "all";
+    this.regroupFilter = "agents";
+    this.regroupAllowNew = true;
+    this.regroupRoots = {};
+    this.regroupLoading = false;
+    this.regroupBusy = false;
+    this.regroupErr = null;
+    this.regroupExcluded = new Set();
+    this.lastRegroupReqSeq = 0;
+    this.regroupProbeSeq = 0;
+    this.regroupProbedOnce = false;
+    this.inboxAliveRegistered = false;
 
     if (checking()) return;
 
@@ -250,6 +288,15 @@ export default class TermctlInbox extends View {
       }
       return;
     }
+    if (props()?.mode === "regroup") {
+      loadRegroupRoots(this, cx);
+      return;
+    }
+
+    const aliveCount = Number(shared("termctl.inboxAliveCount") || 0) + 1;
+    setShared("termctl.inboxAliveCount", aliveCount);
+    setShared("termctl.inboxAlive", aliveCount > 0);
+    this.inboxAliveRegistered = true;
 
     this.startCommandLoop(cx);
     this.startStreamLoop(cx);
@@ -257,7 +304,16 @@ export default class TermctlInbox extends View {
 
   isDocked() {
     const m = props()?.mode;
-    return !FULL_MODES.has(m) && m !== "role-picker" && m !== "move-space";
+    return !FULL_MODES.has(m) && m !== "role-picker" && m !== "move-space" && m !== "regroup";
+  }
+
+  openRegroupDialog() {
+    openOverlay({
+      mod: "termctl-inbox",
+      kind: "dialog",
+      width: 560,
+      props: { mode: "regroup" },
+    });
   }
 
   openRolePicker(targetPane, targetFolder, targetLabel) {
@@ -326,7 +382,7 @@ export default class TermctlInbox extends View {
           notify({ title: "Termctl", body: "Multiple coordinators match this folder — choose one.", level: "info", timeout: 2600 });
           return;
         }
-        const msg = (data && data.error) || text || `HTTP ${resp.status}`;
+        const msg = String((data && data.error) || text || `HTTP ${resp.status}`).trim();
         this.actionErr = msg;
         notify({ title: "Termctl", body: msg, level: "error", timeout: 3000 });
         cx.notify();
@@ -466,13 +522,19 @@ export default class TermctlInbox extends View {
       data = text ? JSON.parse(text) : null;
     } catch (_) {}
     if (!resp.ok) {
-      const msg = (data && data.error) || text || `HTTP ${resp.status}`;
+      const msg = String((data && data.error) || text || `HTTP ${resp.status}`).trim();
       throw new Error(msg);
     }
     return data;
   }
 
   async close(_cx) {
+    if (this.inboxAliveRegistered) {
+      const nextCount = Math.max(0, Number(shared("termctl.inboxAliveCount") || 1) - 1);
+      setShared("termctl.inboxAliveCount", nextCount);
+      setShared("termctl.inboxAlive", nextCount > 0);
+      this.inboxAliveRegistered = false;
+    }
     if (this.stageMode) {
       this.exitStageLayout();
     }
@@ -571,7 +633,7 @@ export default class TermctlInbox extends View {
       if (drag) cx.notify();
       return;
     }
-    if (target === "__root__") {
+    if (target === "__root__" || target === "__root_top__" || target === "__root_bottom__") {
       if (drag.kind === "coord" && drag.currentParent) {
         this.act(cx, {
           apiPath: "/api/coordinators/toggle",
@@ -688,6 +750,8 @@ export default class TermctlInbox extends View {
     }
     this.lens = lens;
     this.lensPinned = pinned;
+    this.treeDrag = null;
+    this.treeDropTarget = null;
     if (lens === "pulse") {
       this.refreshPulse(cx);
     } else if (lens === "ops" || lens === "router") {
@@ -699,6 +763,8 @@ export default class TermctlInbox extends View {
   setWorkspaceMode(cx, mode) {
     const normalized = mode === "mission" ? "router" : mode;
     this.workspaceMode = normalized;
+    this.treeDrag = null;
+    this.treeDropTarget = null;
     if (normalized === "pulse" || normalized === "router") {
       this.refreshPulse(cx);
     }
@@ -874,6 +940,8 @@ export default class TermctlInbox extends View {
           this.openWorkspaceTab("router");
         } else if (cmd === "open-factory") {
           this.openWorkspaceTab("factory");
+        } else if (cmd === "open-pulse") {
+          this.openWorkspaceTab("pulse");
         } else if (cmd === "toggle-stage") {
           const { focusedHc } = this.focusedPaneContext();
           const focusedCoord = focusedHc ? this.coordinators.find((c) => c && c.pane === focusedHc) : null;
@@ -883,6 +951,34 @@ export default class TermctlInbox extends View {
           this.openRolePicker();
         } else if (cmd === "move-space") {
           this.openMoveSpacePicker();
+        } else if (cmd === "regroup") {
+          this.openRegroupDialog();
+        } else if (cmd === "exec-regroup") {
+          const req = (() => {
+            try {
+              return shared("termctl.regroupRequest");
+            } catch (_) {
+              return null;
+            }
+          })();
+          if (req && Array.isArray(req.moves) && req.seq !== this.lastRegroupReqSeq) {
+            this.lastRegroupReqSeq = req.seq;
+            setShared("termctl.regroupRequest", null);
+            await executeRegroupPlan(cx, req.moves);
+          }
+        } else if (cmd === "exec-move") {
+          const req = (() => {
+            try {
+              return shared("termctl.moveRequest");
+            } catch (_) {
+              return null;
+            }
+          })();
+          if (req && req.termAddr && req.seq !== this.lastMoveReqSeq) {
+            this.lastMoveReqSeq = req.seq;
+            setShared("termctl.moveRequest", null);
+            await movePaneToSpace(cx, req);
+          }
         } else if (cmd === "move-space-next") {
           const { focusedHc } = this.focusedPaneContext();
           await movePaneRelativeSpace(cx, "next", focusedHc);
@@ -1686,7 +1782,7 @@ export default class TermctlInbox extends View {
       { id: "pulse", label: "Pulse", count: 0 },
     ];
     return h_flex()
-      .gap(3)
+      .gap(2)
       .items_center()
       .children(
         items.map((item) => {
@@ -1695,8 +1791,8 @@ export default class TermctlInbox extends View {
           return h_flex()
             .id(`lens-${item.id}`)
             .h(24)
-            .px(6)
-            .gap(4)
+            .px(5)
+            .gap(3)
             .flex_none()
             .items_center()
             .rounded(6)
@@ -1724,16 +1820,16 @@ export default class TermctlInbox extends View {
         el.child(
           div()
             .id("lens-auto")
-            .h(20)
-            .px(4)
+            .size(24)
             .flex()
             .flex_none()
             .items_center()
+            .justify_center()
             .rounded(4)
-            .text_size(10.5)
+            .text_size(11)
             .text_color(t.dim)
             .cursor_pointer()
-            .hover((s) => s.text_color(t.foreground))
+            .hover((s) => s.text_color(t.foreground).bg(t.raised))
             .tooltip("Return to Auto lens")
             .on_click((_e, cx) => {
               this.lensPinned = false;
@@ -1830,6 +1926,9 @@ export default class TermctlInbox extends View {
     if (props()?.mode === "move-space") {
       return renderMoveSpaceDialog(this, theme(), cx);
     }
+    if (props()?.mode === "regroup") {
+      return renderRegroupDialog(this, theme(), cx);
+    }
     this.syncWorkspaceTarget(cx);
     if (!checking() && this.pausedByHidden && this.isVisible()) {
       this.startStreamLoop(cx);
@@ -1912,17 +2011,32 @@ export default class TermctlInbox extends View {
               .when(isFull, (el) => el.child(statusLabel))
           )
           .child(
-            btn(t, "refresh-btn", this.loading ? "…" : isFull ? "Refresh" : "↻", false, (cx) => {
-              this.dialogCache = {};
-              this.refreshSnapshot(cx, this.needFleet());
-              if (activeSidebarLens === "pulse" || activeWs === "pulse" || (isFull && activeWs === "router")) {
-                this.refreshPulse(cx);
-              }
-            }).tooltip("Refresh")
+            (isFull
+              ? btn(t, "regroup-btn", "Regroup", false, () => this.openRegroupDialog())
+              : btn(t, "regroup-btn", "⇄", false, () => this.openRegroupDialog()).w(24).px(0).justify_center()
+            ).tooltip("Regroup panes by repo / folder")
+          )
+          .child(
+            (isFull
+              ? btn(t, "refresh-btn", this.loading ? "…" : "Refresh", false, (cx) => {
+                  this.dialogCache = {};
+                  this.refreshSnapshot(cx, this.needFleet());
+                  if (activeSidebarLens === "pulse" || activeWs === "pulse" || (isFull && activeWs === "router")) {
+                    this.refreshPulse(cx);
+                  }
+                })
+              : btn(t, "refresh-btn", this.loading ? "…" : "↻", false, (cx) => {
+                  this.dialogCache = {};
+                  this.refreshSnapshot(cx, this.needFleet());
+                  if (activeSidebarLens === "pulse" || activeWs === "pulse" || (isFull && activeWs === "router")) {
+                    this.refreshPulse(cx);
+                  }
+                }).w(24).px(0).justify_center()
+            ).tooltip("Refresh")
           )
           .when(!isFull, (el) =>
             el.child(
-              btn(t, "expand-ws-btn", "↗", false, () => this.openWorkspaceTab(activeSidebarLens)).tooltip("Open full workspace tab")
+              btn(t, "expand-ws-btn", "↗", false, () => this.openWorkspaceTab(activeSidebarLens)).w(24).px(0).justify_center().tooltip("Open full workspace tab")
             )
           )
       )
@@ -1932,6 +2046,7 @@ export default class TermctlInbox extends View {
       .when(!isFull, (el) =>
         el.child(
           div()
+            .id("termctl-sidebar-scroll")
             .flex_1()
             .min_h(0)
             .overflow_y_scrollbar()

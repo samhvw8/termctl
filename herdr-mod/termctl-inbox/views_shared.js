@@ -697,6 +697,10 @@ export function renderFocusedContextCard(v, t, cx, opts = {}) {
         el.child(btn(t, `${idPrefix}role-note`, "Note", false, (cx) => v.openNotePreview(cx, focusedScope.note, `Note: ${focusedScope.name}`)))
       )
       .child(btn(t, `${idPrefix}role-scr`, "Screen", false, (cx) => v.openPanePreview(cx, fp)))
+      .child(btn(t, `${idPrefix}role-rl`, "Role…", false, () => v.openRolePicker(focusedHc, (isScope ? focusedScope.project : focusedTask.folder) || "", label || focusedHc)))
+      .when(Boolean(focusedHc && focusedHc.startsWith("hc:")), (el) =>
+        el.child(btn(t, `${idPrefix}role-mv`, "Move…", false, () => v.openMoveSpacePicker(focusedHc, (isScope ? focusedScope.project : focusedTask.folder) || "", label || focusedHc)))
+      )
       .when(Boolean(primaryCoord), (el) =>
         el.child(btn(t, `${idPrefix}role-jmp`, leadCoord ? "→ Lead" : "→ Coord", false, () => v.focusPaneTarget((leadCoord || primaryCoord).pane)))
       );
@@ -724,6 +728,13 @@ export function renderFocusedContextCard(v, t, cx, opts = {}) {
     .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.muted).child(label))
     .when(Boolean(fp), (el) =>
       el.child(btn(t, `${idPrefix}pl-scr`, "Screen", false, (cx) => v.openPanePreview(cx, fp)))
+    )
+    .when(Boolean(focusedHc), (el) =>
+      el
+        .child(btn(t, `${idPrefix}pl-rl`, "Role…", false, () => v.openRolePicker(focusedHc, targetFolder, label)))
+        .when(Boolean(focusedHc.startsWith("hc:")), (e2) =>
+          e2.child(btn(t, `${idPrefix}pl-mv`, "Move…", false, () => v.openMoveSpacePicker(focusedHc, targetFolder, label)))
+        )
     )
     .when(Boolean(primaryCoord), (el) =>
       el
@@ -917,7 +928,7 @@ export function renderCoordCard(v, t, cx, opts = {}) {
               btn(
                 t,
                 `${idPrefix}coord-detach-btn`,
-                "Detach Parent",
+                "Unlink Parent",
                 false,
                 (cx) => v.act(cx, { apiPath: "/api/coordinators/toggle", body: { pane: focusedCoord.pane, active: true, parent: "" } }),
                 offline
@@ -936,7 +947,7 @@ export function renderCoordCard(v, t, cx, opts = {}) {
             btn(
               t,
               `${idPrefix}coord-off-btn`,
-              "Off",
+              "Clear Role",
               false,
               (cx) => {
                 if (v.stageMode && v.stagePane === focusedCoord.pane) v.exitStageLayout();
@@ -1030,7 +1041,7 @@ export function renderCoordCard(v, t, cx, opts = {}) {
                 offline
               )
             )
-            .child(btn(t, `${idPrefix}coord-role-picker-btn`, "Attach…", false, () => v.openRolePicker(focusedHc, targetFolder, focusedLabel)))
+            .child(btn(t, `${idPrefix}coord-role-picker-btn`, "Role…", false, () => v.openRolePicker(focusedHc, targetFolder, focusedLabel)))
             .when(Boolean(focusedHc.startsWith("hc:")), (el) =>
               el.child(btn(t, `${idPrefix}coord-move-btn`, "Move…", false, () => v.openMoveSpacePicker(focusedHc, targetFolder, focusedLabel)))
             )
@@ -1211,12 +1222,19 @@ export function renderPaneRow(v, t, cx, fp, opts = {}) {
                 .child(btn(t, `ff-${keyPrefix}${fp.id}`, "Focus", false, () => v.focusPaneTarget(fp.id)))
                 .child(btn(t, `fp-${keyPrefix}${fp.id}`, "Peek", false, () => v.peekPaneTarget(fp.id)))
             )
+            .when(Boolean(opts.wide), (el) =>
+              el
+                .child(btn(t, `rl-${keyPrefix}${fp.id}`, "Role…", false, () => v.openRolePicker(fp.id, fp.folder || "", label)))
+                .when(isHc, (e2) =>
+                  e2.child(btn(t, `mv-${keyPrefix}${fp.id}`, "Move…", false, () => v.openMoveSpacePicker(fp.id, fp.folder || "", label)))
+                )
+            )
             .when(showCoordToggle, (el) =>
               el.child(
                 btn(
                   t,
                   `fc-${keyPrefix}${fp.id}`,
-                  isCoord ? "Coord Off" : "Coord",
+                  isCoord ? "Clear Role" : "Coord",
                   false,
                   (cx) =>
                     v.act(cx, {

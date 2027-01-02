@@ -453,3 +453,180 @@ export function boardStatusColor(status, t) {
   if (status === "done") return t.done || t.ansi2 || t.muted;
   return t.muted;
 }
+
+const KNOWN_AGENTS = new Set([
+  "claude",
+  "codex",
+  "opencode",
+  "omp",
+  "agy",
+  "antigravity",
+  "gemini",
+  "pi",
+  "aider",
+  "qwen",
+  "droid",
+  "vibe",
+  "crush",
+  "copilot",
+  "cursor",
+]);
+
+const GENERIC_SPACE_NAMES = new Set(["", "~", "/", "space", "home", "tmp", "workspace"]);
+
+export function normPath(p) {
+  if (!p) return "";
+  const s = String(p).trim().replace(/\/+$/, "");
+  return s === "" ? "/" : s;
+}
+
+export function baseName(p) {
+  const n = normPath(p);
+  if (!n || n === "/") return "space";
+  const parts = n.split("/");
+  return parts[parts.length - 1] || "space";
+}
+
+export function machineKey(machine) {
+  return machine ? String(machine) : "";
+}
+
+export function rootKey(machine, rawPath) {
+  return `${machineKey(machine)}::${String(rawPath || "").trim()}`;
+}
+
+export function expandHomePath(p, machine, homeDir) {
+  const s = String(p || "").trim();
+  if (!s) return "";
+  // Never prepend local home() onto a remote machine's "~" path.
+  if (machineKey(machine)) return s;
+  const h = normPath(homeDir !== undefined ? homeDir : home());
+  if (!h) return s;
+  if (s === "~") return h;
+  if (s.startsWith("~/")) return h + s.slice(1);
+  return s;
+}
+
+export function resolveRoot(machine, rawPath, roots, homeDir) {
+  if (!rawPath) return "";
+  const trimmed = String(rawPath).trim();
+  if (!trimmed) return "";
+  const k = rootKey(machine, trimmed);
+  if (roots && typeof roots[k] === "string" && roots[k]) {
+    return normPath(roots[k]);
+  }
+  return normPath(expandHomePath(trimmed, machine, homeDir));
+}
+
+export function sameMachine(a, b) {
+  return machineKey(a) === machineKey(b);
+}
+
+export function isGenericSpaceName(nameLower) {
+  return GENERIC_SPACE_NAMES.has(String(nameLower || "").trim().toLowerCase());
+}
+
+export function strictAncestors(dir) {
+  const out = [];
+  let cur = normPath(dir);
+  while (cur && cur !== "/" && cur !== "~") {
+    const idx = cur.lastIndexOf("/");
+    if (idx < 0) break;
+    const parent = idx === 0 ? "/" : cur.slice(0, idx);
+    if (parent === cur) break;
+    out.push(parent);
+    cur = parent;
+  }
+  return out;
+}
+
+export function isAgentPane(p) {
+  if (!p) return false;
+  if (p.program && p.program.agent) return true;
+  const name = String((p.program && p.program.name) || "").toLowerCase();
+  if (!name) return false;
+  for (const a of KNOWN_AGENTS) {
+    if (name === a || name.includes(a)) return true;
+  }
+  return false;
+}
+
+export function buildGenericDirs(allSpaces, roots, homeDir) {
+  const localHome = normPath(homeDir !== undefined ? homeDir : home());
+  const byMachine = new Map();
+  const ancestorsByMachine = new Map();
+
+  const ensureSet = (m) => {
+    const k = machineKey(m);
+    if (!byMachine.has(k)) {
+      const s = new Set(["", "/", "/tmp", "/private/tmp", "~"]);
+      if (k === "" && localHome) s.add(localHome);
+      byMachine.set(k, s);
+    }
+    return byMachine.get(k);
+  };
+
+  for (const sp of allSpaces || []) {
+    if (!sp || !sp.id || !sp.folder) continue;
+    const m = machineKey(sp.machine);
+    ensureSet(m);
+    const r = resolveRoot(m, sp.folder, roots, homeDir);
+    if (!r || r === "/" || r === "~") continue;
+    if (!ancestorsByMachine.has(m)) ancestorsByMachine.set(m, new Map());
+    const ancMap = ancestorsByMachine.get(m);
+    for (const anc of strictAncestors(r)) {
+      if (!anc || anc === "/" || anc === "~") continue;
+      if (!ancMap.has(anc)) ancMap.set(anc, new Set());
+      ancMap.get(anc).add(sp.id);
+    }
+  }
+
+  for (const [m, ancMap] of ancestorsByMachine.entries()) {
+    const set = ensureSet(m);
+    for (const [anc, ids] of ancMap.entries()) {
+      if (ids.size >= 2) {
+        set.add(anc);
+      }
+    }
+  }
+
+  return {
+    isGeneric(machine, dir) {
+      const n = normPath(dir);
+      if (!n) return true;
+      return ensureSet(machine).has(n);
+    },
+    stopDirsFor(machine) {
+      return Array.from(ensureSet(machine)).filter((d) => d && d !== "/");
+    },
+  };
+}
+
+export function toggleDotChip(t, id, label, on, onClick, opts = {}) {
+  const disabled = Boolean(opts.disabled);
+  const dotColor = on ? (opts.onColor || t.done || t.ansi2 || t.accent) : t.dim;
+  const el = h_flex()
+    .id(id)
+    .h(24)
+    .px(8)
+    .gap(5)
+    .flex_none()
+    .items_center()
+    .rounded(6)
+    .bg(t.raised)
+    .border_1()
+    .border_color(on && opts.activeBorder ? opts.activeBorder : t.border)
+    .when(disabled, (e) => e.opacity(0.55))
+    .when(!disabled, (e) =>
+      e
+        .cursor_pointer()
+        .hover((s) => s.border_color(on ? dotColor : t.input))
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          onClick(cx);
+        })
+    )
+    .child(div().size(6).flex_none().rounded(3).bg(dotColor))
+    .child(div().text_size(10.5).text_color(opts.labelColor || t.foreground).child(label));
+  return opts.tooltip ? el.tooltip(opts.tooltip) : el;
+}

@@ -13,7 +13,7 @@
       "title": "Termctl: Move Pane to Another Space…",
       "command": "termctl-inbox.move-space",
       "group": "Termctl",
-      "words": "move pane panel space transfer relocate tab"
+      "words": "move pane panel space transfer relocate tab split right down"
     },
     {
       "title": "Termctl: Move Pane to Next Space",
@@ -32,6 +32,12 @@
       "command": "termctl-inbox.move-space-new",
       "group": "Termctl",
       "words": "move pane panel new space break"
+    },
+    {
+      "title": "Termctl: Regroup Panes by Repo / Folder…",
+      "command": "termctl-inbox.regroup",
+      "group": "Termctl",
+      "words": "regroup organize group space spaces pwd repo folder cleanup git worktree cwd project sort"
     },
     {
       "title": "Termctl: Make Lead Meta-Coordinator",
@@ -136,10 +142,40 @@
       "words": "factory board claims specs"
     },
     {
+      "title": "Termctl: Open Pulse",
+      "command": "termctl-inbox.open-pulse",
+      "group": "Termctl",
+      "words": "pulse telemetry metrics latency errors"
+    },
+    {
       "title": "Termctl: Sidebar Lens — Auto",
       "command": "termctl-inbox.lens-auto",
       "group": "Termctl",
       "words": "sidebar lens auto adaptive"
+    },
+    {
+      "title": "Termctl: Sidebar Lens — Ops",
+      "command": "termctl-inbox.lens-ops",
+      "group": "Termctl",
+      "words": "sidebar lens ops tasks scopes fleet"
+    },
+    {
+      "title": "Termctl: Sidebar Lens — Router",
+      "command": "termctl-inbox.lens-router",
+      "group": "Termctl",
+      "words": "sidebar lens router coordinator tree"
+    },
+    {
+      "title": "Termctl: Sidebar Lens — Factory",
+      "command": "termctl-inbox.lens-factory",
+      "group": "Termctl",
+      "words": "sidebar lens factory board claims"
+    },
+    {
+      "title": "Termctl: Sidebar Lens — Pulse",
+      "command": "termctl-inbox.tab-pulse",
+      "group": "Termctl",
+      "words": "sidebar lens pulse telemetry metrics"
     },
     {
       "title": "Termctl: Auto-Arrange Tab (Cycle Layout)",

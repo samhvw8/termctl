@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
-import { panes, spaces, focused, props, closeOverlay, openOverlay, run, notify, shared } from "herdr";
-import { btn, pill, shortPath, withAlpha } from "./helpers.js";
+import { panes, spaces, focused, props, closeOverlay, openOverlay, run, notify, shared, setShared, home } from "herdr";
+import { btn, pill, shortPath, withAlpha, normPath, expandHomePath, buildGenericDirs } from "./helpers.js";
 
 let moving = false;
 
@@ -19,11 +19,6 @@ async function waitUntil(cx, predicate, timeoutMs = 3000, stepMs = 50) {
     await sleepMs(cx, stepMs);
   }
   return predicate();
-}
-
-function normPath(p) {
-  if (!p) return "";
-  return String(p).replace(/\/+$/, "");
 }
 
 function spaceCoords(sp, tcState) {
@@ -74,42 +69,63 @@ function sameMachine(a, b) {
   return (a || null) === (b || null);
 }
 
-function paneCountInTab(tabId) {
+function paneCountInTab(tabId, allPanes) {
   if (!tabId) return 0;
   try {
-    return (panes() || []).filter((p) => p && p.tab === tabId && p.terminal).length;
+    const list = Array.isArray(allPanes) ? allPanes : (panes() || []);
+    return list.filter((p) => p && p.tab === tabId && p.terminal).length;
   } catch (_) {
     return 0;
   }
 }
 
-export function listMoveSpaceCandidates(termAddr, sourceFolder, place, filterText) {
-  const { space: sourceSpace } = findSpaceOfTerminal(termAddr);
+export function listMoveSpaceCandidates(termAddr, sourceFolder, place, filterText, opts = {}) {
+  const hasInjectedPanes = Array.isArray(opts.allPanes);
+  const hasInjectedSpaces = Array.isArray(opts.allSpaces);
+  const allPanes = hasInjectedPanes ? opts.allPanes : (() => { try { return panes() || []; } catch (_) { return []; } })();
+  const allSpaces = hasInjectedSpaces ? opts.allSpaces : (() => { try { return spaces() || []; } catch (_) { return []; } })();
+  const homeDir = opts.homeDir !== undefined ? opts.homeDir : (() => { try { return home(); } catch (_) { return ""; } })();
+
+  let sourceSpace = null;
+  let srcTabId = null;
+  if (hasInjectedPanes || hasInjectedSpaces) {
+    const srcPane = allPanes.find((p) => p && p.terminal === termAddr) || null;
+    srcTabId = srcPane ? (srcPane.tab || null) : null;
+    sourceSpace = srcPane
+      ? (allSpaces.find((s) => s && (s.id === srcPane.space || (Array.isArray(s.tabs) && s.tabs.some((tb) => tb && tb.id === srcPane.tab)))) || null)
+      : null;
+  } else {
+    const found = findSpaceOfTerminal(termAddr);
+    sourceSpace = found.space;
+    srcTabId = found.tabId;
+  }
+
   const srcMachine = sourceSpace ? (sourceSpace.machine || null) : null;
-  const srcNorm = normPath(sourceFolder || (sourceSpace && sourceSpace.folder) || "");
+  const srcNorm = normPath(expandHomePath(sourceFolder || (sourceSpace && sourceSpace.folder) || "", srcMachine, homeDir));
+  const canBreakOutTab = place === "tab" && paneCountInTab(srcTabId, allPanes) > 1;
+  const generic = buildGenericDirs(allSpaces, {}, homeDir);
   const q = String(filterText || "").trim().toLowerCase();
-  const tcState = (() => {
+  const tcState = opts.tcState !== undefined ? opts.tcState : (() => {
     try {
       return shared("termctl.state") || {};
     } catch (_) {
       return {};
     }
   })();
-  let allSpaces = [];
-  try {
-    allSpaces = spaces() || [];
-  } catch (_) {
-    allSpaces = [];
-  }
 
   const rows = [];
   for (const sp of allSpaces) {
     if (!sp || !sp.id) continue;
     const isCurrent = Boolean(sourceSpace && sp.id === sourceSpace.id);
-    if (isCurrent && place !== "tab") continue;
+    if (isCurrent && (place !== "tab" || !canBreakOutTab)) continue;
     const compatible = sameMachine(sp.machine, srcMachine);
-    const spFolder = normPath(sp.folder || "");
-    const sameRepo = Boolean(srcNorm && spFolder && (srcNorm === spFolder || srcNorm.startsWith(spFolder + "/") || spFolder.startsWith(srcNorm + "/")));
+    const spFolder = normPath(expandHomePath(sp.folder || "", sp.machine, homeDir));
+    const sameRepo = Boolean(
+      srcNorm &&
+      spFolder &&
+      !generic.isGeneric(sp.machine, spFolder) &&
+      (srcNorm === spFolder || srcNorm.startsWith(spFolder + "/"))
+    );
     const coords = spaceCoords(sp, tcState);
     const hasLead = coords.some((c) => Boolean(c.lead));
     const hasCoord = coords.length > 0;
@@ -137,9 +153,9 @@ export function listMoveSpaceCandidates(termAddr, sourceFolder, place, filterTex
   return rows;
 }
 
-export function pickTopMoveTarget(termAddr, sourceFolder, place, filterText) {
-  const rows = listMoveSpaceCandidates(termAddr, sourceFolder, place, filterText);
-  return rows.find((r) => r.compatible && !r.isCurrent) || null;
+export function pickTopMoveTarget(termAddr, sourceFolder, place, filterText, opts = {}) {
+  const rows = listMoveSpaceCandidates(termAddr, sourceFolder, place, filterText, opts);
+  return rows.find((r) => r.compatible && !r.isCurrent) || rows.find((r) => r.compatible && r.isCurrent) || null;
 }
 
 function spaceIsActive(spaceId) {
@@ -322,13 +338,15 @@ export async function movePaneToSpace(cx, opts = {}) {
     }
 
     run("pane.focus", { terminal: termAddr });
-    const placeLabel = place === "tab" ? "new tab" : place === "right" ? "split right" : "split down";
-    notify({
-      title: `Moved to ${targetName}`,
-      body: `hc:${termAddr} (${placeLabel})`,
-      level: "info",
-      timeout: 2400,
-    });
+    if (!opts.silent) {
+      const placeLabel = place === "tab" ? "new tab" : place === "right" ? "split right" : "split down";
+      notify({
+        title: `Moved to ${targetName}`,
+        body: `hc:${termAddr} (${placeLabel})`,
+        level: "info",
+        timeout: 2400,
+      });
+    }
     return true;
   } catch (err) {
     notify({ title: "Move Pane failed", body: String(err && err.message ? err.message : err), level: "error", timeout: 3500 });
@@ -390,23 +408,45 @@ export function renderMoveSpaceDialog(v, t, cx) {
     if (ov) closeOverlay(ov);
   };
 
-  const triggerMove = async (targetSpaceId, opts = {}) => {
+  const triggerMove = (clickCx, targetSpaceId, opts = {}) => {
     if (v.moveBusy) return;
-    v.moveBusy = true;
-    v.moveErr = null;
-    cx.notify();
-    try {
-      const ok = await movePaneToSpace(cx, {
-        termAddr,
-        targetSpaceId,
-        place,
-        ...opts,
-      });
-      if (ok) close();
-    } finally {
-      v.moveBusy = false;
-      cx.notify();
+    const req = {
+      seq: Date.now(),
+      termAddr,
+      targetSpaceId,
+      place,
+      ...opts,
+    };
+    const inboxAlive = (() => {
+      try {
+        return Boolean(shared("termctl.inboxAlive"));
+      } catch (_) {
+        return false;
+      }
+    })();
+    if (inboxAlive) {
+      setShared("termctl.moveRequest", req);
+      close();
+      run("termctl-inbox.exec-move");
+      return;
     }
+    if (!clickCx || typeof clickCx.spawn !== "function") {
+      v.moveErr = "Cannot start async move (sidebar offline).";
+      if (clickCx && typeof clickCx.notify === "function") clickCx.notify();
+      return;
+    }
+    clickCx.spawn(async (spawnCx) => {
+      v.moveBusy = true;
+      v.moveErr = null;
+      spawnCx.notify();
+      try {
+        const ok = await movePaneToSpace(spawnCx, req);
+        if (ok) close();
+      } finally {
+        v.moveBusy = false;
+        spawnCx.notify();
+      }
+    });
   };
 
   const placeTab = (id, text, val) => {
@@ -419,10 +459,9 @@ export function renderMoveSpaceDialog(v, t, cx) {
       .items_center()
       .justify_center()
       .rounded(6)
-      .bg(active ? t.accent : "transparent")
       .text_size(11)
-      .when(active, (el) => el.font_semibold().text_color(t.accent_foreground || t.background))
-      .when(!active, (el) => el.font_medium().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .when(active, (el) => el.bg(t.surface || t.background).border_1().border_color(t.accent).font_semibold().text_color(t.foreground))
+      .when(!active, (el) => el.font_medium().text_color(t.muted).hover((s) => s.bg(t.hover || t.background).text_color(t.foreground)))
       .cursor_pointer()
       .on_click((_e, cx) => {
         cx.stop_propagation();
@@ -431,6 +470,8 @@ export function renderMoveSpaceDialog(v, t, cx) {
       })
       .child(text);
   };
+  const topTarget = rows.find((r) => r.compatible && !r.isCurrent) || rows.find((r) => r.compatible && r.isCurrent) || null;
+  const trimmedQuery = (v.moveFilterText || "").trim();
 
   return v_flex()
     .id("move-space-dialog-root")
@@ -450,40 +491,24 @@ export function renderMoveSpaceDialog(v, t, cx) {
             .gap(3)
             .child(
               h_flex()
+                .min_w(0)
                 .gap(6)
                 .items_center()
-                .child(div().truncate().text_size(13.5).font_semibold().text_color(t.foreground).child(`Move ${label}`))
+                .child(div().min_w(0).truncate().text_size(13.5).font_semibold().text_color(t.foreground).child(`Move ${label}`))
                 .when(Boolean(sourceSpace && sourceSpace.name), (el) =>
                   el.child(pill("ms-src-space", sourceSpace.name, t.muted, t.raised, 9.5, false))
                 )
             )
             .child(
               div()
+                .min_w(0)
                 .truncate()
                 .text_size(10.5)
                 .text_color(t.dim)
                 .child([termAddr ? `hc:${termAddr}` : "", folder ? shortPath(folder) : ""].filter(Boolean).join(" · "))
             )
         )
-        .child(
-          div()
-            .id("ms-esc-btn")
-            .flex_none()
-            .px(5)
-            .py(2)
-            .rounded(4)
-            .bg(t.raised)
-            .text_size(9.5)
-            .text_color(t.dim)
-            .cursor_pointer()
-            .hover((s) => s.text_color(t.foreground))
-            .on_click((_e, cx) => {
-              cx.stop_propagation();
-              close();
-            })
-            .child("Esc")
-        )
-        .child(btn(t, "ms-close", "×", false, close))
+        .child(btn(t, "ms-close", "×", false, close).w(24).px(0).justify_center().tooltip("Close (Esc)"))
     )
     .when(Boolean(v.moveErr), (el) =>
       el.child(
@@ -525,10 +550,20 @@ export function renderMoveSpaceDialog(v, t, cx) {
             .text_size(11.5)
             .text_color(t.foreground)
         )
-        .child(div().text_size(9.5).text_color(t.dim).child("Filter spaces by name, folder, or branch · Enter moves to top match"))
+        .child(
+          div()
+            .text_size(9.5)
+            .text_color(t.dim)
+            .child(
+              rows.length === 0 && trimmedQuery
+                ? `Press Enter to create new space "${trimmedQuery}"`
+                : "Filter spaces by name, folder, or branch · Enter moves to top match"
+            )
+        )
     )
     .child(
       div()
+        .id("ms-list-scroll")
         .max_h(290)
         .overflow_y_scrollbar()
         .child(
@@ -549,7 +584,7 @@ export function renderMoveSpaceDialog(v, t, cx) {
               rows.map((r) => {
                 const sp = r.space;
                 const dotCol = spaceStatusColor(sp.status, t);
-                const disabled = !r.compatible || busy;
+                const isTop = Boolean(topTarget && topTarget.space.id === sp.id);
                 return h_flex()
                   .id(`ms-row-${sp.id}`)
                   .p(8)
@@ -558,15 +593,15 @@ export function renderMoveSpaceDialog(v, t, cx) {
                   .rounded(8)
                   .bg(r.compatible ? t.background : t.raised)
                   .border_1()
-                  .border_color(r.sameRepo && !r.isCurrent ? teal : t.border)
+                  .border_color(r.sameRepo && !r.isCurrent ? teal : isTop ? t.accent : t.border)
                   .when(!r.compatible, (el) => el.opacity(0.55))
                   .when(r.compatible && !busy, (el) =>
                     el
                       .cursor_pointer()
                       .hover((s) => s.bg(t.hover || t.raised).border_color(r.sameRepo ? teal : t.accent))
-                      .on_click((_e, cx) => {
-                        cx.stop_propagation();
-                        triggerMove(sp.id);
+                      .on_click((_e, clickCx) => {
+                        clickCx.stop_propagation();
+                        triggerMove(clickCx, sp.id);
                       })
                   )
                   .child(div().size(7).flex_none().rounded(4).bg(dotCol))
@@ -577,9 +612,10 @@ export function renderMoveSpaceDialog(v, t, cx) {
                       .gap(2)
                       .child(
                         h_flex()
+                          .min_w(0)
                           .gap(5)
                           .items_center()
-                          .child(div().truncate().text_size(11.5).font_semibold().text_color(t.foreground).child(sp.name || sp.id))
+                          .child(div().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.foreground).child(sp.name || sp.id))
                           .when(r.isCurrent, (e2) => e2.child(pill(`ms-cur-${sp.id}`, "CURRENT", t.muted, t.raised, 8.5, false)))
                           .when(r.sameRepo && !r.isCurrent, (e2) => e2.child(pill(`ms-sr-${sp.id}`, "SAME REPO", teal, withAlpha(teal, "22", t.raised), 8.5, true)))
                           .when(r.hasLead, (e2) => e2.child(pill(`ms-ld-${sp.id}`, "★ LEAD", gold, withAlpha(gold, "22", t.raised), 8.5, true)))
@@ -588,6 +624,7 @@ export function renderMoveSpaceDialog(v, t, cx) {
                       )
                       .child(
                         div()
+                          .min_w(0)
                           .truncate()
                           .text_size(10)
                           .text_color(t.dim)
@@ -595,7 +632,7 @@ export function renderMoveSpaceDialog(v, t, cx) {
                       )
                   )
                   .when(r.compatible, (el) =>
-                    el.child(div().flex_none().text_size(10.5).font_medium().text_color(r.sameRepo ? teal : t.accent).child("Move →"))
+                    el.child(div().flex_none().text_size(10.5).font_medium().text_color(r.sameRepo ? teal : t.accent).child(isTop ? "↵ Move →" : "Move →"))
                   );
               })
             )
@@ -610,12 +647,12 @@ export function renderMoveSpaceDialog(v, t, cx) {
           btn(
             t,
             "ms-new-space",
-            (v.moveFilterText || "").trim() ? `+ New Space "${(v.moveFilterText || "").trim()}"` : "+ Move to New Space",
-            true,
-            () =>
-              triggerMove("", {
+            trimmedQuery ? `+ New Space "${trimmedQuery}"` : "+ Move to New Space",
+            rows.every((r) => !r.compatible),
+            (clickCx) =>
+              triggerMove(clickCx, "", {
                 createNewSpace: true,
-                newSpaceName: (v.moveFilterText || "").trim(),
+                newSpaceName: trimmedQuery,
                 newSpaceFolder: folder,
               }),
             busy
@@ -631,6 +668,17 @@ export function renderMoveSpaceDialog(v, t, cx) {
               props: { mode: "role-picker", targetPane: `hc:${termAddr}`, targetFolder: folder, targetLabel: label },
             });
           })
+        )
+        .child(
+          btn(t, "ms-switch-regroup", "Regroup…", false, () => {
+            close();
+            openOverlay({
+              mod: "termctl-inbox",
+              kind: "dialog",
+              width: 560,
+              props: { mode: "regroup" },
+            });
+          }).tooltip("Regroup panes across spaces by repo / folder")
         )
         .child(div().flex_1())
         .child(btn(t, "ms-done-close", "Close", false, close))

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,7 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 		"termctl-inbox/arrange.js",
 		"termctl-inbox/role_dialog.js",
 		"termctl-inbox/move_space.js",
+		"termctl-inbox/regroup.js",
 		"termctl-inbox/views_shared.js",
 		"termctl-inbox/views_workspaces.js",
 		"termctl-inbox/mod.json",
@@ -64,6 +67,7 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 		"termctl-inbox.move-space-next",
 		"termctl-inbox.move-space-prev",
 		"termctl-inbox.move-space-new",
+		"termctl-inbox.regroup",
 		"termctl-inbox.role-lead",
 		"termctl-inbox.role-sub-coord",
 		"termctl-inbox.role-coord",
@@ -83,11 +87,16 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 			t.Fatalf("termctl-inbox/mod.json missing %s palette entry: %+v", wantCmd, modMeta.Palette)
 		}
 	}
+	badColorRe := regexp.MustCompile(`\.(bg|border_color|text_color)\([^)]*["'](transparent|none|white|black|red|blue|green|gray|grey|inherit|currentColor)["']`)
 	for _, jsRel := range []string{
 		"termctl-inbox/arrange.js",
 		"termctl-inbox/role_dialog.js",
 		"termctl-inbox/move_space.js",
+		"termctl-inbox/regroup.js",
 		"termctl-inbox/main.js",
+		"termctl-inbox/helpers.js",
+		"termctl-inbox/views_shared.js",
+		"termctl-inbox/views_workspaces.js",
 		"termctl-pane/main.js",
 	} {
 		raw, err := os.ReadFile(filepath.Join(dir, jsRel))
@@ -96,6 +105,12 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 		}
 		if strings.Contains(string(raw), "setTimeout") {
 			t.Fatalf("%s must not use setTimeout in Herdr GPUI runtime; use cx.sleep", jsRel)
+		}
+		if m := badColorRe.FindString(string(raw)); m != "" {
+			t.Fatalf("%s contains invalid GPUI CSS color literal %q; omit the call or use theme() / #hex", jsRel, m)
+		}
+		if strings.Contains(string(raw), `.on("submit", async`) || strings.Contains(string(raw), `.on_click(async`) {
+			t.Fatalf("%s uses an un-spawned async GPUI callback; wrap async work in cx.spawn(async (cx) => ...)", jsRel)
 		}
 	}
 
@@ -172,6 +187,120 @@ func TestHerdrModInstallAndStatus(t *testing.T) {
 	}
 	if strings.Contains(string(paneJS), "!isCoordinator && !markRole && Boolean(claimInfo)") {
 		t.Errorf("termctl-pane/main.js must not hide CLAIM pill behind !markRole on WORKER panes")
+	}
+
+	regroupJS, err := os.ReadFile(filepath.Join(dir, "termctl-inbox/regroup.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(regroupJS), "/api/panes/git-roots") {
+		t.Errorf("termctl-inbox/regroup.js must not depend on /api/panes/git-roots")
+	}
+}
+
+func TestHerdrModRegroupRootProbeScript(t *testing.T) {
+	t.Setenv("TERMCTL_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+	dir := filepath.Join(t.TempDir(), "mods")
+	var out, errb bytes.Buffer
+	app := &App{Out: &out, Err: &errb}
+	if err := app.herdrModCmd([]string{"install", "--only", "inbox", "--dir", dir}, &Options{}); err != nil {
+		t.Fatalf("install: %v (err=%s)", err, errb.String())
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "termctl-inbox/regroup.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`(?s)export const ROOT_PROBE_SCRIPT = (\[.*?\]).join\("\\n"\);`)
+	m := re.FindSubmatch(raw)
+	if len(m) != 2 {
+		t.Fatalf("could not extract ROOT_PROBE_SCRIPT array from regroup.js")
+	}
+	var lines []string
+	if err := json.Unmarshal(m[1], &lines); err != nil {
+		t.Fatalf("unmarshal ROOT_PROBE_SCRIPT: %v", err)
+	}
+	script := strings.Join(lines, "\n")
+
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopDir := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(stopDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runProbe := func(target string, extraStops ...string) (string, int) {
+		t.Helper()
+		args := append([]string{"-c", script, "regroup-root", target}, extraStops...)
+		cmd := exec.Command("/bin/sh", args...)
+		b, err := cmd.Output()
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				return strings.TrimSpace(string(b)), ee.ExitCode()
+			}
+			t.Fatalf("exec probe %s: %v", target, err)
+		}
+		return strings.TrimSpace(string(b)), 0
+	}
+
+	// 1. Git repo subfolder -> returns git\t<repoRoot>
+	repo := filepath.Join(stopDir, "repo")
+	sub := filepath.Join(repo, "sub", "dir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "init", repo).Run(); err != nil {
+		t.Fatalf("git init: %v", err)
+	}
+	if err := exec.Command("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "init").Run(); err != nil {
+		t.Fatalf("git commit: %v", err)
+	}
+	if got, code := runProbe(sub, stopDir); code != 0 || got != "git\t"+repo {
+		t.Fatalf("git subfolder: code=%d got=%q want=%q", code, got, "git\t"+repo)
+	}
+
+	// 2. Git worktree -> returns git\t<mainRepoRoot>
+	wt := filepath.Join(stopDir, "repo-wt")
+	if out, err := exec.Command("git", "-C", repo, "worktree", "add", "-b", "wt-branch", wt).CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v (%s)", err, out)
+	}
+	if got, code := runProbe(wt, stopDir); code != 0 || got != "git\t"+repo {
+		t.Fatalf("git worktree: code=%d got=%q want=%q", code, got, "git\t"+repo)
+	}
+
+	// 3. Non-git project with AGENTS.md + nested web/package.json -> outermost marker below stopDir
+	proj := filepath.Join(stopDir, "myproj")
+	web := filepath.Join(proj, "web")
+	if err := os.MkdirAll(web, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, "AGENTS.md"), []byte("# agents"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(web, "package.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, code := runProbe(web, stopDir); code != 0 || got != "marker\t"+proj {
+		t.Fatalf("marker walk: code=%d got=%q want=%q", code, got, "marker\t"+proj)
+	}
+
+	// 4. Non-git folder with no markers -> exit 1
+	bare := filepath.Join(stopDir, "plain", "nested")
+	if err := os.MkdirAll(bare, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, code := runProbe(bare, stopDir); code != 1 {
+		t.Fatalf("plain dir: code=%d got=%q want exit 1", code, got)
+	}
+
+	// 5. Generic stop dir even if it has a marker -> exit 1
+	if err := os.WriteFile(filepath.Join(stopDir, "AGENTS.md"), []byte("# generic"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, code := runProbe(stopDir, stopDir); code != 1 {
+		t.Fatalf("stop dir with marker: code=%d got=%q want exit 1", code, got)
 	}
 }
 
