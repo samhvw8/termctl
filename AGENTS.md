@@ -60,3 +60,7 @@ Releases: push a `v*` tag. See `.okf/playbooks/cut-a-release.md`.
 - Private servers keep sockets under `/tmp` (a Unix socket path is limited to about 104 bytes); `TERMCTL_TEST_SHORT_DIR` moves them, for example to a short symlink into a scratch folder.
 - A real harness started by a test gets `TERMCTL_STATE_DIR` and `PATH` in its command line: an iTerm2 tab has iTerm2's environment, not the test's, and a worker that runs `harness-ops task done` would otherwise reach the live registry.
 - A session that ends within seconds makes iTerm2 raise a modal that stalls its whole API. Never spawn something that can exit at once without the wrapper in `iterm2Command`.
+
+## Code intelligence
+
+Indexed with Panograph (`.panograph/`). Use `pano_query` / `pano_impact` (or `pano find` / `pano blast`) for symbol and call-graph questions before grepping.

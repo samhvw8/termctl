@@ -5,3 +5,4 @@ build/
 .codegraph/
 .panograph/
 *.log
+reports/
